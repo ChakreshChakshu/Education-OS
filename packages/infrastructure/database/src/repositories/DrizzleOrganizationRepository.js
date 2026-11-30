@@ -80,7 +80,11 @@ class DrizzleOrganizationRepository extends BaseRepository {
   }
 
   async findById(id) {
-    if (this.db && this.db.select) {
+    if (typeof this.db?.query === 'function') {
+      const { rows } = await this.db.query('SELECT * FROM organizations WHERE id = $1 AND deleted_at IS NULL', [id]);
+      return DrizzleOrganizationRepository.toDomain(rows[0]);
+    }
+    if (this.db?.select) {
       const rows = await this.db
         .select()
         .from(this.table)
@@ -93,7 +97,14 @@ class DrizzleOrganizationRepository extends BaseRepository {
   }
 
   async findByTenantId(tenantId) {
-    if (this.db && this.db.select) {
+    if (typeof this.db?.query === 'function') {
+      const { rows } = await this.db.query(
+        'SELECT * FROM organizations WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY created_at, id',
+        [tenantId]
+      );
+      return rows.map(DrizzleOrganizationRepository.toDomain).filter(Boolean);
+    }
+    if (this.db?.select) {
       const rows = await this.db
         .select()
         .from(this.table)
@@ -112,7 +123,18 @@ class DrizzleOrganizationRepository extends BaseRepository {
 
   async save(organization) {
     const raw = DrizzleOrganizationRepository.toPersistence(organization);
-    if (this.db && this.db.insert) {
+    if (typeof this.db?.query === 'function') {
+      await this.db.query(
+        `INSERT INTO organizations (id, tenant_id, name, code, status, created_at, updated_at, deleted_at, version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (id) DO UPDATE SET
+           name = EXCLUDED.name, code = EXCLUDED.code, status = EXCLUDED.status,
+           updated_at = EXCLUDED.updated_at, deleted_at = EXCLUDED.deleted_at, version = EXCLUDED.version`,
+        [raw.id, raw.tenantId, raw.name, raw.code, raw.status, raw.createdAt, raw.updatedAt, raw.deletedAt, raw.version]
+      );
+      return organization;
+    }
+    if (this.db?.insert) {
       await this.db.insert(this.table).values(raw).onConflictDoUpdate({
         target: this.table.id,
         set: raw
@@ -124,7 +146,19 @@ class DrizzleOrganizationRepository extends BaseRepository {
 
   async saveMembership(membership) {
     const raw = DrizzleOrganizationRepository.membershipToPersistence(membership);
-    if (this.db && this.db.insert) {
+    if (typeof this.db?.query === 'function') {
+      await this.db.query(
+        `INSERT INTO organization_memberships
+           (id, organization_id, user_id, role, status, joined_at, last_active_at, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (organization_id, user_id) DO UPDATE SET
+           role = EXCLUDED.role, status = EXCLUDED.status, last_active_at = EXCLUDED.last_active_at,
+           updated_at = EXCLUDED.updated_at`,
+        [raw.id, raw.organizationId, raw.userId, raw.role, raw.status, raw.joinedAt, raw.lastActiveAt, raw.createdAt, raw.updatedAt]
+      );
+      return membership;
+    }
+    if (this.db?.insert) {
       await this.db.insert(this.omTable).values(raw).onConflictDoUpdate({
         target: this.omTable.id,
         set: raw
@@ -135,7 +169,14 @@ class DrizzleOrganizationRepository extends BaseRepository {
   }
 
   async findMembership(userId, organizationId) {
-    if (this.db && this.db.select) {
+    if (typeof this.db?.query === 'function') {
+      const { rows } = await this.db.query(
+        'SELECT * FROM organization_memberships WHERE user_id = $1 AND organization_id = $2 LIMIT 1',
+        [userId, organizationId]
+      );
+      return DrizzleOrganizationRepository.membershipToDomain(rows[0]);
+    }
+    if (this.db?.select) {
       const rows = await this.db
         .select()
         .from(this.omTable)

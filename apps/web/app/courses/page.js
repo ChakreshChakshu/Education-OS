@@ -2,15 +2,13 @@
 
 import React, { useState, useEffect, useMemo, Suspense } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/providers/auth-context";
 import { ApiClient } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
-import { AuthMultiStepLoader } from "@/components/auth-multi-step-loader";
-import { FALLBACK_COURSES, FALLBACK_INSTITUTIONS } from "@/lib/catalog-data";
 import { resolveCourseThumbnail, handleCourseImageError } from "@/lib/course-media";
 import { TenantLogo } from "@/components/ui/tenant-logo";
 import {
@@ -53,9 +51,8 @@ const DOMAIN_CATEGORIES = [
 ];
 
 function CoursesCatalogContent() {
-  const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, login } = useAuth();
+  const { user } = useAuth();
 
   const [courses, setCourses] = useState([]);
   const [institutions, setInstitutions] = useState([]);
@@ -71,16 +68,6 @@ function CoursesCatalogContent() {
 
   // Interaction Modals & States
   const [selectedCourseForDetail, setSelectedCourseForDetail] = useState(null);
-  const [activeCourseForLogin, setActiveCourseForLogin] = useState(null);
-  const [enrollingCourseId, setEnrollingCourseId] = useState(null);
-
-  // Quick In-Page Auth State
-  const [quickAuthEmail, setQuickAuthEmail] = useState("");
-  const [quickAuthPassword, setQuickAuthPassword] = useState("");
-  const [quickAuthLoading, setQuickAuthLoading] = useState(false);
-  const [quickAuthError, setQuickAuthError] = useState("");
-  const [quickAuthSuccess, setQuickAuthSuccess] = useState("");
-
   // Enforce light theme on courses catalog page
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -94,21 +81,12 @@ function CoursesCatalogContent() {
       setLoading(true);
       try {
         const res = await ApiClient.getPublicCourses();
-        if (res.success && Array.isArray(res.data) && res.data.length > 0) {
-          setCourses(res.data);
-          if (res.institutions && Array.isArray(res.institutions) && res.institutions.length > 0) {
-            setInstitutions(res.institutions);
-          } else {
-            setInstitutions(FALLBACK_INSTITUTIONS);
-          }
-        } else {
-          setCourses(FALLBACK_COURSES);
-          setInstitutions(FALLBACK_INSTITUTIONS);
-        }
+        setCourses(res.success && Array.isArray(res.data) ? res.data : []);
+        setInstitutions(res.success && Array.isArray(res.institutions) ? res.institutions : []);
       } catch (err) {
         console.error("Failed to fetch courses catalog:", err);
-        setCourses(FALLBACK_COURSES);
-        setInstitutions(FALLBACK_INSTITUTIONS);
+        setCourses([]);
+        setInstitutions([]);
       } finally {
         setLoading(false);
       }
@@ -126,7 +104,7 @@ function CoursesCatalogContent() {
       const map = {};
       try {
         const studentId = user.id || user.userId;
-        const res = await ApiClient.getEnrollments({ studentUserId: studentId });
+        const res = await ApiClient.getEnrollments({ studentUserId: studentId, status: "ACTIVE" });
         if (res?.success && Array.isArray(res.data)) {
           res.data.forEach((enr) => {
             map[enr.courseId] = {
@@ -200,104 +178,6 @@ function CoursesCatalogContent() {
         return 0; // featured default
       });
   }, [courses, search, selectedInstitution, selectedDomain, selectedLevel, sortBy]);
-
-  // Direct Enroll action for logged-in user
-  const handleDirectEnroll = async (course) => {
-    setEnrollingCourseId(course.id);
-    try {
-      const studentId = user?.id || user?.userId;
-      const res = await ApiClient.enrollStudent({
-        courseId: course.id,
-        tenantId: course.tenantId,
-        studentUserId: studentId,
-        studentEmail: user?.email,
-        studentName: user?.name || "Student"
-      });
-
-      // Update local enrolled map regardless of whether new or existing
-      setEnrolledMap((prev) => ({
-        ...prev,
-        [course.id]: { isEnrolled: true, progressPercent: 0 }
-      }));
-
-      // Navigate to LMS Student Courses Dashboard with highlight
-      router.push(`/dashboard/courses?enrolled=${course.id}`);
-    } catch (err) {
-      console.error("Enrollment error:", err);
-      // Still navigate gracefully to LMS dashboard
-      router.push(`/dashboard/courses?enrolled=${course.id}`);
-    } finally {
-      setEnrollingCourseId(null);
-    }
-  };
-
-  // Trigger Purchase / Enrollment flow for a course
-  const handleInitiateEnroll = (course) => {
-    const isEnrolled = enrolledMap[course.id]?.isEnrolled;
-    if (isEnrolled) {
-      // User is already enrolled: go directly into the LMS platform
-      router.push(`/dashboard/courses/${course.id}/learn`);
-      return;
-    }
-
-    if (user) {
-      // User is logged in: execute instant auto-enrollment
-      handleDirectEnroll(course);
-    } else {
-      // User is not logged in: prompt in-page LMS login modal
-      setActiveCourseForLogin(course);
-      setQuickAuthError("");
-      setQuickAuthSuccess("");
-    }
-  };
-
-  // Submit in-page LMS login and auto-enroll
-  const handleQuickLoginSubmit = async (e) => {
-    e.preventDefault();
-    if (!quickAuthEmail || !quickAuthPassword) {
-      setQuickAuthError("Please provide both email and password.");
-      return;
-    }
-
-    setQuickAuthError("");
-    setQuickAuthLoading(true);
-
-    try {
-      const res = await login(quickAuthEmail, quickAuthPassword);
-      if (res.success) {
-        setQuickAuthSuccess("Credentials verified! Provisioning course enrollment...");
-
-        if (activeCourseForLogin) {
-          try {
-            const studentId = res.user?.id || res.user?.userId;
-            await ApiClient.enrollStudent({
-              courseId: activeCourseForLogin.id,
-              tenantId: activeCourseForLogin.tenantId,
-              studentUserId: studentId,
-              studentEmail: res.user?.email || quickAuthEmail,
-              studentName: res.user?.name || "Student"
-            });
-          } catch (enrollErr) {
-            console.warn("Auto-enroll error:", enrollErr);
-          }
-
-          setTimeout(() => {
-            router.push(`/dashboard/courses?enrolled=${activeCourseForLogin.id}`);
-          }, 1400);
-        } else {
-          setTimeout(() => {
-            router.push("/dashboard/courses");
-          }, 1400);
-        }
-      } else {
-        setQuickAuthError(res.error || "Invalid campus credentials. Please check your email and password.");
-        setQuickAuthLoading(false);
-      }
-    } catch (err) {
-      setQuickAuthError(err.message || "Failed to authenticate with LMS platform.");
-      setQuickAuthLoading(false);
-    }
-  };
 
   return (
     <div className="flex flex-col min-h-screen bg-background text-foreground font-sans selection:bg-primary/20">
@@ -585,7 +465,6 @@ function CoursesCatalogContent() {
               {filteredCourses.map((course) => {
                 const levelInfo = LEVEL_CONFIG[course.level] || LEVEL_CONFIG.ALL_LEVELS;
                 const isEnrolled = !!enrolledMap[course.id]?.isEnrolled;
-                const isEnrolling = enrollingCourseId === course.id;
 
                 return (
                   <Card
@@ -722,7 +601,7 @@ function CoursesCatalogContent() {
                             size="sm"
                             className="font-bold text-xs gap-1.5 cursor-pointer shadow-xs"
                           >
-                            <span>Purchase & Enroll</span>
+                            <span>Course enrollment</span>
                             <ArrowRight size={13} weight="bold" />
                           </Button>
                         </Link>
@@ -752,109 +631,6 @@ function CoursesCatalogContent() {
           </div>
         </section>
       </main>
-
-      {/* QUICK IN-PAGE AUTH & AUTO-ENROLLMENT MODAL */}
-      {activeCourseForLogin && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-md animate-in fade-in">
-          <AuthMultiStepLoader loading={quickAuthLoading && !quickAuthError} mode="login" />
-
-          <div className="relative w-full max-w-md bg-card border border-border rounded-3xl shadow-2xl overflow-hidden p-6 sm:p-8 space-y-5">
-            <button
-              onClick={() => setActiveCourseForLogin(null)}
-              className="absolute top-5 right-5 h-8 w-8 rounded-full bg-muted flex items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
-            >
-              <X size={16} />
-            </button>
-
-            {/* Target Course Header Strip */}
-            <div className="space-y-2">
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary/10 text-primary text-[11px] font-bold">
-                <Sparkle size={12} weight="fill" />
-                <span>Instant Course Enrollment</span>
-              </div>
-              <h2 className="text-xl sm:text-2xl font-black text-foreground tracking-tight">
-                Sign in to Purchase & Enroll
-              </h2>
-              <div className="p-3 rounded-2xl bg-secondary/50 border border-border/80 flex items-start gap-3 text-left">
-                <div className="h-8 w-8 rounded-xl bg-primary text-primary-foreground flex items-center justify-center font-bold shrink-0 mt-0.5">
-                  <BookOpen size={16} weight="bold" />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-xs font-mono font-bold text-primary block">{activeCourseForLogin.code}</span>
-                  <span className="text-sm font-extrabold text-foreground block truncate">{activeCourseForLogin.title}</span>
-                  <span className="text-xs text-muted-foreground block">
-                    Offered by <strong>{activeCourseForLogin.institution?.name}</strong> • {activeCourseForLogin.duration} ({activeCourseForLogin.credits} Credits)
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {quickAuthError && (
-              <div className="p-3.5 rounded-xl bg-destructive/10 border border-destructive/30 text-destructive text-xs font-semibold flex items-center gap-2.5 animate-in fade-in">
-                <WarningCircle size={18} weight="bold" className="shrink-0" />
-                <span>{quickAuthError}</span>
-              </div>
-            )}
-
-            {quickAuthSuccess && (
-              <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 text-xs font-semibold flex items-center gap-2.5 animate-in fade-in">
-                <CheckCircle size={18} weight="bold" className="shrink-0" />
-                <span>{quickAuthSuccess}</span>
-              </div>
-            )}
-
-            {/* LOGIN FORM */}
-            <form onSubmit={handleQuickLoginSubmit} className="space-y-4">
-              <div className="space-y-1.5 text-left">
-                <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                  <EnvelopeSimple size={14} className="text-muted-foreground" /> Work / Campus Email
-                </label>
-                <Input
-                  type="email"
-                  required
-                  value={quickAuthEmail}
-                  onChange={(e) => setQuickAuthEmail(e.target.value)}
-                  placeholder="student@institution.edu"
-                  className="h-10 text-xs bg-background rounded-xl border-border"
-                />
-              </div>
-
-              <div className="space-y-1.5 text-left">
-                <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                  <LockSimple size={14} className="text-muted-foreground" /> Password
-                </label>
-                <Input
-                  type="password"
-                  required
-                  value={quickAuthPassword}
-                  onChange={(e) => setQuickAuthPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="h-10 text-xs bg-background rounded-xl border-border"
-                />
-              </div>
-
-              <Button
-                type="submit"
-                disabled={quickAuthLoading}
-                className="w-full h-11 text-xs font-bold gap-2 rounded-xl cursor-pointer shadow-md"
-              >
-                <span>Authorize & Auto-Enroll in LMS</span>
-                <ArrowRight size={14} weight="bold" />
-              </Button>
-            </form>
-
-            <div className="text-center pt-2 text-xs text-muted-foreground space-y-1">
-              <p>Once signed in, you will be automatically enrolled and redirected directly into your LMS student dashboard.</p>
-              <Link
-                href={`/login?redirect=/dashboard/courses&autoEnroll=${activeCourseForLogin.id}&tenantId=${activeCourseForLogin.tenantId}`}
-                className="text-primary hover:underline font-bold inline-block pt-1"
-              >
-                Or open dedicated login page →
-              </Link>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* SYLLABUS & COURSE DETAILS MODAL */}
       {selectedCourseForDetail && (
@@ -918,19 +694,11 @@ function CoursesCatalogContent() {
             <div className="pt-4 border-t border-border flex items-center justify-between gap-4">
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <CheckCircle size={16} weight="bold" className="text-emerald-500" />
-                <span>Instant Auto-Enrollment into LMS</span>
+                <span>Course availability and enrollment</span>
               </div>
 
-              <Button
-                onClick={() => {
-                  const target = selectedCourseForDetail;
-                  setSelectedCourseForDetail(null);
-                  handleInitiateEnroll(target);
-                }}
-                className="font-bold text-xs gap-1.5 cursor-pointer shadow-md"
-              >
-                <span>Enroll in Course</span>
-                <ArrowRight size={14} weight="bold" />
+              <Button asChild className="font-bold text-xs gap-1.5">
+                <Link href={`/courses/${selectedCourseForDetail.id}`}>Course details <ArrowRight size={14} /></Link>
               </Button>
             </div>
           </div>

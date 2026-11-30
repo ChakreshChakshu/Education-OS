@@ -1,7 +1,10 @@
+const { authenticateJWT } = require('../../../middleware/auth');
+const { getUserId, isUuid } = require('../../../middleware/tenantScope');
+const { isPublishedPublicCourse, requireFreePublicCourse } = require('../courseAvailability');
 const { mediaUrlsForCourse } = require('../../mediaAccess');
 const { learningDomain, infraMail } = require('../../../bootstrap/domain-bridge');
 const { getPasswordResetBaseUrl } = infraMail;
-const { queueEnrollmentInvitation, serializeEnrollment } = require('../enrollmentInvitation');
+const { queueEnrollmentInvitation } = require('../enrollmentInvitation');
 const { STUDENT_ACTIVATION_TYPE, activationPasswordHash } = learningDomain.application;
 const { setAuthCookies, clearAuthCookies, generateCsrfToken } = require('../../../middleware/authCookies');
 
@@ -27,6 +30,8 @@ function slugify(input) {
     .slice(0, 80);
 }
 
+class RegistrationRejected extends Error {}
+
 async function publicRoutes(fastify, options) {
   const container = options.container;
 
@@ -38,6 +43,7 @@ async function publicRoutes(fastify, options) {
   fastify.post(
     '/auth/login',
     {
+      config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
       schema: {
         body: {
           type: 'object',
@@ -89,6 +95,7 @@ async function publicRoutes(fastify, options) {
   fastify.post(
     '/auth/refresh',
     {
+      config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
       schema: {
         body: {
           type: 'object',
@@ -110,7 +117,6 @@ async function publicRoutes(fastify, options) {
       });
 
       if (result.isFailure) {
-        clearAuthCookies(reply);
         return reply.status(401).send({ success: false, error: result.error });
       }
 
@@ -199,7 +205,7 @@ async function publicRoutes(fastify, options) {
         const tenantRepository = container.resolve('TenantRepository');
         const normalizedSlug = slugify(request.params.slug || '');
         const tenant = await tenantRepository.findBySlug(normalizedSlug);
-        if (!tenant) {
+        if (tenant?.status !== 'ACTIVE') {
           return reply.status(404).send({ success: false, error: 'Institution not found' });
         }
         return reply.status(200).send({
@@ -221,6 +227,7 @@ async function publicRoutes(fastify, options) {
   fastify.post(
     '/auth/register',
     {
+      config: { rateLimit: { max: 5, timeWindow: '15 minutes' } },
       schema: {
         body: {
           type: 'object',
@@ -241,60 +248,46 @@ async function publicRoutes(fastify, options) {
       }
     },
     async (request, reply) => {
-      const useCase = container.resolve('RegisterUserUseCase');
-      const result = await useCase.execute(request.body);
-
-      if (result.isFailure) {
-        return reply.status(400).send({
-          success: false,
-          error: result.error
-        });
-      }
-
-      const registeredUser = result.getValue();
-
-      // Auto-provision tenant workspace with custom branding & settings
-      const createTenantUseCase = container.resolve('CreateTenantUseCase');
-      const institutionName = (request.body.institutionName && request.body.institutionName.trim()) || `${registeredUser.name}'s Workspace`;
-      const requestedSlug = request.body.slug && slugify(request.body.slug);
-      const slugSuffix = registeredUser.id.replace(/-/g, '').slice(0, 6);
-      const finalSlug = requestedSlug && requestedSlug.length >= 3 ? requestedSlug : `${slugify(institutionName)}-${slugSuffix}`;
-
-      const tenantResult = await createTenantUseCase.execute({
-        name: institutionName,
-        slug: finalSlug,
-        ownerUserId: registeredUser.id,
-        orgName: request.body.branchName || 'Main Campus',
-        settingsJson: request.body.settingsJson || {}
-      });
-
-      if (tenantResult.isFailure) {
-        request.log.warn(`Auto tenant provisioning failed for user ${registeredUser.id}: ${tenantResult.error}`);
-      }
-
-      // Persist Transactional Outbox Event for async worker dispatch (e.g. welcome email)
       try {
-        const outboxRepo = container.resolve('OutboxRepository');
-        await outboxRepo.create({
-          eventName: 'UserRegistered',
-          aggregateType: 'User',
-          aggregateId: registeredUser.id,
-          payload: {
-            id: registeredUser.id,
-            email: registeredUser.email,
-            name: registeredUser.name,
-            tenantId: tenantResult.isSuccess && tenantResult.getValue().tenant ? tenantResult.getValue().tenant.id : null
-          }
-        });
-      } catch (outboxErr) {
-        request.log.warn(`Failed to persist outbox event for user ${registeredUser.id}: ${outboxErr.message}`);
-      }
+        const outcome = await container.resolve('DatabaseClient').transaction(async () => {
+          const result = await container.resolve('RegisterUserUseCase').execute(request.body);
+          if (result.isFailure) throw new RegistrationRejected(result.error);
+          const user = result.getValue();
 
-      return reply.status(201).send({
-        success: true,
-        data: registeredUser,
-        tenant: tenantResult.isSuccess ? tenantResult.getValue().tenant : null
-      });
+          const name = request.body.institutionName?.trim() || `${user.name}'s Workspace`;
+          const requestedSlug = request.body.slug && slugify(request.body.slug);
+          const suffix = user.id.replace(/-/g, '').slice(0, 6);
+          const generatedSlug = slugify(name).slice(0, 56).replace(/-$/, '') || 'workspace';
+          const slug = requestedSlug?.length >= 3 ? requestedSlug : `${generatedSlug}-${suffix}`;
+          const tenantResult = await container.resolve('CreateTenantUseCase').execute({
+            name,
+            slug,
+            ownerUserId: user.id,
+            orgName: request.body.branchName || 'Main Campus',
+            settingsJson: request.body.settingsJson || {}
+          });
+          if (tenantResult.isFailure) throw new RegistrationRejected(tenantResult.error);
+          const { tenant } = tenantResult.getValue();
+
+          await container.resolve('OutboxRepository').create({
+            eventName: 'UserRegistered',
+            aggregateType: 'User',
+            aggregateId: user.id,
+            payload: { id: user.id, email: user.email, name: user.name, tenantId: tenant.id }
+          });
+          return { success: true, data: user, tenant };
+        });
+        return reply.code(201).send(outcome);
+      } catch (error) {
+        if (error instanceof RegistrationRejected) {
+          return reply.code(400).send({ success: false, error: error.message });
+        }
+        if (error.code === '23505') {
+          return reply.code(409).send({ success: false, error: 'An account or workspace with those details already exists.' });
+        }
+        request.log.error({ err: error }, 'Registration failed');
+        return reply.code(500).send({ success: false, error: 'Could not create the account and workspace.' });
+      }
     }
   );
 
@@ -346,13 +339,14 @@ async function publicRoutes(fastify, options) {
   fastify.post(
     '/auth/activate',
     {
+      config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
       schema: {
         body: {
           type: 'object',
           required: ['token', 'password'],
           properties: {
             token: { type: 'string', minLength: 1 },
-            password: { type: 'string', minLength: 6 }
+            password: { type: 'string', minLength: 8 }
           }
         }
       }
@@ -434,6 +428,7 @@ async function publicRoutes(fastify, options) {
   fastify.post(
     '/auth/forgot-password',
     {
+      config: { rateLimit: { max: 5, timeWindow: '15 minutes' } },
       schema: {
         body: {
           type: 'object',
@@ -523,6 +518,7 @@ async function publicRoutes(fastify, options) {
   fastify.post(
     '/auth/reset-password',
     {
+      config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
       schema: {
         body: {
           type: 'object',
@@ -599,7 +595,7 @@ async function publicRoutes(fastify, options) {
       const tenantRepo = container.resolve('TenantRepository');
       const tenant = await tenantRepo.findBySlug(slug);
 
-      if (!tenant || tenant.status === 'ARCHIVED' || tenant.status === 'SUSPENDED') {
+      if (tenant?.status !== 'ACTIVE') {
         return reply.status(404).send({
           success: false,
           error: 'Institution storefront not found.'
@@ -651,7 +647,7 @@ async function publicRoutes(fastify, options) {
       const tenantRepo = container.resolve('TenantRepository');
       const tenant = await tenantRepo.findBySlug(slug);
 
-      if (!tenant || tenant.status === 'ARCHIVED' || tenant.status === 'SUSPENDED') {
+      if (tenant?.status !== 'ACTIVE') {
         return reply.status(404).send({
           success: false,
           error: 'Institution storefront not found.'
@@ -662,7 +658,7 @@ async function publicRoutes(fastify, options) {
       const courses = await courseRepo.findByTenantId(tenant.id);
 
       const publicCourses = (courses || [])
-        .filter((c) => c && c.visibility !== 'PRIVATE')
+        .filter(isPublishedPublicCourse)
         .map((c) => {
           const props = c.props || {};
           return {
@@ -676,7 +672,7 @@ async function publicRoutes(fastify, options) {
             language: c.language || 'en',
             credits: c.credits || 3,
             thumbnailUrl: c.thumbnailUrl || null,
-            price: props.price !== undefined ? props.price : 4900,
+            price: c.priceCents ?? 4900,
             currency: props.currency || 'USD'
           };
         });
@@ -709,7 +705,7 @@ async function publicRoutes(fastify, options) {
       const tenantRepo = container.resolve('TenantRepository');
       const tenant = await tenantRepo.findBySlug(slug);
 
-      if (!tenant || tenant.status === 'ARCHIVED' || tenant.status === 'SUSPENDED') {
+      if (tenant?.status !== 'ACTIVE') {
         return reply.status(404).send({
           success: false,
           error: 'Institution storefront not found.'
@@ -722,7 +718,7 @@ async function publicRoutes(fastify, options) {
         course = await courseRepo.findByCode(tenant.id, courseId);
       }
 
-      if (!course || course.tenantId !== tenant.id || course.visibility === 'PRIVATE') {
+      if (!isPublishedPublicCourse(course) || course.tenantId !== tenant.id) {
         return reply.status(404).send({
           success: false,
           error: 'Course not found in this institution.'
@@ -765,7 +761,7 @@ async function publicRoutes(fastify, options) {
           language: course.language || 'en',
           credits: course.credits || 3,
           thumbnailUrl: course.thumbnailUrl || null,
-          price: props.price !== undefined ? props.price : 4900,
+          price: course.priceCents ?? 4900,
           currency: props.currency || 'USD',
           modulesCount: publicModules.length,
           modules: publicModules
@@ -774,76 +770,78 @@ async function publicRoutes(fastify, options) {
     }
   );
 
-  // 4. Enroll Student into Course (Storefront direct enrollment / checkout webhook target)
-  fastify.post(
-    '/storefront/:slug/enroll',
-    {
-      schema: {
-        params: {
-          type: 'object',
-          required: ['slug'],
-          properties: {
-            slug: { type: 'string' }
-          }
-        },
-        body: {
-          type: 'object',
-          required: ['courseId', 'email'],
-          properties: {
-            courseId: { type: 'string' },
-            email: { type: 'string', format: 'email' },
-            name: { type: 'string' }
-          }
-        }
-      }
-    },
-    async (request, reply) => {
-      const { slug } = request.params;
-      const { courseId, email, name } = request.body;
-
-      const tenantRepo = container.resolve('TenantRepository');
-      const tenant = await tenantRepo.findBySlug(slug);
-      if (tenant?.status !== 'ACTIVE') {
-        return reply.status(404).send({
-          success: false,
-          error: 'Institution storefront not found.'
-        });
-      }
-
-      const courseRepo = container.resolve('CourseRepository');
-      const course = await courseRepo.findById(courseId);
-      if (!course || course.tenantId !== tenant.id || course.visibility !== 'PUBLIC' ||
-          !['PUBLISHED', 'ACTIVE'].includes(course.status)) {
-        return reply.status(404).send({
-          success: false,
-          error: 'Course not found in this institution.'
-        });
-      }
-
-      const enrollUseCase = container.resolve('EnrollStudentUseCase');
-      const enrollRes = await enrollUseCase.execute({
-        tenantId: tenant.id,
-        courseId: course.id,
-        studentEmail: email,
-        studentName: name || email.split('@')[0]
-      });
-
-      if (enrollRes.isFailure) {
-        return reply.status(400).send({
-          success: false,
-          error: enrollRes.error
-        });
-      }
-
-      const enrollment = enrollRes.getValue();
-      const invitationQueued = await queueEnrollmentInvitation({ container, request, enrollment, course });
-      return reply.status(201).send({
-        success: true,
-        message: invitationQueued ? 'Successfully enrolled. Please check your email for access instructions.' : 'Successfully enrolled.',
-        enrollment: serializeEnrollment(enrollment)
-      });
+  // 4. Free public course enrollment
+  const guestEnrollmentBody = {
+    type: 'object',
+    required: ['email', 'name'],
+    properties: {
+      email: { type: 'string', format: 'email' },
+      name: { type: 'string', minLength: 1, maxLength: 150 }
     }
-  );
+  };
+
+  async function enrollGuest(request, reply) {
+    const courseId = request.params.courseId || request.body.courseId;
+    const tenant = request.params.slug
+      ? await container.resolve('TenantRepository').findBySlug(request.params.slug)
+      : undefined;
+    const course = isUuid(courseId) && (!request.params.slug || tenant)
+      ? await container.resolve('CourseRepository').findById(courseId)
+      : null;
+    if (!(await requireFreePublicCourse(container, reply, course, tenant))) return;
+
+    const result = await container.resolve('EnrollStudentUseCase').execute({
+      tenantId: course.tenantId,
+      courseId: course.id,
+      studentEmail: request.body.email.trim().toLowerCase(),
+      studentName: request.body.name?.trim(),
+      newStudentOnly: true
+    });
+    if (result.isFailure) return reply.code(400).send({ success: false, error: 'Could not request enrollment.' });
+    const enrollment = result.getValue();
+    if (enrollment) await queueEnrollmentInvitation({ container, request, enrollment, course });
+    return reply.code(202).send({
+      success: true,
+      message: 'Check your email for an activation link, or sign in if you already have an account.'
+    });
+  }
+
+  const guestEnrollmentLimit = { rateLimit: { max: 5, timeWindow: '15 minutes' } };
+
+  fastify.post('/storefront/:slug/enroll', {
+    config: guestEnrollmentLimit,
+    schema: {
+      body: {
+        ...guestEnrollmentBody,
+        required: ['email', 'courseId'],
+        properties: { ...guestEnrollmentBody.properties, courseId: { type: 'string', format: 'uuid' } }
+      }
+    }
+  }, enrollGuest);
+
+  fastify.post('/courses/:courseId/enroll', {
+    config: guestEnrollmentLimit,
+    schema: { body: guestEnrollmentBody }
+  }, enrollGuest);
+
+  fastify.post('/courses/:courseId/self-enroll', {
+    onRequest: [async (request) => { request.container = container; }, authenticateJWT]
+  }, async (request, reply) => {
+    const courseId = request.params.courseId;
+    const course = isUuid(courseId) ? await container.resolve('CourseRepository').findById(courseId) : null;
+    if (!(await requireFreePublicCourse(container, reply, course))) return;
+
+    const userId = getUserId(request);
+    const user = userId && await container.resolve('UserRepository').findById(userId);
+    if (user?.status !== 'ACTIVE') {
+      return reply.code(403).send({ success: false, error: 'An active student account is required.' });
+    }
+    const result = await container.resolve('EnrollStudentUseCase').execute({
+      tenantId: course.tenantId, courseId: course.id, studentUserId: user.id, idempotent: true
+    });
+    if (result.isFailure) return reply.code(400).send({ success: false, error: result.error });
+    return reply.send({ success: true, tenantId: course.tenantId, courseId: course.id });
+  });
 
   // ---------------------------------------------------------------------------
   // GLOBAL PUBLIC CATALOG COURSES
@@ -852,121 +850,66 @@ async function publicRoutes(fastify, options) {
   // 5. Global Public Courses Catalog
   fastify.get(
     '/courses',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          properties: {
+            search: { type: 'string', maxLength: 150 },
+            tenantId: { type: 'string', format: 'uuid' },
+            tenantSlug: { type: 'string', maxLength: 255 },
+            level: { type: 'string', maxLength: 50 },
+            limit: { type: 'integer', minimum: 1, maximum: 100, default: 50 },
+            offset: { type: 'integer', minimum: 0, maximum: 2147483647, default: 0 }
+          }
+        }
+      }
+    },
     async (request, reply) => {
       try {
-        const { search, tenantId, tenantSlug, level, limit = 50, offset = 0 } = request.query || {};
-        const courseRepo = container.resolve('CourseRepository');
-        const tenantRepo = container.resolve('TenantRepository');
-
+        const { search, tenantId, tenantSlug, level, limit, offset } = request.query;
         let targetTenantId = tenantId;
         if (!targetTenantId && tenantSlug) {
-          const tenant = await tenantRepo.findBySlug(tenantSlug);
-          if (tenant) targetTenantId = tenant.id;
+          const tenant = await container.resolve('TenantRepository').findBySlug(tenantSlug);
+          if (tenant?.status !== 'ACTIVE') {
+            return reply.send({ success: true, count: 0, data: [], institutions: [] });
+          }
+          targetTenantId = tenant.id;
         }
 
-        const rawCourses = await courseRepo.findByTenantId(targetTenantId || null);
-
-        // Map and filter public courses
-        const tenantCache = new Map();
-        const formatted = [];
-
-        for (const c of rawCourses || []) {
-          if (!c || c.visibility === 'PRIVATE' || c.status === 'ARCHIVED') continue;
-
-          // Level filter
-          if (level && level !== 'ALL' && level !== 'ALL_LEVELS') {
-            if (c.level !== level) continue;
-          }
-
-          // Search filter
-          if (search) {
-            const q = search.toLowerCase();
-            const titleMatch = (c.title || '').toLowerCase().includes(q);
-            const codeMatch = (c.code?.value || c.code || '').toLowerCase().includes(q);
-            const descMatch = (c.shortDescription || c.description || '').toLowerCase().includes(q);
-            if (!titleMatch && !codeMatch && !descMatch) continue;
-          }
-
-          // Resolve tenant info
-          let tenantInfo = null;
-          if (c.tenantId) {
-            if (tenantCache.has(c.tenantId)) {
-              tenantInfo = tenantCache.get(c.tenantId);
-            } else {
-              try {
-                const t = await tenantRepo.findById(c.tenantId);
-                if (t) {
-                  tenantInfo = {
-                    id: t.id,
-                    name: t.name,
-                    slug: t.slug?.value || t.slug
-                  };
-                }
-              } catch (e) {}
-              tenantCache.set(c.tenantId, tenantInfo);
-            }
-          }
-
-          const props = c.props || {};
-          formatted.push({
-            id: c.id,
-            tenantId: c.tenantId,
-            title: c.title,
-            code: c.code?.value || c.code,
-            slug: c.slug || slugify(c.title),
-            shortDescription: c.shortDescription || '',
-            description: c.description || '',
-            thumbnailUrl: c.thumbnailUrl || null,
-            level: c.level || 'ALL_LEVELS',
-            language: c.language || 'en',
-            credits: c.credits !== undefined ? c.credits : 3,
-            status: c.status,
-            price: props.price !== undefined ? props.price : 4900,
-            currency: props.currency || 'USD',
-            institution: tenantInfo || {
-              id: c.tenantId || 'apex-sys',
-              name: 'Autonomous Campus Branch',
-              slug: 'campus'
-            },
-            teacher: {
-              name: 'Academic Faculty',
-              title: 'Lead Instructor'
-            }
-          });
-        }
-
-        // Aggregate unique institutions with course count
-        const instMap = new Map();
-        for (const c of formatted) {
-          const inst = c.institution;
-          if (inst && inst.id) {
-            if (!instMap.has(inst.id)) {
-              instMap.set(inst.id, {
-                id: inst.id,
-                name: inst.name,
-                slug: inst.slug,
-                courseCount: 1
-              });
-            } else {
-              instMap.get(inst.id).courseCount += 1;
-            }
-          }
-        }
-
-        return reply.status(200).send({
+        const result = await container.resolve('CourseRepository').listPublic({
+          tenantId: targetTenantId,
+          level: level && !['ALL', 'ALL_LEVELS'].includes(level) ? level : null,
+          search: search?.trim() || null,
+          limit,
+          offset
+        });
+        return reply.send({
           success: true,
-          count: formatted.length,
-          data: formatted.slice(Number(offset), Number(offset) + Number(limit)),
-          institutions: Array.from(instMap.values())
+          count: result.count,
+          institutions: result.institutions,
+          data: result.courses.map(({ course, institution }) => ({
+            id: course.id,
+            tenantId: course.tenantId,
+            title: course.title,
+            code: course.code.value,
+            slug: course.slug || slugify(course.title),
+            shortDescription: course.shortDescription || '',
+            description: course.description || '',
+            thumbnailUrl: course.thumbnailUrl || null,
+            level: course.level,
+            language: course.language,
+            credits: course.credits,
+            status: course.status,
+            price: course.priceCents,
+            currency: 'USD',
+            institution,
+            teacher: { name: 'Academic Faculty', title: 'Lead Instructor' }
+          }))
         });
       } catch (err) {
-        request.log.error(`Public courses fetch error: ${err.message}`);
-        return reply.status(500).send({
-          success: false,
-          error: err.message,
-          data: [],
-          institutions: []
-        });
+        request.log.error({ err }, 'Public courses fetch failed');
+        return reply.code(500).send({ success: false, error: 'Failed to load courses.', data: [], institutions: [] });
       }
     }
   );
@@ -981,16 +924,11 @@ async function publicRoutes(fastify, options) {
         const tenantRepo = container.resolve('TenantRepository');
         const moduleRepo = container.resolve('LessonModuleRepository');
 
-        let course = await courseRepo.findById(courseId);
-        if (!course) {
-          // Try lookup across tenants by code
-          const allCourses = await courseRepo.findByTenantId(null);
-          course = (allCourses || []).find(
-            (c) => c && (c.id === courseId || (c.code?.value || c.code) === courseId || c.slug === courseId)
-          );
-        }
+        const course = isUuid(courseId)
+          ? await courseRepo.findById(courseId)
+          : await courseRepo.findPublicByCodeOrSlug(courseId);
 
-        if (!course || course.visibility === 'PRIVATE' || course.status === 'ARCHIVED') {
+        if (!isPublishedPublicCourse(course)) {
           return reply.status(404).send({
             success: false,
             error: 'Course not found'
@@ -1001,7 +939,7 @@ async function publicRoutes(fastify, options) {
         if (course.tenantId) {
           try {
             const t = await tenantRepo.findById(course.tenantId);
-            if (t) {
+            if (t?.status === 'ACTIVE') {
               tenantInfo = {
                 id: t.id,
                 name: t.name,
@@ -1010,6 +948,8 @@ async function publicRoutes(fastify, options) {
             }
           } catch (e) {}
         }
+
+        if (!tenantInfo) return reply.code(404).send({ success: false, error: 'Course not found.' });
 
         let modules = [];
         try {
@@ -1041,7 +981,7 @@ async function publicRoutes(fastify, options) {
             language: course.language || 'en',
             credits: course.credits !== undefined ? course.credits : 3,
             status: course.status,
-            price: props.price !== undefined ? props.price : 4900,
+            price: course.priceCents ?? 4900,
             currency: props.currency || 'USD',
             institution: tenantInfo || {
               id: course.tenantId || 'apex-sys',

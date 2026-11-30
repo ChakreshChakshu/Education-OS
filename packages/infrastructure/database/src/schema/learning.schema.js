@@ -7,6 +7,7 @@ const {
   integer,
   boolean,
   doublePrecision,
+  jsonb,
   index,
   uniqueIndex
 } = require('../drizzle-bridge');
@@ -33,6 +34,8 @@ const lessonModulesTable = pgTable(
     title: varchar('title', { length: 255 }).notNull(),
     contentType: varchar('content_type', { length: 50 }).notNull().default('VIDEO'),
     contentUrl: text('content_url'),
+    hlsUrl: text('hls_url'),
+    isPreview: boolean('is_preview').notNull().default(false),
     quizJson: text('quiz_json'),
     orderIndex: integer('order_index').notNull().default(1),
     status: varchar('status', { length: 50 }).notNull().default('PUBLISHED'),
@@ -78,9 +81,22 @@ const quizSubmissionsTable = pgTable(
   },
   (table) => ({
     studentIdx: index('idx_qs_student_id').on(table.studentUserId),
-    moduleIdx: index('idx_qs_module_id').on(table.lessonModuleId)
+    moduleIdx: index('idx_qs_module_id').on(table.lessonModuleId),
+    studentLessonIdx: index('idx_quiz_submissions_student_lesson').on(table.studentUserId, table.lessonModuleId)
   })
 );
+
+const quizAttemptsTable = pgTable('quiz_attempts', {
+  id: uuid('id').primaryKey(),
+  studentUserId: uuid('student_user_id').notNull().references(() => usersTable.id, { onDelete: 'cascade' }),
+  lessonModuleId: uuid('lesson_module_id').notNull().references(() => lessonModulesTable.id, { onDelete: 'cascade' }),
+  quiz: jsonb('quiz').notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  receipt: jsonb('receipt')
+}, (table) => ({
+  studentLessonIdx: index('idx_quiz_attempts_student_lesson').on(table.studentUserId, table.lessonModuleId)
+}));
 
 // 4. Lesson Notes Table
 const lessonNotesTable = pgTable(
@@ -124,6 +140,7 @@ module.exports = {
   lessonModulesTable,
   studentProgressTable,
   quizSubmissionsTable,
+  quizAttemptsTable,
   lessonNotesTable,
   lessonBookmarksTable
 };

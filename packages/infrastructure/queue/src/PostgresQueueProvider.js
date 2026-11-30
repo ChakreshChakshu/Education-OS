@@ -47,7 +47,7 @@ class PostgresQueueProvider extends QueueProvider {
 
     this._pool = new pg.Pool({
       connectionString: connStr,
-      ssl: { rejectUnauthorized: false },
+      ssl: { rejectUnauthorized: true },
       max: 10
     });
 
@@ -61,7 +61,7 @@ class PostgresQueueProvider extends QueueProvider {
   }
 
   async enqueue(jobName, payload, options = {}) {
-    const client = await this._getQueryClient();
+    const client = options.client || await this._getQueryClient();
     const id = options.id || crypto.randomUUID();
     const queueName = options.queueName || 'default';
     const priority = Number.isInteger(options.priority) ? options.priority : 0;

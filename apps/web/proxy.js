@@ -5,30 +5,19 @@ export function proxy(req) {
   const url = req.nextUrl;
   const pathname = url.pathname;
 
-  // Skip static assets, internal Next routes, and API calls
-  if (
-    pathname.startsWith('/_next') ||
-    pathname.startsWith('/api') ||
-    pathname.startsWith('/uploads/') ||
-    pathname.includes('.')
-  ) {
-    return NextResponse.next();
+  const host = req.headers.get('host');
+  const subdomain = getTenantSubdomain(host);
+  if (subdomain && host.toLowerCase() !== url.host.toLowerCase()) {
+    return new NextResponse('Invalid request host', { status: 400 });
   }
 
-  // Server-side guard: Protect /dashboard and all subroutes from unregistered visitors
-  if (pathname.startsWith('/dashboard')) {
-    const accessToken = req.cookies.get('access_token')?.value;
-    const refreshToken = req.cookies.get('refresh_token')?.value;
-    const csrfToken = req.cookies.get('csrf_token')?.value;
-
-    if (!accessToken && !refreshToken && !csrfToken) {
-      const loginUrl = new URL('/login', req.url);
-      loginUrl.searchParams.set('redirect', pathname);
-      return NextResponse.redirect(loginUrl);
+  if (pathname === '/dashboard' || pathname.startsWith('/dashboard/')) {
+    if (!req.cookies.has('access_token') && !req.cookies.has('refresh_token')) {
+      const search = new URLSearchParams({ redirect: pathname + url.search });
+      return new NextResponse(null, { status: 307, headers: { location: `/login?${search}` } });
     }
   }
 
-  const subdomain = getTenantSubdomain(req.headers.get('host'));
   const isStorefrontIndex = pathname === '/' || pathname === '/courses' || pathname === '/courses/';
   const isStorefrontCourse = /^\/courses\/[^/]+\/?$/.test(pathname);
 
@@ -37,7 +26,7 @@ export function proxy(req) {
     return NextResponse.next();
   }
 
-  const rewriteUrl = new URL(req.url);
+  const rewriteUrl = url.clone();
   rewriteUrl.pathname = `/org/${subdomain}${isStorefrontIndex ? '' : pathname}`;
 
   const requestHeaders = new Headers(req.headers);

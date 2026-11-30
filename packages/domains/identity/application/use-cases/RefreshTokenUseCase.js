@@ -20,12 +20,9 @@ class RefreshTokenUseCase {
     }
 
     const user = await this.userRepository.findById(session.userId);
-    if (!user) {
-      return Result.fail('User no longer exists.');
+    if (user?.status !== 'ACTIVE') {
+      return Result.fail('Invalid or expired refresh token.');
     }
-
-    // Rotation: the presented refresh token is single-use — revoke it and issue a new pair.
-    await this.userSessionRepository.revoke(session.id);
 
     const accessToken = this.tokenService.generateToken(
       { userId: user.id, email: user.email.value || user.email, name: user.name },
@@ -36,7 +33,7 @@ class RefreshTokenUseCase {
     const newHash = crypto.createHash('sha256').update(newRawRefreshToken).digest('hex');
     const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
-    await this.userSessionRepository.create({
+    const rotated = await this.userSessionRepository.rotate(session.id, {
       id: crypto.randomUUID(),
       userId: user.id,
       refreshTokenHash: newHash,
@@ -45,6 +42,8 @@ class RefreshTokenUseCase {
       userAgent: userAgent || session.userAgent,
       expiresAt
     });
+
+    if (!rotated) return Result.fail('Invalid or expired refresh token.');
 
     return Result.ok({
       token: accessToken,

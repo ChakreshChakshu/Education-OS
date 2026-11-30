@@ -257,7 +257,9 @@ export function AuthProvider({ children }) {
   const addTenant = async (tenantId) => {
     const result = await ApiClient.getMe();
     const refreshed = Array.isArray(result.tenants) ? result.tenants.map(toUiTenant) : [];
-    if (!result.success || !refreshed.some((tenant) => tenant.id === tenantId)) return false;
+    if (!result.success || !result.user || !refreshed.some((tenant) => tenant.id === tenantId)) return false;
+    setUser(result.user);
+    localStorage.setItem('eos_user', JSON.stringify(result.user));
     applyTenants(refreshed, tenantId);
     return true;
   };

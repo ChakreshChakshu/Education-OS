@@ -10,7 +10,7 @@ console.log('[Neon Seed] Connecting to:', dbUrl ? dbUrl.split('@')[1] : 'MISSING
 
 const client = new pg.Client({
   connectionString: dbUrl,
-  ssl: { rejectUnauthorized: false }
+  ssl: { rejectUnauthorized: true }
 });
 
 async function seedDatabase() {

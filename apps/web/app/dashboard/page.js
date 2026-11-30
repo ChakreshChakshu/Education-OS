@@ -175,12 +175,7 @@ function DashboardOverview() {
         router.push("/login");
         return;
       }
-      const res = await ApiClient.enrollStudent({
-        courseId: course.id,
-        studentUserId: studentId,
-        studentEmail: user?.email,
-        studentName: user?.name || "Student"
-      });
+      const res = await ApiClient.selfEnrollCourse(course.id);
 
       if (res.success) {
         const modRes = await ApiClient.getCourseModules(course.id);

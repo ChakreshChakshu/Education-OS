@@ -1,3 +1,4 @@
+const { requireFreePublicCourse } = require('../courseAvailability');
 const { mediaUrlsForCourse } = require('../../mediaAccess');
 const { learningDomain } = require('../../../bootstrap/domain-bridge');
 const { studentQuiz } = learningDomain.application;
@@ -53,6 +54,7 @@ async function academicsRoutes(fastify, options) {
         level: c.level,
         language: c.language,
         visibility: c.visibility,
+        priceCents: c.priceCents,
         credits: c.credits,
         status: c.status,
         createdAt: c.createdAt
@@ -90,6 +92,7 @@ async function academicsRoutes(fastify, options) {
         level: course.level,
         language: course.language,
         visibility: course.visibility,
+        priceCents: course.priceCents,
         credits: course.credits,
         status: course.status,
         createdAt: course.createdAt
@@ -162,6 +165,50 @@ async function academicsRoutes(fastify, options) {
     }
   );
 
+  async function changeCourse(request, reply, update) {
+    const repository = container.resolve('CourseRepository');
+    const course = await repository.findById(request.params.id);
+    if (!course) return reply.code(404).send({ success: false, error: 'Course not found.' });
+    if (!assertSameTenant(request, reply, course.tenantId)) return;
+    if (!isDevAuthBypassEnabled() && !(await container.resolve('RoleAssignmentRepository').hasPermission({
+      userId: getUserId(request),
+      tenantId: course.tenantId,
+      organizationId: course.organizationId,
+      permissionKey: 'course.update'
+    }))) {
+      return reply.code(403).send({ success: false, error: 'You cannot manage this course.' });
+    }
+    const result = update(course);
+    if (result.isFailure) return reply.code(400).send({ success: false, error: result.error });
+    await repository.save(course);
+    return reply.send({ success: true, data: {
+      title: course.title, description: course.description, status: course.status,
+      visibility: course.visibility, priceCents: course.priceCents
+    } });
+  }
+
+  const courseIdSchema = { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } };
+  fastify.patch('/courses/:id', {
+    preHandler: authorize('course.update'),
+    schema: {
+      params: courseIdSchema,
+      body: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', minLength: 1, maxLength: 255 },
+          description: { type: 'string' },
+          visibility: { type: 'string', enum: ['PUBLIC', 'PRIVATE', 'UNLISTED'] },
+          priceCents: { type: 'integer', minimum: 0, maximum: 2147483647 }
+        }
+      }
+    }
+  }, (request, reply) => changeCourse(request, reply, (course) => course.updateSettings(request.body)));
+
+  fastify.post('/courses/:id/publish', {
+    preHandler: authorize('course.update'),
+    schema: { params: courseIdSchema }
+  }, (request, reply) => changeCourse(request, reply, (course) => course.publish()));
+
   fastify.get('/courses/:id/modules', { preHandler: authorize('lesson.read') }, async (request, reply) => {
     if (!isUuid(request.params.id)) {
       return reply.send({ success: true, data: [] });
@@ -187,12 +234,13 @@ async function academicsRoutes(fastify, options) {
     const moduleRepo = container.resolve('LessonModuleRepository');
     const modules = await moduleRepo.findByCourseId(request.params.id);
     const mediaUrls = await mediaUrlsForCourse(container.resolve('DatabaseClient'), course.tenantId,
-      modules.flatMap((module) => [module.contentUrl, module.quiz?.templatePdfUrl]).filter(Boolean));
+      modules.flatMap((module) => [module.contentUrl, module.props?.hlsUrl, module.quiz?.templatePdfUrl]).filter(Boolean));
     return reply.send({
       success: true,
       data: modules.map((m) => {
         const contentUrl = mediaUrls.get(m.contentUrl) || m.contentUrl;
-        const hlsUrl = contentUrl?.includes('.m3u8') ? contentUrl : null;
+        const storedHlsUrl = m.props?.hlsUrl;
+        const hlsUrl = contentUrl?.includes('.m3u8') ? contentUrl : mediaUrls.get(storedHlsUrl) || storedHlsUrl || null;
         let quiz = m.contentType === 'QUIZ' && !canPublish ? studentQuiz(m.quiz) : m.quiz || null;
         if (quiz && mediaUrls.has(quiz.templatePdfUrl)) {
           quiz = { ...quiz, templatePdfUrl: mediaUrls.get(quiz.templatePdfUrl) };
@@ -204,6 +252,7 @@ async function academicsRoutes(fastify, options) {
           contentType: m.contentType,
           contentUrl,
           hlsUrl,
+          isPreview: m.props?.isPreview === true,
           order: m.order,
           status: m.status,
           quiz
@@ -215,7 +264,7 @@ async function academicsRoutes(fastify, options) {
   fastify.post('/courses/:id/modules', { preHandler: authorize('lesson.publish') }, async (request, reply) => {
     const moduleRepo = container.resolve('LessonModuleRepository');
     const courseRepo = container.resolve('CourseRepository');
-    const { title, contentType, contentUrl, hlsUrl, order, quiz } = request.body || {};
+    const { title, contentType, contentUrl, hlsUrl, isPreview, order, quiz } = request.body || {};
 
     const course = await courseRepo.findById(request.params.id);
     if (!course) {
@@ -236,7 +285,7 @@ async function academicsRoutes(fastify, options) {
       order: order || 1,
       status: 'PUBLISHED',
       quiz: quiz || null,
-      props: { createdAt: new Date(), hlsUrl: hlsUrl || null }
+      props: { createdAt: new Date(), hlsUrl: hlsUrl || null, isPreview: isPreview === true }
     };
 
     await moduleRepo.save(newModule);
@@ -254,7 +303,7 @@ async function academicsRoutes(fastify, options) {
     const moduleRepo = container.resolve('LessonModuleRepository');
     const courseRepo = container.resolve('CourseRepository');
     const { moduleId, id: courseId } = request.params;
-    const { title, contentType, contentUrl, hlsUrl, order, quiz, status } = request.body || {};
+    const { title, contentType, contentUrl, hlsUrl, isPreview, order, quiz, status } = request.body || {};
 
     const existing = await moduleRepo.findById(moduleId);
     if (!existing || existing.courseId !== courseId) {
@@ -278,7 +327,8 @@ async function academicsRoutes(fastify, options) {
       props: {
         ...(existing.props || {}),
         updatedAt: new Date(),
-        hlsUrl: hlsUrl !== undefined ? hlsUrl : (existing.props?.hlsUrl || null)
+        hlsUrl: hlsUrl !== undefined ? hlsUrl : (existing.props?.hlsUrl || null),
+        isPreview: typeof isPreview === 'boolean' ? isPreview : existing.props?.isPreview === true
       }
     };
 
@@ -432,6 +482,14 @@ async function academicsRoutes(fastify, options) {
     });
   });
 
+  async function assertCourseBatch(reply, courseId, batchId) {
+    if (!batchId) return true;
+    const batch = await container.resolve('BatchRepository').findById(batchId);
+    if (batch?.courseId === courseId) return true;
+    reply.code(400).send({ success: false, error: 'The selected batch does not belong to this course.' });
+    return false;
+  }
+
   fastify.post(
     '/enrollments',
     {
@@ -441,11 +499,11 @@ async function academicsRoutes(fastify, options) {
           required: ['courseId'],
           properties: {
             tenantId: { type: 'string' },
-            studentUserId: { type: 'string' },
+            studentUserId: { type: 'string', format: 'uuid' },
             studentEmail: { type: 'string' },
             studentName: { type: 'string' },
-            courseId: { type: 'string' },
-            batchId: { type: 'string' }
+            courseId: { type: 'string', format: 'uuid' },
+            batchId: { type: 'string', format: 'uuid' }
           }
         }
       }
@@ -483,9 +541,8 @@ async function academicsRoutes(fastify, options) {
         return;
       }
 
-      if (isSelfEnrollment && (course.visibility !== 'PUBLIC' || !['PUBLISHED', 'ACTIVE'].includes(course.status))) {
-        return reply.status(404).send({ success: false, error: 'Course not found' });
-      }
+      if (isSelfEnrollment && !(await requireFreePublicCourse(container, reply, course))) return;
+      if (!isSelfEnrollment && !(await assertCourseBatch(reply, course.id, request.body.batchId))) return;
 
       const useCase = container.resolve('EnrollStudentUseCase');
       const result = await useCase.execute({
@@ -494,7 +551,8 @@ async function academicsRoutes(fastify, options) {
         studentEmail,
         studentName,
         courseId: request.body.courseId,
-        batchId: request.body.batchId
+        batchId: isSelfEnrollment ? null : request.body.batchId,
+        idempotent: isSelfEnrollment
       });
 
       if (result.isFailure) {
@@ -520,13 +578,13 @@ async function academicsRoutes(fastify, options) {
         params: {
           type: 'object',
           required: ['id'],
-          properties: { id: { type: 'string' } }
+          properties: { id: { type: 'string', format: 'uuid' } }
         },
         body: {
           type: 'object',
           properties: {
             status: { type: 'string', enum: ['ACTIVE', 'COMPLETED', 'DROPPED', 'SUSPENDED'] },
-            batchId: { type: 'string' },
+            batchId: { type: 'string', format: 'uuid' },
             progressPercentage: { type: 'number', minimum: 0, maximum: 100 }
           }
         }
@@ -544,6 +602,8 @@ async function academicsRoutes(fastify, options) {
       if (!assertSameTenant(request, reply, existing.tenantId)) {
         return;
       }
+
+      if (!(await assertCourseBatch(reply, existing.courseId, request.body.batchId))) return;
 
       const useCase = container.resolve('UpdateEnrollmentStatusUseCase');
       const result = await useCase.execute({

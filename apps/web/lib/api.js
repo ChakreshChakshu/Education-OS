@@ -370,18 +370,23 @@ class ApiClient {
     }
   }
 
-  static async submitQuiz({ lessonModuleId, answers }) {
+  static async startQuiz(lessonModuleId) {
+    return this.quizAttemptRequest('start', { lessonModuleId });
+  }
+
+  static async submitQuiz({ lessonModuleId, attemptId, answers }) {
+    return this.quizAttemptRequest('submit', { lessonModuleId, attemptId, answers });
+  }
+
+  static async quizAttemptRequest(action, payload) {
     try {
-      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/quizzes/submit`, {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/quizzes/${action}`, {
         method: 'POST',
-        body: JSON.stringify({ lessonModuleId, answers })
+        body: JSON.stringify(payload)
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to submit quiz');
-      return data;
-    } catch (err) {
-      console.error('API submitQuiz Error:', err.message);
-      return { success: false, error: err.message };
+      return await res.json();
+    } catch {
+      return { success: false, error: 'Could not reach the quiz server. Try again.' };
     }
   }
 
@@ -540,6 +545,39 @@ class ApiClient {
     } catch (err) {
       console.error('API getEnrollments Error:', err.message);
       return { success: false, error: err.message };
+    }
+  }
+
+  static async requestCourseEnrollment(courseId, payload) {
+    return this.courseEnrollmentRequest(courseId, 'enroll', payload);
+  }
+
+  static async selfEnrollCourse(courseId) {
+    return this.courseEnrollmentRequest(courseId, 'self-enroll');
+  }
+
+  static async courseEnrollmentRequest(courseId, action, payload) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/public/courses/${encodeURIComponent(courseId)}/${action}`, {
+        method: 'POST',
+        body: JSON.stringify(payload || {})
+      });
+      return await res.json();
+    } catch {
+      return { success: false, error: 'Could not complete course enrollment.' };
+    }
+  }
+
+  static async saveCourseSettings(courseId, settings, { publish = false } = {}) {
+    try {
+      const url = `${API_BASE_URL}/internal/academics/courses/${encodeURIComponent(courseId)}`;
+      const response = await this._authorizedFetch(publish ? `${url}/publish` : url, {
+        method: publish ? 'POST' : 'PATCH',
+        body: JSON.stringify(publish ? {} : settings)
+      });
+      return await response.json();
+    } catch {
+      return { success: false, error: 'Could not update the course.' };
     }
   }
 

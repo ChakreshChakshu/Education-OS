@@ -1,5 +1,7 @@
 "use client";
 
+import { safeAssetUrl } from "@/lib/safe-asset-url";
+
 import React, { useState, useEffect, use } from "react";
 import Link from "next/link";
 import { useAuth } from "@/providers/auth-context";
@@ -102,6 +104,7 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
   }, [courseId, user?.id, user?.userId]);
 
   const activeModule = modules[activeModuleIndex] || null;
+  const documentUrl = safeAssetUrl(activeModule?.contentUrl);
 
   const toggleComplete = async (modId) => {
     const next = new Set(completedModuleIds);
@@ -217,7 +220,7 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
               {activeModule?.contentType === "VIDEO" && (
                 <div className="space-y-4">
                   <HlsVideoPlayer
-                    src={activeModule.hlsUrl || activeModule.contentUrl || "http://localhost:3001/uploads/hls/3300f639-98b8-491d-bac2-769503c599ea/master.m3u8"}
+                    src={safeAssetUrl(activeModule.hlsUrl || activeModule.contentUrl)}
                     title={activeModule.title}
                     chapters={[
                       { time: 0, title: "Introduction" },
@@ -252,11 +255,11 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
                       <h3 className="text-xl font-bold">{activeModule.title}</h3>
                       <p className="text-xs font-mono text-muted-foreground">{activeModule.contentUrl}</p>
                     </div>
-                    <a href={activeModule.contentUrl} target="_blank" rel="noreferrer">
+                    {documentUrl && <a href={documentUrl} target="_blank" rel="noopener noreferrer">
                       <Button size="lg" className="gap-2 font-bold cursor-pointer">
                         Download / Read PDF Document
                       </Button>
-                    </a>
+                    </a>}
                   </div>
                 </div>
               )}

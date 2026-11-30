@@ -10,11 +10,12 @@ const { EnrollStudentUseCase } = learningDomain.application;
 
 test('storefront sends student activation by email and consumes the link exactly once', async (t) => {
   const tenant = { id: randomUUID(), name: 'Tenant', status: 'ACTIVE' };
-  const course = { id: randomUUID(), tenantId: tenant.id, status: 'PUBLISHED', visibility: 'PUBLIC' };
+  const course = { id: randomUUID(), tenantId: tenant.id, status: 'PUBLISHED', visibility: 'PUBLIC', priceCents: 0 };
   const existingUser = { id: randomUUID(), email: 'existing@example.test', status: 'ACTIVE', passwordHash: 'existing-hash' };
   const users = new Map([[existingUser.email, existingUser]]);
   const events = [];
   let sessions = 0;
+  const enrollments = [];
   const secret = randomUUID();
   const tokenService = {
     generateToken: (payload, options) => jwt.sign(payload, secret, options),
@@ -55,7 +56,14 @@ test('storefront sends student activation by email and consumes the link exactly
       userRepository,
       roleAssignmentRepository: roles,
       tokenService,
-      enrollmentRepository: { findByStudentAndCourse: async () => null, save: async (enrollment) => enrollment }
+      enrollmentRepository: { findByStudentAndCourse: async (id, cid) => enrollments.find((entry) => entry.studentUserId === id && entry.courseId === cid),
+        save: async (enrollment) => { enrollments.push(enrollment); return enrollment; },
+        createFreeEnrollment: async (enrollment) => {
+          const existing = enrollments.find((entry) => entry.studentUserId === enrollment.studentUserId && entry.courseId === enrollment.courseId);
+          if (existing) return existing;
+          enrollments.push(enrollment);
+          return enrollment;
+        } }
     })
   };
   const app = Fastify();
@@ -67,23 +75,51 @@ test('storefront sends student activation by email and consumes the link exactly
 
   const existing = await app.inject({
     method: 'POST', url: '/public/storefront/tenant/enroll',
-    payload: { courseId: course.id, email: existingUser.email }
+    payload: { courseId: course.id, email: existingUser.email, name: "Existing" }
   });
-  assert.equal(existing.statusCode, 201);
-  assert.equal(events[0].payload.activationUrl, null);
+  assert.equal(existing.statusCode, 202);
+  assert.equal(events.length, 0);
+  assert.equal(enrollments.length, 0);
   assert.equal(existingUser.passwordHash, 'existing-hash');
 
   const registration = await app.inject({
-    method: 'POST', url: '/public/storefront/tenant/enroll',
-    payload: { courseId: course.id, email: 'new@example.test' }
+    method: 'POST', url: `/public/courses/${course.id}/enroll`,
+    payload: { email: 'new@example.test', name: 'New Student' }
   });
-  assert.equal(registration.statusCode, 201);
-  assert.equal(registration.json().enrollment.activationToken, undefined);
-  assert.equal(registration.json().enrollment.temporaryPassword, undefined);
-  const token = new URL(events[1].payload.activationUrl, 'https://example.test').searchParams.get('token');
+  assert.equal(registration.statusCode, 202);
+  assert.deepEqual(registration.json(), existing.json());
+  const token = new URL(events[0].payload.activationUrl, 'https://example.test').searchParams.get('token');
   assert.ok(token);
   assert.equal(registration.body.includes(token), false);
   const existingAccess = tokenService.generateToken({ userId: existingUser.id }, { expiresIn: '5m' });
+  const requestEnrollment = (path, payload, authenticated = true) => app.inject({
+    method: 'POST', url: path, payload,
+    headers: authenticated ? { authorization: `Bearer ${existingAccess}` } : {}
+  });
+  const selfPath = `/public/courses/${course.id}/self-enroll`;
+  assert.equal((await requestEnrollment(selfPath, {}, false)).statusCode, 401);
+  for (const [record, changes, expectedStatus] of [
+    [course, { priceCents: 4900 }, 403],
+    [course, { visibility: 'PRIVATE' }, 404],
+    [course, { status: 'DRAFT' }, 404],
+    [tenant, { status: 'SUSPENDED' }, 404]
+  ]) {
+    const original = { ...record };
+    Object.assign(record, changes);
+    assert.equal((await requestEnrollment(selfPath, {})).statusCode, expectedStatus);
+    assert.equal((await requestEnrollment(`/public/courses/${course.id}/enroll`, {
+      email: 'ineligible@example.test', name: 'Guest'
+    }, false)).statusCode, expectedStatus);
+    assert.equal((await requestEnrollment('/internal/academics/enrollments', { courseId: course.id })).statusCode, expectedStatus);
+    Object.assign(record, original);
+  }
+  const signedIn = await requestEnrollment(selfPath, { studentUserId: randomUUID() });
+  assert.equal(signedIn.statusCode, 200);
+  assert.equal(enrollments[1].studentUserId, existingUser.id);
+  assert.equal((await requestEnrollment(selfPath, {})).statusCode, 200);
+  assert.equal(enrollments.length, 2);
+  enrollments[1].drop();
+  assert.equal((await requestEnrollment(selfPath, {})).statusCode, 400);
   const adminEnroll = await app.inject({
     method: 'POST', url: '/internal/academics/enrollments',
     headers: { authorization: `Bearer ${existingAccess}` },
@@ -91,7 +127,7 @@ test('storefront sends student activation by email and consumes the link exactly
   });
   assert.equal(adminEnroll.statusCode, 201);
   assert.equal(adminEnroll.json().data.activationToken, undefined);
-  assert.ok(events[2].payload.activationUrl);
+  assert.ok(events[1].payload.activationUrl);
 
   const verify = () => app.inject(`/public/auth/verify-activation-token?token=${token}`);
   assert.equal((await verify()).statusCode, 200);
@@ -171,7 +207,7 @@ test('quiz API hides keys from students and completes only a server-graded passi
       options: [{ key: 'A', text: 'First' }, { key: 'B', text: 'Second' }],
       correct: 'B',
       explanation: 'Staff-only explanation',
-      passingScore: 90
+      passingScore: 90, maxAttempts: 3, timeLimitMinutes: 5
     }
   }).getValue();
   const course = { id: courseId, tenantId };
@@ -180,6 +216,34 @@ test('quiz API hides keys from students and completes only a server-graded passi
   const lessonModuleRepository = {
     findById: async (id) => id === lesson.id ? lesson : null,
     findByCourseId: async () => [lesson]
+  };
+  let now = Date.now();
+  const quizAttempts = [];
+  const quizSubmissionRepository = {
+    startAttempt: async ({ studentUserId, lessonModuleId, quiz, maxAttempts, timeLimitMinutes }) => {
+      const scoped = quizAttempts.filter((attempt) => attempt.studentUserId === studentUserId && attempt.lessonModuleId === lessonModuleId);
+      const open = scoped.find((attempt) => !attempt.receipt && attempt.expires_at > now);
+      if (open) return { ...open, server_now: now, attemptsUsed: scoped.length };
+      if (scoped.length >= maxAttempts) return null;
+      const attempt = {
+        id: randomUUID(), studentUserId, lessonModuleId, quiz,
+        started_at: now, expires_at: now + timeLimitMinutes * 60_000
+      };
+      quizAttempts.push(attempt);
+      return { ...attempt, server_now: now, attemptsUsed: scoped.length + 1 };
+    },
+    findAttempt: async ({ studentUserId, lessonModuleId, attemptId }) => {
+      const attempt = quizAttempts.find((item) => item.studentUserId === studentUserId && item.lessonModuleId === lessonModuleId && item.id === attemptId);
+      return attempt && { ...attempt, expired: attempt.expires_at <= now };
+    },
+    completeAttempt: async ({ receipt }) => {
+      const attempt = quizAttempts.find((item) => item.id === receipt.id);
+      if (attempt.receipt || attempt.expires_at <= now) return false;
+      attempt.receipt = receipt;
+      submissions.push(receipt);
+      if (receipt.passed) progress.push(receipt.lessonModuleId);
+      return true;
+    }
   };
   const markLessonCompleteUseCase = new MarkLessonCompleteUseCase({
     lessonModuleRepository,
@@ -199,8 +263,7 @@ test('quiz API hides keys from students and completes only a server-graded passi
     EnrollmentRepository: { findByStudentAndCourse: async () => ({ tenantId, status: 'ACTIVE' }) },
     MarkLessonCompleteUseCase: markLessonCompleteUseCase,
     SubmitQuizUseCase: new SubmitQuizUseCase({
-      lessonModuleRepository, markLessonCompleteUseCase,
-      quizSubmissionRepository: { save: async (submission) => submissions.push(submission) }
+      lessonModuleRepository, quizSubmissionRepository
     })
   };
   const app = Fastify();
@@ -220,23 +283,42 @@ test('quiz API hides keys from students and completes only a server-graded passi
   assert.equal((await modules()).json().data[0].quiz.correct, 'B');
   t.mock.restoreAll();
 
+  const start = () => app.inject({
+    method: 'POST', url: '/learning/quizzes/start', headers, payload: { lessonModuleId: lesson.id }
+  });
   const submit = (payload) => app.inject({
     method: 'POST', url: '/learning/quizzes/submit', headers,
     payload: { lessonModuleId: lesson.id, ...payload }
   });
-  assert.equal((await submit({ score: 100 })).statusCode, 400);
+  assert.equal((await submit({ answers: {} })).statusCode, 400);
   assert.equal((await app.inject({
     method: 'POST', url: '/learning/lessons/complete', headers,
     payload: { lessonModuleId: lesson.id }
   })).statusCode, 400);
-  const wrong = await submit({ answers: { q_legacy_1: ['A'] }, score: 100, passingScore: 0 });
+  const opened = await start();
+  assert.equal(opened.statusCode, 200);
+  const first = opened.json().data;
+  assert.equal(first.expiresAt - first.startedAt, 300_000);
+  assert.equal(first.attemptsRemaining, 2);
+  assert.equal((await start()).json().data.id, first.id);
+  assert.doesNotMatch(JSON.stringify(first.quiz), /"correct"|"isCorrect"|"explanation"/);
+  const wrong = await submit({ attemptId: first.id, answers: { q_legacy_1: ['A'] } });
   assert.equal(wrong.statusCode, 201);
   assert.equal(wrong.json().data.passed, false);
+  assert.deepEqual((await submit({ attemptId: first.id, answers: { q_legacy_1: ['B'] } })).json(), wrong.json());
   assert.equal(progress.length, 0);
-  const correct = await submit({ answers: { q_legacy_1: ['B'] } });
+
+  const second = (await start()).json().data;
+  now = second.expiresAt;
+  assert.equal((await submit({ attemptId: second.id, answers: { q_legacy_1: ['B'] } })).statusCode, 400);
+
+  const third = (await start()).json().data;
+  assert.equal(third.attemptsRemaining, 0);
+  const correct = await submit({ attemptId: third.id, answers: { q_legacy_1: ['B'] } });
   assert.equal(correct.statusCode, 201);
   assert.equal(correct.json().data.score, 100);
   assert.equal(correct.json().data.passed, true);
+  assert.equal((await start()).statusCode, 400);
   assert.equal(submissions.length, 2);
   assert.equal(progress.length, 1);
 });

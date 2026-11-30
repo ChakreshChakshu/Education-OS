@@ -156,7 +156,7 @@ test('course routes replace stored storage links with gated playback paths', asy
   const courseId = randomUUID();
   const tenant = { id: tenantId, status: 'ACTIVE' };
   const storedUrl = `https://legacy-cdn.example/hls/${assetId}/master.m3u8`;
-  const course = { id: courseId, tenantId, title: 'Course', visibility: 'PUBLIC' };
+  const course = { id: courseId, tenantId, title: 'Course', visibility: 'PUBLIC', status: 'PUBLISHED' };
   const services = {
     TokenService: { verifyToken: () => ({ userId: randomUUID() }) },
     RoleAssignmentRepository: {

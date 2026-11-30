@@ -33,7 +33,7 @@ async function syncNeonDatabase() {
 
   const client = new pg.Client({
     connectionString: process.env.DATABASE_URL,
-    ssl: { rejectUnauthorized: false }
+    ssl: { rejectUnauthorized: true }
   });
 
   try {
@@ -113,6 +113,16 @@ async function syncNeonDatabase() {
         deleted_by UUID,
         version INTEGER NOT NULL DEFAULT 1
       );`,
+      `ALTER TABLE courses
+        ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES organizations(id),
+        ADD COLUMN IF NOT EXISTS slug VARCHAR(255),
+        ADD COLUMN IF NOT EXISTS short_description TEXT,
+        ADD COLUMN IF NOT EXISTS thumbnail_file_id UUID,
+        ADD COLUMN IF NOT EXISTS level VARCHAR(50) NOT NULL DEFAULT 'ALL_LEVELS',
+        ADD COLUMN IF NOT EXISTS language VARCHAR(50) NOT NULL DEFAULT 'en',
+        ADD COLUMN IF NOT EXISTS visibility VARCHAR(50) NOT NULL DEFAULT 'PRIVATE',
+        ADD COLUMN IF NOT EXISTS credits INTEGER NOT NULL DEFAULT 3;`,
+      `ALTER TABLE courses ADD COLUMN IF NOT EXISTS price_cents INTEGER NOT NULL DEFAULT 4900 CHECK (price_cents >= 0);`,
 
       // 5. Lesson Modules Table
       `CREATE TABLE IF NOT EXISTS lesson_modules (
@@ -128,6 +138,10 @@ async function syncNeonDatabase() {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         deleted_at TIMESTAMPTZ
       );`,
+
+      `ALTER TABLE lesson_modules
+        ADD COLUMN IF NOT EXISTS hls_url TEXT,
+        ADD COLUMN IF NOT EXISTS is_preview BOOLEAN NOT NULL DEFAULT FALSE;`,
 
       // 6. Enrollments Table
       `CREATE TABLE IF NOT EXISTS enrollments (
@@ -245,6 +259,16 @@ async function syncNeonDatabase() {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );`,
 
+      `ALTER TABLE batches
+        ADD COLUMN IF NOT EXISTS created_by UUID,
+        ADD COLUMN IF NOT EXISTS updated_by UUID,
+        ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS deleted_by UUID,
+        ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;`,
+      `ALTER TABLE enrollments
+        ADD COLUMN IF NOT EXISTS batch_id UUID REFERENCES batches(id),
+        ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();`,
+
       // 16. Subjects Table
       `CREATE TABLE IF NOT EXISTS subjects (
         id UUID PRIMARY KEY,
@@ -277,13 +301,69 @@ async function syncNeonDatabase() {
         passed BOOLEAN NOT NULL DEFAULT FALSE,
         submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );`
+      );`,
+
+      `CREATE TABLE IF NOT EXISTS quiz_attempts (
+        id UUID PRIMARY KEY,
+        student_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        lesson_module_id UUID NOT NULL REFERENCES lesson_modules(id) ON DELETE CASCADE,
+        quiz JSONB NOT NULL,
+        started_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp(),
+        expires_at TIMESTAMPTZ,
+        receipt JSONB
+      );`,
+      `CREATE INDEX IF NOT EXISTS idx_quiz_attempts_student_lesson
+        ON quiz_attempts(student_user_id, lesson_module_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_quiz_submissions_student_lesson
+        ON quiz_submissions(student_user_id, lesson_module_id);`,
+
+      // 19. Outbox Events Table
+      `CREATE TABLE IF NOT EXISTS outbox_events (
+        id UUID PRIMARY KEY,
+        event_name VARCHAR(100) NOT NULL,
+        aggregate_type VARCHAR(100) NOT NULL,
+        aggregate_id UUID NOT NULL,
+        payload JSONB NOT NULL,
+        status VARCHAR(50) NOT NULL DEFAULT 'PENDING',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        processed_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );`,
+      `CREATE INDEX IF NOT EXISTS idx_outbox_status_created ON outbox_events(status, created_at);`,
+
+      // 20. Jobs Table (Queue Engine)
+      `CREATE TABLE IF NOT EXISTS jobs (
+        id UUID PRIMARY KEY,
+        job_name VARCHAR(100) NOT NULL,
+        queue_name VARCHAR(50) NOT NULL DEFAULT 'default',
+        payload JSONB NOT NULL,
+        status VARCHAR(50) NOT NULL DEFAULT 'PENDING',
+        priority INTEGER NOT NULL DEFAULT 0,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        max_attempts INTEGER NOT NULL DEFAULT 5,
+        available_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        started_at TIMESTAMPTZ,
+        completed_at TIMESTAMPTZ,
+        failed_at TIMESTAMPTZ,
+        last_error TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );`,
+      `CREATE INDEX IF NOT EXISTS idx_jobs_status_available ON jobs(status, available_at, priority DESC);`,
+      `CREATE INDEX IF NOT EXISTS idx_jobs_queue_name ON jobs(queue_name);`,
+
+      // 21. Media Assets Schema Enhancements (for HLS & Storage Keys)
+      `ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS storage_key TEXT;`,
+      `ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS hls_manifest_url TEXT;`,
+      `ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();`,
+      `ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;`,
+      `ALTER TABLE media_assets ALTER COLUMN storage_url DROP NOT NULL;`
     ];
 
     for (const sql of sqlStatements) {
       await client.query(sql);
     }
-    console.log('[Neon Sync] SUCCESS! All 18 database tables created on Neon PostgreSQL cloud! 🚀');
+    console.log('[Neon Sync] SUCCESS! Database tables created on Neon PostgreSQL cloud! 🚀');
 
     await client.end();
   } catch (err) {

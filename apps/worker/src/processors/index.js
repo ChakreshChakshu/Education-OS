@@ -26,6 +26,11 @@ try {
 const transcoder = new VideoTranscoder();
 const mailProvider = new ResendMailProvider();
 
+function escapeHtml(value) {
+  const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  return String(value).replace(/[&<>"']/g, (character) => entities[character]);
+}
+
 async function uploadDirectoryToR2(r2Provider, localDir, r2Prefix) {
   const entries = fs.readdirSync(localDir, { withFileTypes: true });
   for (const entry of entries) {
@@ -202,11 +207,11 @@ const PROCESSORS = {
           </div>
           <h2 style="font-size: 22px; font-weight: 800; color: #0f172a; margin-bottom: 12px; text-align: center;">You have been enrolled in a course!</h2>
           <p style="font-size: 15px; line-height: 1.6; color: #475569; margin-bottom: 20px;">
-            Hello <strong>${payload.name || 'Student'}</strong>,<br/>
-            You have been enrolled in <strong>${payload.courseTitle || 'your academic curriculum'}</strong>${payload.courseCode ? ` (${payload.courseCode})` : ''}.
+            Hello <strong>${escapeHtml(payload.name || 'Student')}</strong>,<br/>
+            You have been enrolled in <strong>${escapeHtml(payload.courseTitle || 'your academic curriculum')}</strong>${payload.courseCode ? ` (${escapeHtml(payload.courseCode)})` : ''}.
           </p>
           <div style="text-align: center; margin-bottom: 28px;">
-            <a href="${activationLink}" style="display: inline-block; background-color: #2563eb; color: #ffffff; font-weight: 700; font-size: 15px; padding: 14px 28px; text-decoration: none; border-radius: 8px; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);">
+            <a href="${escapeHtml(activationLink)}" style="display: inline-block; background-color: #2563eb; color: #ffffff; font-weight: 700; font-size: 15px; padding: 14px 28px; text-decoration: none; border-radius: 8px; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);">
               ${action}
             </a>
           </div>
@@ -232,8 +237,7 @@ const PROCESSORS = {
       const resetLink = createPasswordResetLink(token);
 
       const recipientName = payload.name || 'User';
-      const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-      const safeName = recipientName.replace(/[&<>"']/g, (character) => entities[character]);
+      const safeName = escapeHtml(recipientName);
 
       html = `
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 580px; margin: 0 auto; padding: 36px 24px; background-color: #ffffff; color: #1e293b; border-radius: 16px; border: 1px solid #e2e8f0;">
@@ -246,7 +250,7 @@ const PROCESSORS = {
             We received a request to reset the password for your EducationOS account. Click the button below to choose a new password:
           </p>
           <div style="text-align: center; margin: 32px 0;">
-            <a href="${resetLink}" style="display: inline-block; background-color: #2563eb; color: #ffffff; font-weight: 700; font-size: 15px; padding: 14px 32px; text-decoration: none; border-radius: 10px; box-shadow: 0 2px 4px 0 rgba(37, 99, 235, 0.2);">
+            <a href="${escapeHtml(resetLink)}" style="display: inline-block; background-color: #2563eb; color: #ffffff; font-weight: 700; font-size: 15px; padding: 14px 32px; text-decoration: none; border-radius: 10px; box-shadow: 0 2px 4px 0 rgba(37, 99, 235, 0.2);">
               Reset Your Password
             </a>
           </div>
@@ -254,7 +258,7 @@ const PROCESSORS = {
             If the button above does not work, copy and paste this link into your browser:
           </p>
           <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; font-size: 12px; word-break: break-all; color: #2563eb; font-family: monospace; margin-bottom: 28px;">
-            ${resetLink}
+            ${escapeHtml(resetLink)}
           </div>
           <div style="border-top: 1px solid #f1f5f9; padding-top: 20px;">
             <p style="font-size: 12px; line-height: 1.5; color: #94a3b8; margin: 0;">
@@ -268,10 +272,10 @@ const PROCESSORS = {
       subject = subject || 'Welcome to Education Operating System';
       html = `
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 32px 24px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px;">
-          <h2 style="color: #0f172a; font-size: 20px; font-weight: 800; margin-bottom: 12px;">Welcome to EducationOS, ${payload.name || 'User'}!</h2>
+          <h2 style="color: #0f172a; font-size: 20px; font-weight: 800; margin-bottom: 12px;">Welcome to EducationOS, ${escapeHtml(payload.name || 'User')}!</h2>
           <p style="color: #475569; font-size: 14px; line-height: 1.6;">Your multi-tenant academic portal account is ready. Access the campus dashboard below:</p>
           <div style="margin: 24px 0;">
-            <a href="${appUrl}/dashboard" style="background: #0f172a; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: 700; font-size: 14px;">Open Dashboard</a>
+            <a href="${escapeHtml(appUrl)}/dashboard" style="background: #0f172a; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: 700; font-size: 14px;">Open Dashboard</a>
           </div>
         </div>
       `;

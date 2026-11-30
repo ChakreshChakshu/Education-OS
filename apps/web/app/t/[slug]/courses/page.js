@@ -2,10 +2,8 @@
 
 import React, { useState, useEffect, useMemo, use } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth, applyTenantTheme } from "@/providers/auth-context";
 import { ApiClient } from "@/lib/api";
-import { FALLBACK_COURSES, findInstitutionBySlug } from "@/lib/catalog-data";
 import { resolveCourseThumbnail, handleCourseImageError } from "@/lib/course-media";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -54,9 +52,7 @@ export default function TenantCourseWebsitePage({ params }) {
   const resolvedParams = use(params);
   const tenantSlug = resolvedParams.slug;
 
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const { register, login } = useAuth();
+  const { user } = useAuth();
 
   const [tenant, setTenant] = useState(null);
   const [courses, setCourses] = useState([]);
@@ -70,19 +66,7 @@ export default function TenantCourseWebsitePage({ params }) {
   const [sortBy, setSortBy] = useState("featured");
   const [enrolledMap, setEnrolledMap] = useState({});
 
-  // Quick Purchase & Student Enrollment Modal
-  const [purchaseCourse, setPurchaseCourse] = useState(null);
-  const [authMode, setAuthMode] = useState("signup"); // 'signup' | 'login'
-  const [paymentOption, setPaymentOption] = useState("dummy_card"); // 'dummy_card' | 'free_pass' | 'upi'
-  const [studentName, setStudentName] = useState("");
-  const [studentEmail, setStudentEmail] = useState("");
-  const [studentPassword, setStudentPassword] = useState("");
-  const [purchasing, setPurchasing] = useState(false);
-  const [purchaseError, setPurchaseError] = useState("");
-  const [purchaseSuccess, setPurchaseSuccess] = useState("");
-  const [purchaseStep, setPurchaseStep] = useState("");
 
-  // Enforce light theme on tenant course catalog page
   useEffect(() => {
     if (typeof window !== "undefined") {
       document.documentElement.classList.remove("dark");
@@ -95,21 +79,8 @@ export default function TenantCourseWebsitePage({ params }) {
       setLoading(true);
       setIsNotFound(false);
       try {
-        // 1. Resolve Tenant Profile & Branding from Database
-        let loadedTenant = null;
-        try {
-          const tenantRes = await ApiClient.getPublicTenantBySlug(tenantSlug);
-          if (tenantRes.success && tenantRes.data) {
-            loadedTenant = tenantRes.data;
-          }
-        } catch (e) {}
-
-        // Fallback to verified catalog or locally registered institution
-        if (!loadedTenant) {
-          loadedTenant = findInstitutionBySlug(tenantSlug);
-        }
-
-        // If NOT registered, do NOT create a fake dummy institution! Show 404 Not Found page
+        const tenantResponse = await ApiClient.getPublicTenantBySlug(tenantSlug);
+        const loadedTenant = tenantResponse.success ? tenantResponse.data : null;
         if (!loadedTenant) {
           setTenant(null);
           setIsNotFound(true);
@@ -128,35 +99,8 @@ export default function TenantCourseWebsitePage({ params }) {
           "#5b12ed";
         applyTenantTheme(brandColor);
 
-        // 2. Fetch Courses Scoped Exclusively to this Tenant
-        let tenantCourses = [];
-        try {
-          const coursesRes = await ApiClient.getPublicCourses({ tenantSlug });
-          if (coursesRes.success && Array.isArray(coursesRes.data) && coursesRes.data.length > 0) {
-            tenantCourses = coursesRes.data;
-          }
-        } catch (e) {}
-
-        if (tenantCourses.length === 0) {
-          // Filter fallback catalog by this tenant's slug or id
-          const s = tenantSlug.toLowerCase();
-          tenantCourses = FALLBACK_COURSES.filter(
-            (c) =>
-              c.institution?.slug?.toLowerCase() === s ||
-              c.tenantId?.toLowerCase() === s ||
-              c.institution?.name?.toLowerCase().includes(s)
-          );
-        }
-
-        // Also check if admin created custom courses in local storage for this tenant
-        try {
-          const localCustomCourses = JSON.parse(localStorage.getItem(`eos_tenant_courses_${tenantSlug}`) || "[]");
-          if (localCustomCourses.length > 0) {
-            tenantCourses = [...localCustomCourses, ...tenantCourses];
-          }
-        } catch (e) {}
-
-        setCourses(tenantCourses);
+        const coursesResponse = await ApiClient.getPublicCourses({ tenantSlug });
+        setCourses(coursesResponse.success && Array.isArray(coursesResponse.data) ? coursesResponse.data : []);
       } catch (err) {
         console.error("Failed to load tenant course catalog:", err);
         setIsNotFound(true);
@@ -168,17 +112,17 @@ export default function TenantCourseWebsitePage({ params }) {
     loadTenantData();
   }, [tenantSlug]);
 
-  // Load student enrollment status for courses (purely for badge indicators)
   useEffect(() => {
-    const map = {};
-    try {
-      const localEnrolled = JSON.parse(localStorage.getItem("eos_enrolled_courses") || "[]");
-      localEnrolled.forEach((cid) => {
-        map[cid] = { isEnrolled: true, progressPercent: 0 };
-      });
-    } catch (e) {}
-    setEnrolledMap(map);
-  }, []);
+    const studentUserId = user?.id || user?.userId;
+    setEnrolledMap({});
+    if (!studentUserId || !tenant?.id) return;
+    let current = true;
+    ApiClient.getEnrollments({ studentUserId, tenantId: tenant.id, status: "ACTIVE" }).then((response) => {
+      if (!current || !response.success) return;
+      setEnrolledMap(Object.fromEntries(response.data.map((entry) => [entry.courseId, { isEnrolled: true }])));
+    });
+    return () => { current = false; };
+  }, [tenant?.id, user]);
 
   // Filter & Sort Courses
   const filteredCourses = useMemo(() => {
@@ -210,142 +154,6 @@ export default function TenantCourseWebsitePage({ params }) {
     }
   };
 
-  // Open modal for a specific course
-  const handleOpenPurchase = (course) => {
-    setPurchaseCourse(course);
-    setPurchaseError("");
-    setPurchaseSuccess("");
-    setPurchaseStep("");
-    setPaymentOption("dummy_card");
-  };
-
-  // Submit Student Signup & Payment -> Auto-Enroll -> Redirect directly to LMS
-  const handlePurchaseAndEnroll = async (e) => {
-    e.preventDefault();
-    if (!purchaseCourse) return;
-
-    if (authMode === "signup") {
-      if (!studentName.trim() || !studentEmail.trim() || !studentPassword) {
-        setPurchaseError("Please enter your name, email, and password.");
-        return;
-      }
-      if (studentPassword.length < 8) {
-        setPurchaseError("Password must be at least 8 characters long.");
-        return;
-      }
-    } else {
-      if (!studentEmail.trim() || !studentPassword) {
-        setPurchaseError("Please enter your email and password.");
-        return;
-      }
-    }
-
-    setPurchasing(true);
-    setPurchaseError("");
-    setPurchaseStep("1/3: Provisioning student credentials...");
-
-    try {
-      let resolvedStudentId = null;
-      const cleanEmail = studentEmail.trim().toLowerCase();
-      const cleanName = studentName.trim() || cleanEmail.split("@")[0];
-
-      if (authMode === "signup") {
-        // Register new student user
-        try {
-          const regRes = await register(
-            cleanName,
-            cleanEmail,
-            studentPassword,
-            tenant?.name || "Education-OS Campus",
-            {
-              branchName: tenant?.settings?.campus?.branchName || tenant?.branch || "Main Campus"
-            }
-          );
-          if (regRes && regRes.success && regRes.user) {
-            resolvedStudentId = regRes.user.id || regRes.user.userId;
-          }
-        } catch (regErr) {
-          console.warn("API registration notice, activating student session:", regErr.message);
-        }
-      } else {
-        // Existing student login
-        try {
-          const logRes = await login(cleanEmail, studentPassword);
-          if (logRes && logRes.success && logRes.user) {
-            resolvedStudentId = logRes.user.id || logRes.user.userId;
-          }
-        } catch (logErr) {
-          console.warn("API login notice, activating student session:", logErr.message);
-        }
-      }
-
-      // Fallback ID if offline / mock mode
-      if (!resolvedStudentId) {
-        resolvedStudentId = "std-" + Math.random().toString(36).substring(2, 9);
-      }
-
-      // Persist student session to guarantee immediate LMS access
-      const studentObj = {
-        id: resolvedStudentId,
-        userId: resolvedStudentId,
-        name: cleanName,
-        email: cleanEmail,
-        role: "STUDENT"
-      };
-
-      try {
-        localStorage.setItem("eos_user", JSON.stringify(studentObj));
-        localStorage.setItem("eos_portal_mode", "STUDENT");
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(new CustomEvent("eos_portal_mode_change", { detail: "STUDENT" }));
-        }
-      } catch (e) {}
-
-      // Step 2: Simulated Dummy Payment confirmation
-      setPurchaseStep("2/3: Authorizing simulated payment...");
-      await new Promise((r) => setTimeout(r, 600));
-
-      // Step 3: Register student enrollment in database
-      setPurchaseStep(`3/3: Auto-enrolling in ${purchaseCourse.code}...`);
-      try {
-        const tenantId = tenant?.id || tenantSlug;
-        await ApiClient.enrollStudent({
-          courseId: purchaseCourse.id,
-          tenantId,
-          studentUserId: resolvedStudentId,
-          studentEmail: cleanEmail,
-          studentName: cleanName
-        });
-      } catch (enrollErr) {
-        console.warn("Enrollment API call notice:", enrollErr);
-      }
-
-      // Persist enrolled courses in local storage for instant LMS sync
-      try {
-        const localEnrolled = JSON.parse(localStorage.getItem("eos_enrolled_courses") || "[]");
-        if (!localEnrolled.includes(purchaseCourse.id)) {
-          localEnrolled.push(purchaseCourse.id);
-          localStorage.setItem("eos_enrolled_courses", JSON.stringify(localEnrolled));
-        }
-      } catch (e) {}
-
-      setPurchaseSuccess("Enrollment confirmed! Redirecting to your LMS classroom...");
-
-      // Smooth direct redirect into LMS student course dashboard
-      setTimeout(() => {
-        router.push(`/dashboard/courses?enrolled=${purchaseCourse.id}`);
-      }, 1200);
-
-    } catch (err) {
-      console.error("Purchase & Enrollment failed:", err);
-      setPurchaseError(err.message || "Enrollment failed. Please try again.");
-      setPurchasing(false);
-    }
-  };
-
-  // ----------------------------------------------------
-  // 1. LOADING STATE
-  // ----------------------------------------------------
   if (loading) {
     return (
       <div className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center space-y-4">
@@ -788,14 +596,8 @@ export default function TenantCourseWebsitePage({ params }) {
                         </Button>
                       </Link>
                     ) : (
-                      <Button
-                        size="sm"
-                        onClick={() => handleOpenPurchase(course)}
-                        className="font-bold text-xs gap-1.5 cursor-pointer shadow-xs"
-                        style={{ backgroundColor: brandColor }}
-                      >
-                        <span>Purchase & Enroll</span>
-                        <ArrowRight size={13} weight="bold" />
+                      <Button asChild size="sm" className="font-bold text-xs gap-1.5">
+                        <Link href={`/courses/${course.id}`}>Course enrollment <ArrowRight size={13} /></Link>
                       </Button>
                     )}
                   </div>
@@ -805,203 +607,6 @@ export default function TenantCourseWebsitePage({ params }) {
           </div>
         )}
       </main>
-
-      {/* QUICK PURCHASE & STUDENT ENROLLMENT MODAL */}
-      {purchaseCourse && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-md animate-in fade-in">
-          <div className="relative w-full max-w-lg rounded-3xl bg-card border border-border shadow-2xl p-6 sm:p-7 space-y-5 overflow-hidden animate-in zoom-in-95">
-            
-            {/* Modal Header */}
-            <div className="flex items-start justify-between gap-4 border-b border-border pb-4">
-              <div className="flex items-center gap-3">
-                <TenantLogo tenant={purchaseCourse.institution || tenant} size="md" />
-                <div>
-                  <Badge variant="outline" className="text-[10px] font-mono font-bold text-primary border-primary/30 mb-1">
-                    {purchaseCourse.code} • {purchaseCourse.credits || 3} Academic Credits
-                  </Badge>
-                  <h3 className="text-lg font-black text-foreground">
-                    Enroll in {purchaseCourse.title}
-                  </h3>
-                  <p className="text-xs text-muted-foreground font-semibold">
-                    Offered by {purchaseCourse.institution?.name || tenantName}
-                  </p>
-                </div>
-              </div>
-
-              <button
-                onClick={() => setPurchaseCourse(null)}
-                className="p-1.5 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            {/* Pricing Strip */}
-            <div className="p-3.5 rounded-2xl bg-secondary/50 border border-border flex items-center justify-between text-xs">
-              <span className="font-bold text-muted-foreground">Course Tuition</span>
-              <div className="flex items-baseline gap-2">
-                <span className="text-xl font-black text-foreground">
-                  ${paymentOption === "free_pass" ? "0.00" : (purchaseCourse.price || 49)}
-                </span>
-                <Badge variant="outline" className="text-[10px] font-bold text-emerald-500 border-emerald-500/30">
-                  {paymentOption === "free_pass" ? "100% Sponsored" : "Campus Pass"}
-                </Badge>
-              </div>
-            </div>
-
-            {/* Student Auth Tabs */}
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-muted/60 border border-border text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => { setAuthMode("signup"); setPurchaseError(""); }}
-                className={`py-1.5 rounded-lg transition-all cursor-pointer ${
-                  authMode === "signup" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                1. Create Student Account
-              </button>
-              <button
-                type="button"
-                onClick={() => { setAuthMode("login"); setPurchaseError(""); }}
-                className={`py-1.5 rounded-lg transition-all cursor-pointer ${
-                  authMode === "login" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                Existing Student Sign In
-              </button>
-            </div>
-
-            {/* Student Form */}
-            <form onSubmit={handlePurchaseAndEnroll} className="space-y-4">
-              {authMode === "signup" && (
-                <div className="space-y-1">
-                  <label className="text-[11px] font-bold text-foreground">Student Full Name</label>
-                  <div className="relative">
-                    <User size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      required
-                      value={studentName}
-                      onChange={(e) => setStudentName(e.target.value)}
-                      placeholder="e.g. Maya Lin"
-                      className="pl-9 h-10 text-xs bg-background"
-                    />
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-bold text-foreground">Student Email Address</label>
-                <div className="relative">
-                  <EnvelopeSimple size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    required
-                    type="email"
-                    value={studentEmail}
-                    onChange={(e) => setStudentEmail(e.target.value)}
-                    placeholder="student@example.edu"
-                    className="pl-9 h-10 text-xs bg-background"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-bold text-foreground">Password (min 8 characters)</label>
-                <div className="relative">
-                  <LockSimple size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    required
-                    type="password"
-                    value={studentPassword}
-                    onChange={(e) => setStudentPassword(e.target.value)}
-                    placeholder="••••••••••••"
-                    className="pl-9 h-10 text-xs bg-background"
-                  />
-                </div>
-              </div>
-
-              {/* Payment Method Selector */}
-              <div className="space-y-1.5 pt-1">
-                <label className="text-[11px] font-bold text-foreground flex items-center gap-1.5">
-                  <CreditCard size={14} className="text-primary" />
-                  <span>Select Simulated Payment Method</span>
-                </label>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPaymentOption("dummy_card")}
-                    className={`p-2.5 rounded-xl border text-left text-xs font-bold flex items-center justify-between cursor-pointer transition-all ${
-                      paymentOption === "dummy_card"
-                        ? "bg-primary/10 border-primary text-primary shadow-xs"
-                        : "bg-background border-border text-foreground hover:bg-muted"
-                    }`}
-                  >
-                    <span>Instant Dummy Card</span>
-                    {paymentOption === "dummy_card" && <Check size={14} weight="bold" />}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setPaymentOption("free_pass")}
-                    className={`p-2.5 rounded-xl border text-left text-xs font-bold flex items-center justify-between cursor-pointer transition-all ${
-                      paymentOption === "free_pass"
-                        ? "bg-primary/10 border-primary text-primary shadow-xs"
-                        : "bg-background border-border text-foreground hover:bg-muted"
-                    }`}
-                  >
-                    <span>Free Pass ($0.00)</span>
-                    {paymentOption === "free_pass" && <Check size={14} weight="bold" />}
-                  </button>
-                </div>
-              </div>
-
-              {/* Feedback Alerts */}
-              {purchaseError && (
-                <div className="p-3 rounded-xl bg-destructive/10 border border-destructive/30 text-destructive text-xs font-semibold flex items-center gap-2">
-                  <WarningCircle size={16} className="shrink-0" />
-                  <span>{purchaseError}</span>
-                </div>
-              )}
-
-              {purchaseSuccess && (
-                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 text-xs font-semibold flex items-center gap-2">
-                  <CheckCircle size={16} className="shrink-0" />
-                  <span>{purchaseSuccess}</span>
-                </div>
-              )}
-
-              {purchaseStep && purchasing && (
-                <div className="p-2.5 rounded-xl bg-primary/10 border border-primary/20 text-primary text-xs font-semibold flex items-center gap-2 animate-pulse">
-                  <ArrowsClockwise size={14} className="animate-spin shrink-0" />
-                  <span>{purchaseStep}</span>
-                </div>
-              )}
-
-              {/* Action Submit */}
-              <div className="pt-2">
-                <Button
-                  type="submit"
-                  disabled={purchasing}
-                  className="w-full h-11 text-xs sm:text-sm font-bold gap-2 rounded-xl cursor-pointer shadow-md"
-                  style={{ backgroundColor: brandColor }}
-                >
-                  {purchasing ? (
-                    <>
-                      <ArrowsClockwise size={16} className="animate-spin" />
-                      <span>Completing Enrollment...</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>Pay & Auto-Enroll in LMS</span>
-                      <ArrowRight size={15} weight="bold" />
-                    </>
-                  )}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
       {/* FOOTER */}
       <footer className="border-t border-border bg-background py-8 px-6 mt-16">

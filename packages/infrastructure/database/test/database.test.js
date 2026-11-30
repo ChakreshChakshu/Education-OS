@@ -383,19 +383,17 @@ test('workspace role lookup prefers the strongest tenant-wide assignment in each
   const secondTenant = randomUUID();
   const scopedOrganization = randomUUID();
   const repo = new DrizzleRoleAssignmentRepository({
-    connect: async () => ({
-      query: async (sql, params) => {
-        assert.deepEqual(params, [userId]);
-        return {
-          rows: [
-            { tenant_id: firstTenant, organization_id: null, role_name: 'STUDENT' },
-            { tenant_id: secondTenant, organization_id: scopedOrganization, role_name: 'ADMIN' },
-            { tenant_id: firstTenant, organization_id: null, role_name: 'ADMIN' },
-            { tenant_id: secondTenant, organization_id: null, role_name: 'INSTRUCTOR' }
-          ]
-        };
-      }
-    })
+    query: async (sql, params) => {
+      assert.deepEqual(params, [userId]);
+      return {
+        rows: [
+          { tenant_id: firstTenant, organization_id: null, role_name: 'STUDENT' },
+          { tenant_id: secondTenant, organization_id: scopedOrganization, role_name: 'ADMIN' },
+          { tenant_id: firstTenant, organization_id: null, role_name: 'ADMIN' },
+          { tenant_id: secondTenant, organization_id: null, role_name: 'INSTRUCTOR' }
+        ]
+      };
+    }
   });
 
   const roles = await repo.findTenantsWithRolesForUser(userId);

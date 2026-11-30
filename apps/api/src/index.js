@@ -1,6 +1,8 @@
 const Fastify = require('fastify');
 const cors = require('@fastify/cors');
 const cookie = require('@fastify/cookie');
+const helmet = require('@fastify/helmet');
+const rateLimit = require('@fastify/rate-limit');
 const dotenv = require('dotenv');
 const uploadRoutes = require('./routes/uploads');
 const { container } = require('./bootstrap/container');
@@ -17,12 +19,17 @@ dotenv.config();
 registerProviders(container);
 registerServices(container);
 
-const fastify = Fastify({ 
+const trustedProxies = (process.env.API_TRUSTED_PROXIES || '').split(',').map((proxy) => proxy.trim()).filter(Boolean);
+const fastify = Fastify({
   logger: { serializers: { req: requestLogDetails } },
-  bodyLimit: 104857600 // 100 MB body limit for media uploads
+  bodyLimit: 1024 * 1024,
+  trustProxy: trustedProxies.length > 0 ? trustedProxies : false
 });
 
 async function start() {
+  await fastify.register(helmet);
+  await fastify.register(rateLimit, { global: false });
+
   // credentials:true + an explicit origin (never '*') are both required for the
   // browser to accept and send httpOnly auth cookies cross-port (web:3000 -> api:3001).
   await fastify.register(cors, {

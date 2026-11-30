@@ -27,54 +27,7 @@ export default async function CourseDetailPage({ params }) {
 
   // 2. Fetch course syllabus
   const courseRes = await ApiClient.getStorefrontCourse(slug, courseId);
-  let course = courseRes.success ? courseRes.course : null;
+  if (!courseRes.success || !courseRes.course) notFound();
 
-  // Fallback demo course if course ID was from sample catalog, otherwise 404
-  if (!course) {
-    if (courseId === "course-1" || courseId === "course-2" || courseId === "course-3") {
-      course = {
-        id: courseId,
-        title: courseId === "course-1"
-          ? "Modern Full-Stack Cloud Architecture"
-          : courseId === "course-2"
-          ? "Database Engineering & Drizzle ORM"
-          : "Applied System Security & Cryptography",
-        code: courseId === "course-1" ? "CS-401" : courseId === "course-2" ? "DB-201" : "SEC-301",
-        level: courseId === "course-1" ? "ADVANCED" : courseId === "course-2" ? "INTERMEDIATE" : "BEGINNER",
-      credits: 4,
-      price: courseId === "course-1" ? 9900 : 4900,
-      currency: "USD",
-      shortDescription: "A comprehensive course designed to build production-grade competence with live video lessons, hands-on architectural design, and graduation capstone.",
-      description: "In this course, you will learn the end-to-end patterns required to engineer modern software systems. From foundational protocols to resilient cloud deployments, each module features focused video lessons and practical milestone evaluations.",
-      modules: [
-        {
-          id: "mod-1",
-          order: 1,
-          title: "Module 1: Foundations, Tooling & Setup",
-          contentType: "VIDEO",
-          isPreview: true,
-          contentUrl: "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
-        },
-        {
-          id: "mod-2",
-          order: 2,
-          title: "Module 2: Core Domain Modeling & Use Case Design",
-          contentType: "VIDEO",
-          isPreview: false
-        },
-        {
-          id: "mod-3",
-          order: 3,
-          title: "Module 3: Production Hardening & Capstone Quiz",
-          contentType: "QUIZ",
-          isPreview: false
-        }
-      ]
-    };
-    } else {
-      notFound();
-    }
-  }
-
-  return <CourseDetailClient course={course} tenant={tenant} slug={slug} />;
+  return <CourseDetailClient course={courseRes.course} tenant={tenant} />;
 }

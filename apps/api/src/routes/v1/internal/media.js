@@ -6,7 +6,7 @@ const { requireTenant, isUuid, getUserId, isDevAuthBypassEnabled } = require('..
 async function mediaRoutes(fastify, options) {
   const container = options.container;
 
-  fastify.post('/upload', { preHandler: authorize('media.upload') }, async (request, reply) => {
+  fastify.post('/upload', { bodyLimit: 100 * 1024 * 1024, preHandler: authorize('media.upload') }, async (request, reply) => {
     if (!requireTenant(request, reply)) {
       return;
     }

@@ -66,6 +66,7 @@ test('Tenant Public Storefront API Flow', async (t) => {
     shortDescription: 'Foundations of orbital trajectories and rocket propulsion.',
     level: 'BEGINNER',
     visibility: 'PUBLIC',
+    priceCents: 0,
     status: 'PUBLISHED'
   }).getValue();
   await courseRepo.save(course);
@@ -122,9 +123,9 @@ test('Tenant Public Storefront API Flow', async (t) => {
         name: 'Neil Armstrong'
       }
     });
-    assert.equal(res.statusCode, 201);
+    assert.equal(res.statusCode, 202);
     const body = JSON.parse(res.payload);
     assert.equal(body.success, true);
-    assert.ok(body.enrollment);
+    assert.equal(body.enrollment, undefined);
   });
 });

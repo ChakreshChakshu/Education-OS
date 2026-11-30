@@ -124,7 +124,7 @@ test('MarkLessonCompleteUseCase records student lesson completion', async () => 
   assert.equal(secondResult.getValue().alreadyCompleted, true);
 });
 
-test('SubmitQuizUseCase grades the stored weighted quiz and completes only a verified pass', async () => {
+test('SubmitQuizUseCase validates answers and sends only server-computed grades to persistence', async () => {
   const lessonModuleRepository = new MockLessonModuleRepository();
   const studentProgressRepository = new MockStudentProgressRepository();
   const submissions = [];
@@ -152,11 +152,13 @@ test('SubmitQuizUseCase grades the stored weighted quiz and completes only a ver
   const markLessonCompleteUseCase = new MarkLessonCompleteUseCase({ lessonModuleRepository, studentProgressRepository });
   const useCase = new SubmitQuizUseCase({
     lessonModuleRepository,
-    quizSubmissionRepository: { save: async (submission) => submissions.push(submission) },
-    markLessonCompleteUseCase
+    quizSubmissionRepository: {
+      findAttempt: async () => ({ quiz: lesson.quiz }),
+      completeAttempt: async ({ receipt }) => { submissions.push(receipt); return true; }
+    }
   });
-  const target = { studentUserId, lessonModuleId: lesson.id };
-  const wrong = await useCase.execute({ ...target, answers: { q1: ['c', 'a'] }, score: 100, passingScore: 0 });
+  const target = { studentUserId, lessonModuleId: lesson.id, attemptId: crypto.randomUUID() };
+  const wrong = await useCase.execute({ ...target, answers: { q1: ['c', 'a'] } });
   assert.equal(wrong.getValue().score, 75);
   assert.equal(wrong.getValue().passed, false);
   assert.equal((await markLessonCompleteUseCase.execute(target)).isFailure, true);
@@ -169,7 +171,6 @@ test('SubmitQuizUseCase grades the stored weighted quiz and completes only a ver
   assert.equal(correct.getValue().score, 100);
   assert.equal(correct.getValue().passed, true);
   assert.equal(submissions.length, 3);
-  assert.equal((await studentProgressRepository.findByStudentAndModule(studentUserId, lesson.id)).status, 'COMPLETED');
 });
 
 test('SaveLessonNoteUseCase and GetLessonNoteUseCase persist and retrieve student notes', async () => {

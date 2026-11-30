@@ -60,9 +60,15 @@ test('tenant hosts rewrite storefronts and serve the shared dashboard and sign-i
   assert.equal(proxy(request(tenant, '/login')).headers.get('x-middleware-next'), '1');
   const protectedPath = '/dashboard/courses';
   const guest = proxy(request(tenant, protectedPath));
-  const redirect = new URL(guest.headers.get('location'));
+  const redirect = new URL(guest.headers.get('location'), `https://${tenant}`);
   assert.equal(redirect.pathname, '/login');
   assert.equal(redirect.searchParams.get('redirect'), protectedPath);
+  const dottedPath = '/dashboard/courses/module.v2?tab=results';
+  const redirected = proxy(request(tenant, dottedPath, 'csrf_token=csrf'));
+  assert.equal(redirected.status, 307);
+  assert.equal(new URL(redirected.headers.get('location'), `https://${tenant}`).searchParams.get('redirect'), dottedPath);
+  const mismatched = new NextRequest(`https://${apex}/courses`, { headers: { host: tenant } });
+  assert.equal(proxy(mismatched).status, 400);
   assert.equal(proxy(request(tenant, protectedPath, 'access_token=session')).headers.get('x-middleware-next'), '1');
 });
 

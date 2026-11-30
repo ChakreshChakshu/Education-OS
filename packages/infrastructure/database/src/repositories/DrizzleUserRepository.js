@@ -118,8 +118,7 @@ class DrizzleUserRepository extends BaseRepository {
     const id = crypto.randomUUID();
     const cleanEmail = email.toLowerCase().trim();
     const cleanName = name || cleanEmail.split('@')[0];
-    const db = await this.db.connect();
-    const res = await db.query(`
+    const res = await this.db.query(`
       INSERT INTO users (id, email, password_hash, name, status, created_at, updated_at)
       VALUES ($1, $2, $3, $4, 'ACTIVE', NOW(), NOW())
       ON CONFLICT (email) DO NOTHING
@@ -138,9 +137,17 @@ class DrizzleUserRepository extends BaseRepository {
     return rowCount === 1;
   }
 
+  async replacePassword(userId, previousHash, nextHash) {
+    const { rowCount } = await this.db.query(
+      `UPDATE users SET password_hash = $3, updated_at = NOW()
+       WHERE id = $1 AND password_hash = $2 AND deleted_at IS NULL AND status = 'ACTIVE'`,
+      [userId, previousHash, nextHash]
+    );
+    return rowCount === 1;
+  }
+
   async updatePassword(userId, passwordHash) {
-    const db = await this.db.connect();
-    await db.query(`
+    await this.db.query(`
       UPDATE users 
       SET password_hash = $1, updated_at = NOW() 
       WHERE id = $2 AND deleted_at IS NULL

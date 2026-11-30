@@ -1,5 +1,7 @@
 "use client";
 
+import { safeAssetUrl } from "@/lib/safe-asset-url";
+
 import React, { useState, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -65,6 +67,7 @@ export function InstructorGradingWorkbench({
   const activeSubmission = useMemo(() => {
     return submissions.find((s) => s.id === selectedSubmissionId) || submissions[0] || null;
   }, [submissions, selectedSubmissionId]);
+  const submissionUrl = safeAssetUrl(activeSubmission?.fileUrl);
 
   // Find module rubric criteria for this submission
   const targetModule = useMemo(() => {
@@ -302,15 +305,15 @@ export function InstructorGradingWorkbench({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <a
-                    href={activeSubmission.fileUrl}
+                  {submissionUrl && <a
+                    href={submissionUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 text-xs font-bold text-primary hover:underline px-3 py-1.5 rounded-lg border border-primary/20 bg-primary/5"
                   >
                     <span>Full Screen</span>
                     <ArrowSquareOut size={13} weight="bold" />
-                  </a>
+                  </a>}
                 </div>
               </div>
 
@@ -323,11 +326,13 @@ export function InstructorGradingWorkbench({
                     <span className="text-[10px] text-zinc-500">In-Browser Embedded Viewer</span>
                   </div>
 
-                  <iframe
-                    src={`${activeSubmission.fileUrl}#toolbar=0&navpanes=0`}
+                  {submissionUrl && <iframe
+                    src={submissionUrl}
+                    sandbox=""
+                    referrerPolicy="no-referrer"
                     className="w-full flex-1 border-none bg-zinc-950"
                     title="Student PDF Document"
-                  />
+                  />}
                 </div>
 
                 {/* Rubric-Based Scoring & Feedback Commentary (5 Cols on MD) */}

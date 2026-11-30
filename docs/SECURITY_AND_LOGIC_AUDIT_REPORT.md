@@ -984,7 +984,7 @@ Roadmap checkmarks indicate implemented fixes. Staging verification and remainin
 
 | Finding | Changes completed | Open work |
 |---|---|---|
-| `BE-01` | Both enrollment endpoints omit credentials. Activation links go through the email outbox for newly provisioned students and are consumed by a conditional password update. Legacy activation links are rejected. | Previously invited students with legacy links need to use password recovery. Payment verification for self-enrollment remains open. |
+| `BE-01` | Both enrollment endpoints omit credentials. Activation links go through the email outbox for newly provisioned students and are consumed by a conditional password update. Legacy activation links are rejected. | Previously invited students with legacy links need to use password recovery. |
 | `BE-05` | Learning routes enforce tenant membership, permission and active enrollment. Course module reads also require enrollment unless the caller can publish lessons for that course's scope. | Quiz changes are tracked under `UI-03`. |
 | `BE-02` | Upload serving verifies tenant staff access or active course enrollment for private files, HLS playlists and segments. Browser playback uses same-origin links, and new remote uploads and HLS output require a private R2 bucket. Published course thumbnails remain public. | Configure `R2_PRIVATE_BUCKET_NAME`, disable public access to legacy media, and verify playback with staging PostgreSQL and R2. |
 | `BE-03` | Transcoding gets tenant ownership from the persisted asset and only updates video lessons in that tenant. It targets an explicit module ID or an exact recorded source URL for direct uploads. | Verify the update against staging PostgreSQL with lessons in two tenants. |
@@ -992,22 +992,32 @@ Roadmap checkmarks indicate implemented fixes. Staging verification and remainin
 | `UI-01` | The dashboard uses the verified workspace role for management pages, settings and command palette actions. Overview requests are scoped to the active workspace and load either staff metrics or the student's own enrollments. Enrollment credentials are delivered by email. | Verify role changes and workspace switching in a signed-in browser. |
 | `UI-04` | New workspace settings requests explicitly target the created tenant, including after session refresh. The API rejects mismatched targets. A local regression test verifies that the previous workspace keeps its branding. | — |
 | `UI-05` | Auth and proxy share hostname detection. Apex and preview hosts keep normal workspace selection. Tenant hosts route dashboard and sign-in to the shared app, and the access-restricted screen imports its lock icon. | Verify the signed-in flow on apex and tenant hosts in a browser. |
-| `UI-06` | Login accepts same-origin paths and falls back to the dashboard for other destinations. Auto-enrollment uses the authenticated student and reports success only after the API confirms it. | Public checkout and payment verification remain under `UI-02`. |
+| `UI-06` | Login accepts same-origin paths and falls back to the dashboard for other destinations. Auto-enrollment uses the authenticated student and reports success only after the API confirms it. | — |
 | `UI-07` | Quiz and assignment forms mount only while their modals are open, with fresh state for the selected assessment. A local Chrome smoke test opened, closed, and reopened both builders. | — |
 | `UI-08` | Submission receipts import the PDF link's eye icon and notify completion once per loaded passing receipt. A local Chrome smoke test verified receipt rendering and cleared it when switching assignments. | PDF storage and download persistence remain under `UI-09` and `BE-18`. |
-| `BE-06` | Media assets and quiz submissions now persist through the API's database client. | Batch and organization repositories still need persistence fixes. |
+| `BE-06` | Media assets, quiz submissions, batches, organizations and organization memberships use the API's database client. | Verify batch, organization and membership persistence on staging PostgreSQL. |
 | `BE-08` | Forgot-password always returns a generic acknowledgment for valid addresses. The worker sends one email using validated `APP_URL`, and new links carry the token in a fragment. The browser verifies it in a POST body, and API logs omit URL query strings. | Set the same public HTTPS `APP_URL` on the API and worker and verify delivery in staging. |
 | `BE-17` | Jobs with a missing source now fail instead of publishing synthetic content. | Worker stalled-job recovery remains open. |
-| `UI-03` / `BE-13` | Students submit selected option IDs. The API grades against the stored quiz, records the result and completes the lesson after a passing score. Course module responses omit answer keys and rationales for students. Both legacy and multi-question quizzes are supported. Lesson edits preserve the stored quiz. | Verify with staging PostgreSQL and both student views in a browser. Attempt limits and timers remain browser-side. Historical scores and completions still need review. |
+| `UI-03` / `BE-13` | Students submit selected option IDs. The API grades against the stored quiz, records the result and completes the lesson after a passing score. Course module responses omit answer keys and rationales for students. Both legacy and multi-question quizzes are supported. Lesson edits preserve the stored quiz. | Verify with staging PostgreSQL and both student views in a browser. Historical scores and completions still need review. |
+| `UI-02` / `UI-17` | Course prices use integer USD cents. Guest enrollment sends activation links for new accounts, and signed-in users enroll with their verified identity. Only published public courses explicitly priced at zero accept self-enrollment. Paid checkout is disabled for this release. | Verify delivery and cross-workspace enrollment in staging. |
+| `BE-09` | The global catalog filters by course visibility, publication status, and active tenant in PostgreSQL. List requests have bounded page sizes. Course detail and self-enrollment enforce the same eligibility rules. | Verify the catalog and eligibility rules against the staging dataset. |
+| `UI-14` | The server starts or resumes quiz attempts, enforces deadlines and attempt limits, and counts expired attempts and historical submissions. Submission, grading and passing lesson completion persist together. | Verify PostgreSQL concurrency and the countdown in both student views. |
+| `BE-19` / `UI-20` | Course settings save through scoped API routes. Staff can publish draft courses, and enrollment batch changes require a batch belonging to the course. | Slug normalization and the remaining optimistic UI changes are open. |
+| `UI-19` / `UI-22` | Batch requests use the selected course and tenant. The dashboard verifies enrollment against the API before showing a confirmation badge. | LMS player synchronization and other course detail issues are open. |
+| `BE-07` / `BE-11` | The API requires a configured JWT secret outside tests and accepts bcrypt hashes. Login, refresh, and role queries check applicable account and tenant status. Refresh rotation, registrations, tenant provisioning, and outbox dispatch use database transactions. Lesson completion serializes concurrent writes for each student and lesson. | Legacy password hashes need password recovery. Reconcile historical progress duplicates before adding a database uniqueness constraint. |
+| `UI-12` / `UI-13` | Edge redirects preserve dashboard paths and query strings, including dotted paths. Tenant storefront rewrites check the request host. Activation refreshes the shared session, and registration waits for a confirmed slug and API success. | Verify routing on the staging apex and tenant domains. |
+| `BE-10` | Helmet adds response headers. Authentication and guest enrollment have IP-based rate limits. General API bodies are limited to 1 MiB, with a separate media upload limit. | Set `API_TRUSTED_PROXIES` to the trusted proxy addresses if the API sits behind a proxy. Rate limits are per API instance. |
+| `UI-09` | Document and receipt links and tenant logos validate URL schemes. Document and grading iframes use restrictive sandboxes. PDF selection checks both MIME type and filename. | Persist assignment uploads and grades, and verify sandboxed PDF previews in a browser. |
+| `BE-15` / `BE-16` | Password changes revoke refresh sessions. Activation requires eight characters. Email templates escape interpolated HTML, and PostgreSQL clients verify TLS certificates. | Add settings validation and verify TLS against staging. Previously issued access tokens expire on their normal schedule. |
 
-Local checks cover upload serving, tenant scoping, media repository queries and FFmpeg output. PostgreSQL and R2 were stubbed where used by these tests. The API provisioning script now includes the `lesson_modules.deleted_at` column used by the worker's update query. Check that column in existing deployments before rolling out the worker.
+Local API and domain tests passed, and the web production build passed with Webpack. Both provisioning scripts ran twice against disposable PostgreSQL. The database checks covered course publication and filtering, enrollment, quiz expiry and replay, batch and organization persistence, refresh rotation, outbox dispatch, registration rollback, and rate limits. Apply the additive schema changes before deploying the API. Staging PostgreSQL, email delivery and private R2 playback still need end-to-end verification.
 
 ### P0 — Immediate Release Blockers (Critical Security, Data Corruption, & Fatal Crashes)
 
 1. **Eliminate Activation Token Leak & Unauthenticated Takeover (`BE-01`, `UI-02`)**:
    - [x] Strip `activationToken`, `activationUrl`, and `temporaryPassword` from `POST /public/storefront/:slug/enroll` and `POST /internal/academics/enrollments`.
    - [x] Issue single-use activation links only for newly provisioned students, store the nonce hash in the database, and deliver links through the email outbox. Reject legacy activation links.
-   - [ ] Introduce dedicated public student checkout + internal self-enroll endpoints and remove `localStorage` synthetic `"std-..."` fallback identities.
+   - [x] Add verified free public enrollment and authenticated self-enrollment for published public courses. Keep paid checkout disabled and remove synthetic enrollment identities.
 2. **Patch Arbitrary File Read & Media Access Control (`BE-02`)**:
    - [x] Enforce filesystem containment in `GET /uploads/*` before serving files.
    - [x] Authorize playback and downloads through the API, including every HLS playlist and segment.
@@ -1017,9 +1027,9 @@ Local checks cover upload serving, tenant scoping, media repository queries and 
    - [x] Limit transcode updates to lessons in the verified asset tenant. Match by explicit module ID or exact recorded source URL.
    - [x] Verify asset ownership before confirming an upload and forward the verified tenant to the worker.
 4. **Lock Down Learning Endpoints, `x-tenant-id` Bypass, & Quiz Grading (`BE-05`, `UI-03`)**:
-   - [x] Require permission, verified tenant membership, and active enrollment across all eight learning routes.
+   - [x] Require permission, verified tenant membership, and active enrollment on learning routes.
    - [x] Remove answer keys and rationales from student quiz payloads. Grade selected answers using the authenticated student identity and complete lessons only after a passing score.
-   - [ ] Enforce quiz attempt limits and timers on the server.
+   - [x] Enforce quiz attempt limits and deadlines on the server.
 5. **Fix Tenant Settings Overwrite, Dashboard RBAC, & Fatal UI Crashes (`UI-01`, `UI-04`, `UI-05`, `UI-06`, `UI-07`, `UI-08`)**:
    - [x] Target the newly created tenant explicitly when saving its settings and reject mismatched targets (`UI-04`).
    - [x] Share tenant hostname detection between auth and proxy, preserve dashboard routing, and render the access-restricted screen with the lock icon (`UI-05`).
@@ -1032,32 +1042,41 @@ Local checks cover upload serving, tenant scoping, media repository queries and 
 
 1. **Fix Broken Repository Persistence (`BE-06`)**:
    - [x] Persist media assets and quiz submissions through `DatabaseClient.query()`.
-   - [ ] Fix persistence for batch and organization repositories.
+   - [x] Fix PostgreSQL persistence for batch, organization and organization membership repositories.
 2. **Harden Authentication, Recovery, & Brute-Force Defenses (`BE-07`, `BE-08`, `BE-10`)**:
-   - Remove `'hashed_'` prefix password comparison in `services.js`; require `JWT_SECRET` outside `test`; enforce `user.status === 'ACTIVE'` and `tenant.status === 'ACTIVE'` on login, refresh, and role lookups.
+   - [x] Require bcrypt password hashes and a configured `JWT_SECRET` outside tests. Require active users and tenants in the applicable login, refresh and role queries.
    - [x] Build password reset links from validated `APP_URL`, omit secrets and account existence from responses, and keep new tokens out of HTTP URLs and request logs (`BE-08`).
-   - Register `@fastify/rate-limit` and `@fastify/helmet`, and reduce the global `100MB` `bodyLimit`.
+   - [x] Register Helmet and apply authentication and guest enrollment rate limits. Cap general API bodies at 1 MiB.
 3. **Fix Public Catalog Filtering, Edge Proxy, Cookie/CSRF & Refresh Races (`BE-09`, `UI-10`, `UI-11`, `UI-12`, `UI-13`)**:
-   - Restrict public catalog listings and self-enrollment to `PUBLIC` + `PUBLISHED`/`ACTIVE` courses, enforce `tenant.status === 'ACTIVE'` on `/tenants/:slug`, and replace in-memory `findByTenantId(null)` with paginated SQL queries.
+   - [x] Restrict public listings and self-enrollment to published public courses in active tenants, and paginate the global catalog in SQL.
    - Proxy `/api/*` via Next.js or configure shared parent cookie `Domain` + `SameSite=Lax`; route all mutations through a unified CSRF/credentials helper; add a singleton `refreshInFlightPromise` in `ApiClient`.
-   - Fix `proxy.js` dot-bypass, `Host` validation, and query-string preservation; sync `AuthContext` in `activate/page.js` and handle `res.success === false` in `register/page.js`.
+   - [x] Synchronize the authenticated session after activation and handle signup failures in the registration UI.
+   - [x] Fix dotted dashboard paths, tenant host validation, redirect query strings and slug availability errors.
 4. **Sanitize External URLs, Iframes, & PDF Validation (`UI-09`)**:
-   - Enforce `http:`/`https:` URL validation on `<iframe>`/`<a>`/`<img>`, add `sandbox` attributes to iframes, fix `&&` -> `||` PDF validation, and stop persisting `blob:` URLs.
+   - [x] Validate document and logo URLs, sandbox iframes, and enforce PDF MIME type and extension.
+   - Persist assignment files through backend storage.
 
 ### P2 — Data Integrity, Schema Parity, Assessment Persistence, & UI Stability
 
 1. **Implement Real DB Transactions & Atomic Concurrency (`BE-11`)**:
-   - Replace mock `executeTransaction` with real `BEGIN`/`COMMIT`/`ROLLBACK` transactions across registration and tenant provisioning; claim outbox rows atomically; use atomic `UPDATE ... WHERE revoked_at IS NULL` in `RefreshTokenUseCase`; add `UNIQUE(student_user_id, lesson_module_id)` on `student_progress`.
+   - [x] Rotate refresh sessions atomically.
+   - [x] Provision registrations and workspaces in transactions. Enqueue jobs and mark outbox events dispatched in the same transaction. Serialize student progress writes.
+   - Reconcile historical duplicate progress rows and enforce a database uniqueness constraint.
 2. **Resolve Schema Drift, `LessonModule` Quiz Wipe, & Publish Lifecycle (`BE-13`, `BE-14`, `BE-18`, `BE-19`)**:
    - [x] Preserve quiz configuration when reloading and editing lesson modules.
-   - [ ] Preserve remaining lesson module properties, migrate Neon provisioning to versioned Drizzle SQL migrations, update enrollment progress on completion, and persist Type B submissions and grades.
-   - Add `PATCH /courses/:id` + `POST /courses/:id/publish`, validate `batchId` course/tenant ownership in `PATCH /enrollments/:id`, normalize slugs consistently, and enforce UUID JSON schemas (`BE-14`).
+   - [x] Preserve lesson module HLS URLs and preview flags.
+   - [ ] Move provisioning to versioned Drizzle SQL migrations, update enrollment progress on completion, and persist Type B submissions and grades.
+   - [x] Add scoped course settings and publishing routes and validate batch ownership when creating or updating enrollments.
+   - Normalize slugs consistently and apply UUID validation and safe errors to the remaining routes (`BE-14`).
 3. **Fix Media Upload Constraints, Worker Resilience, TLS, & Session Hygiene (`BE-12`, `BE-15`, `BE-16`, `BE-17`)**:
    - Enforce `MimeType` allowlist + R2 `PutObjectCommand` `ContentType`/size constraints, clean up temp upload files, and eliminate hardcoded `localhost:3001` URLs (`BE-12`, `UI-18`).
-   - Revoke sessions in `ChangePasswordUseCase`, align `minLength: 8` on `/auth/activate`, HTML-escape email templates, enforce `rejectUnauthorized: true` + `settingsJson` schema validation, and add a worker stalled-job reaper.
+   - [x] Align activation password validation to eight characters.
+   - [x] Revoke refresh sessions on password change, escape email HTML and verify PostgreSQL TLS certificates.
+   - Validate tenant settings and add a stalled-job reaper.
    - [x] Fail missing-source transcodes instead of marking synthetic output as ready.
 4. **Fix Cross-Layer Schemas & UI Component Bugs (`UI-14`–`UI-23`)**:
-   - Align `settingsJson.branding.*` (`UI-16`), standardize price display in cents (`UI-17`), split `API_ORIGIN` vs `/api/v1` (`UI-18`), fix `getBatches()` contract (`UI-19`), fix quiz key/timer bugs (`UI-14`), rubric path & mock seeding (`UI-15`), Course Settings save & optimistic errors (`UI-20`), `MediaUploader`/`HlsVideoPlayer` bugs (`UI-21`), LMS player sync/`?enrolled=` spoof (`UI-22`), and `CommandPalette` cache (`UI-23`).
+   - [x] Format course prices consistently, load batches for the selected course, use the server quiz timer and verify enrollment badges against the API.
+   - Align storefront branding fields, finish splitting `API_ORIGIN` from `/api/v1`, fix the rubric and grading data, handle remaining optimistic course edits, fix media player lifecycle issues, synchronize LMS views, and scope the command palette cache.
 
 ### P3 — Cleanup, UX Polish, & Technical Hygiene
 

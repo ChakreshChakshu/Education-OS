@@ -33,14 +33,17 @@ async function internalRoutes(fastify, options) {
   });
 
   fastify.get('/me', async (request, reply) => {
-    const roleAssignmentRepository = container.resolve('RoleAssignmentRepository');
-    const tenants = await roleAssignmentRepository.findTenantsWithRolesForUser(
-      request.user.userId || request.user.sub
-    );
-
+    const userId = request.user.userId || request.user.sub;
+    const [user, tenants] = await Promise.all([
+      container.resolve('UserRepository').findById(userId),
+      container.resolve('RoleAssignmentRepository').findTenantsWithRolesForUser(userId)
+    ]);
+    if (user?.status !== 'ACTIVE') {
+      return reply.code(401).send({ success: false, error: 'An active account is required.' });
+    }
     return {
       success: true,
-      user: request.user,
+      user: { id: user.id, userId: user.id, email: user.email.value || user.email, name: user.name, status: user.status },
       tenants
     };
   });

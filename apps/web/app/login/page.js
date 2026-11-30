@@ -27,7 +27,7 @@ import {
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { login } = useAuth();
+  const { login, addTenant } = useAuth();
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -68,7 +68,13 @@ function LoginContent() {
       if (courseId) {
         setSuccess("Signed in. Enrolling in your course...");
         const enrollment = await completeLoginEnrollment({ courseId, tenantId },
-          (payload) => ApiClient.enrollStudent(payload));
+          async ({ courseId }) => {
+            const result = await ApiClient.selfEnrollCourse(courseId);
+            if (result.success && !(await addTenant(result.tenantId))) {
+              return { success: false, error: "Enrollment confirmed. Reload the dashboard to select your workspace." };
+            }
+            return result;
+          });
         if (enrollment.error) {
           setSuccess("");
           setError(enrollment.error);

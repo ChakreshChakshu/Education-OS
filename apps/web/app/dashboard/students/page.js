@@ -85,10 +85,6 @@ export default function StudentsPage() {
         }
       }
 
-      const batchRes = await ApiClient.getBatches();
-      if (batchRes?.success && Array.isArray(batchRes.data)) {
-        setBatches(batchRes.data);
-      }
     } catch (err) {
       console.error("Failed to load roster data:", err);
     } finally {
@@ -103,20 +99,17 @@ export default function StudentsPage() {
 
   // Load batches when selected course changes in modal
   useEffect(() => {
-    async function loadCourseBatches() {
-      if (!selectedCourseId) return;
-      const res = await ApiClient.getBatches(selectedCourseId);
-      if (res?.success && Array.isArray(res.data)) {
-        setBatches(res.data);
-        if (res.data.length > 0) {
-          setSelectedBatchId(res.data[0].id);
-        } else {
-          setSelectedBatchId("");
-        }
-      }
-    }
-    loadCourseBatches();
-  }, [selectedCourseId]);
+    setBatches([]);
+    setSelectedBatchId("");
+    if (!selectedCourseId || !activeTenant?.id) return;
+    let current = true;
+    ApiClient.getBatches(selectedCourseId, { tenantId: activeTenant.id }).then((result) => {
+      if (!current || !result.success || !Array.isArray(result.data)) return;
+      setBatches(result.data);
+      setSelectedBatchId(result.data[0]?.id || "");
+    });
+    return () => { current = false; };
+  }, [selectedCourseId, activeTenant?.id]);
 
   // Handle student enrollment submit
   const handleEnrollStudent = async (e) => {

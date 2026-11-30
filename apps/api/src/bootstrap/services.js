@@ -58,18 +58,12 @@ const {
 
 const { LocalStorageProvider, R2StorageProvider } = infraStorage;
 
-if (!process.env.JWT_SECRET && process.env.NODE_ENV === 'production') {
-  throw new Error('JWT_SECRET environment variable is required in production.');
-}
-if (!process.env.JWT_SECRET) {
-  console.warn(
-    '[services] WARNING: JWT_SECRET is not set. Falling back to an insecure development default. ' +
-      'Set JWT_SECRET in your .env file before deploying.'
-  );
-}
-const JWT_SECRET = process.env.JWT_SECRET || 'eos-secret-key-development-2026';
-
 function registerServices(container) {
+  const jwtSecret = process.env.JWT_SECRET || (process.env.NODE_ENV === 'test'
+    ? require('node:crypto').randomBytes(32).toString('hex')
+    : null);
+  if (!jwtSecret) throw new Error('JWT_SECRET environment variable is required.');
+
   // Health Service
   container.register('HealthService', () => ({
     getHealth: () => ({ status: 'ok', timestamp: new Date() })
@@ -79,18 +73,16 @@ function registerServices(container) {
   const passwordHasher = {
     hash: async (password) => bcrypt.hash(password, 10),
     compare: async (password, hash) => {
-      if (hash && hash.startsWith('hashed_')) {
-        return hash === `hashed_${password}`;
-      }
+      if (typeof hash !== 'string' || !/^\$2[aby]\$/.test(hash)) return false;
       return bcrypt.compare(password, hash);
     }
   };
 
   const tokenService = {
-    generateToken: (payload, options = {}) => jwt.sign(payload, JWT_SECRET, { expiresIn: options.expiresIn || '15m' }),
+    generateToken: (payload, options = {}) => jwt.sign(payload, jwtSecret, { expiresIn: options.expiresIn || '15m' }),
     verifyToken: (token) => {
       try {
-        return jwt.verify(token, JWT_SECRET);
+        return jwt.verify(token, jwtSecret);
       } catch (err) {
         return null;
       }
@@ -218,7 +210,8 @@ function registerServices(container) {
         tenantRepository: c.resolve('TenantRepository'),
         userRepository: c.resolve('UserRepository'),
         organizationRepository: c.resolve('OrganizationRepository'),
-        roleAssignmentRepository: c.resolve('RoleAssignmentRepository')
+        roleAssignmentRepository: c.resolve('RoleAssignmentRepository'),
+        transaction: (work) => dbClient.transaction(work)
       })
   );
 
@@ -235,7 +228,9 @@ function registerServices(container) {
     (c) =>
       new ChangePasswordUseCase({
         userRepository: c.resolve('UserRepository'),
-        passwordHasher: c.resolve('PasswordHasher')
+        passwordHasher: c.resolve('PasswordHasher'),
+        userSessionRepository: c.resolve('UserSessionRepository'),
+        transaction: (work) => dbClient.transaction(work)
       })
   );
 
@@ -271,7 +266,11 @@ function registerServices(container) {
     (c) =>
       new MarkLessonCompleteUseCase({
         studentProgressRepository: c.resolve('StudentProgressRepository'),
-        lessonModuleRepository: c.resolve('LessonModuleRepository')
+        lessonModuleRepository: c.resolve('LessonModuleRepository'),
+        withCompletionLock: (studentUserId, lessonModuleId, save) => dbClient.transaction(async (client) => {
+          await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [studentUserId, lessonModuleId]);
+          return save();
+        })
       })
   );
 
@@ -280,7 +279,6 @@ function registerServices(container) {
     (c) =>
       new SubmitQuizUseCase({
         quizSubmissionRepository: c.resolve('QuizSubmissionRepository'),
-        markLessonCompleteUseCase: c.resolve('MarkLessonCompleteUseCase'),
         lessonModuleRepository: c.resolve('LessonModuleRepository')
       })
   );

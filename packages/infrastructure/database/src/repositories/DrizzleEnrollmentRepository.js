@@ -51,16 +51,9 @@ class DrizzleEnrollmentRepository {
   }
 
   async findById(id) {
-    if (this._enrollmentStore.has(id)) {
-      return DrizzleEnrollmentRepository.toDomain(this._enrollmentStore.get(id));
-    }
+    if (!this.db) return DrizzleEnrollmentRepository.toDomain(this._enrollmentStore.get(id));
 
-    if (!this.db) {
-      return null;
-    }
-
-    const db = typeof this.db.connect === 'function' ? await this.db.connect() : this.db;
-    const res = await db.query(
+    const res = await this.db.query(
       `SELECT e.*, 
               u.name AS student_name, 
               u.email AS student_email,
@@ -88,8 +81,7 @@ class DrizzleEnrollmentRepository {
       return null;
     }
 
-    const db = typeof this.db.connect === 'function' ? await this.db.connect() : this.db;
-    const res = await db.query(
+    const res = await this.db.query(
       `SELECT e.*, 
               u.name AS student_name, 
               u.email AS student_email,
@@ -121,7 +113,6 @@ class DrizzleEnrollmentRepository {
       return results;
     }
 
-    const db = typeof this.db.connect === 'function' ? await this.db.connect() : this.db;
 
     let query = `
       SELECT e.*, 
@@ -168,20 +159,55 @@ class DrizzleEnrollmentRepository {
 
     query += ` ORDER BY e.enrolled_at DESC`;
 
-    const res = await db.query(query, params);
+    const res = await this.db.query(query, params);
     return (res.rows || []).map(DrizzleEnrollmentRepository.toDomain).filter(Boolean);
+  }
+
+  async createFreeEnrollment(enrollment) {
+    const { id, tenantId, courseId, studentUserId } = enrollment;
+    if (!this.db) {
+      const existing = await this.findByStudentAndCourse(studentUserId, courseId);
+      return existing || this.save(enrollment);
+    }
+
+    return this.db.transaction(async (client) => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [studentUserId, courseId]);
+      const { rows: [available] } = await client.query(
+        `SELECT c.id
+         FROM courses c JOIN tenants t ON t.id = c.tenant_id
+         JOIN users u ON u.id = $3 AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
+         WHERE c.id = $1 AND c.tenant_id = $2 AND c.deleted_at IS NULL
+           AND c.visibility = 'PUBLIC' AND c.status IN ('PUBLISHED', 'ACTIVE') AND c.price_cents = 0
+           AND t.deleted_at IS NULL AND t.status = 'ACTIVE'
+         FOR SHARE OF c, t, u`,
+        [courseId, tenantId, studentUserId]
+      );
+      if (!available) return null;
+
+      const { rows: [existing] } = await client.query(
+        `SELECT * FROM enrollments WHERE student_user_id = $1 AND course_id = $2
+         ORDER BY enrolled_at DESC, id LIMIT 1`,
+        [studentUserId, courseId]
+      );
+      if (existing) return DrizzleEnrollmentRepository.toDomain(existing);
+
+      await client.query(
+        `INSERT INTO enrollments (id, tenant_id, student_user_id, course_id, status, progress_percentage)
+         VALUES ($1, $2, $3, $4, 'ACTIVE', 0)`,
+        [id, tenantId, studentUserId, courseId]
+      );
+      return enrollment;
+    });
   }
 
   async save(enrollment) {
     const raw = DrizzleEnrollmentRepository.toPersistence(enrollment);
-    this._enrollmentStore.set(enrollment.id, raw);
-
     if (!this.db) {
+      this._enrollmentStore.set(enrollment.id, raw);
       return enrollment;
     }
 
-    const db = typeof this.db.connect === 'function' ? await this.db.connect() : this.db;
-    await db.query(
+    await this.db.query(
       `INSERT INTO enrollments (id, tenant_id, student_user_id, course_id, batch_id, status, progress_percentage, enrolled_at, updated_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        ON CONFLICT (id) DO UPDATE SET
@@ -199,8 +225,7 @@ class DrizzleEnrollmentRepository {
     this._enrollmentStore.delete(id);
     if (!this.db) return true;
 
-    const db = typeof this.db.connect === 'function' ? await this.db.connect() : this.db;
-    await db.query('DELETE FROM enrollments WHERE id = $1', [id]);
+    await this.db.query('DELETE FROM enrollments WHERE id = $1', [id]);
     return true;
   }
 }

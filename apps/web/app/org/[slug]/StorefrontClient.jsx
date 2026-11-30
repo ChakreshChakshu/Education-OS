@@ -17,15 +17,14 @@ import {
   X,
   GraduationCap
 } from "@phosphor-icons/react";
-import { ApiClient } from "@/lib/api";
+import { FreeCourseEnrollment } from "@/components/free-course-enrollment";
+import { formatCoursePrice } from "@/lib/course-price";
 
-export default function StorefrontClient({ tenant, initialCourses, slug }) {
+export default function StorefrontClient({ tenant, initialCourses }) {
   const [courses] = useState(initialCourses || []);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedLevel, setSelectedLevel] = useState("ALL");
   const [enrollingCourse, setEnrollingCourse] = useState(null);
-  const [enrollForm, setEnrollForm] = useState({ name: "", email: "" });
-  const [enrollStatus, setEnrollStatus] = useState({ loading: false, success: false, error: null });
 
   // Filter courses by search and level
   const filteredCourses = courses.filter((c) => {
@@ -36,24 +35,6 @@ export default function StorefrontClient({ tenant, initialCourses, slug }) {
     const matchesLevel = selectedLevel === "ALL" || c.level === selectedLevel;
     return matchesSearch && matchesLevel;
   });
-
-  const handleEnrollSubmit = async (e) => {
-    e.preventDefault();
-    if (!enrollForm.email || !enrollForm.name) return;
-
-    setEnrollStatus({ loading: true, success: false, error: null });
-    const res = await ApiClient.enrollStorefront(slug, {
-      courseId: enrollingCourse.id,
-      email: enrollForm.email,
-      name: enrollForm.name
-    });
-
-    if (res.success) {
-      setEnrollStatus({ loading: false, success: true, error: null });
-    } else {
-      setEnrollStatus({ loading: false, success: false, error: res.error || "Failed to complete enrollment." });
-    }
-  };
 
   return (
     <div className="space-y-24 pb-20">
@@ -196,7 +177,7 @@ export default function StorefrontClient({ tenant, initialCourses, slug }) {
                   <div>
                     <span className="text-xs text-zinc-500 block">Tuition</span>
                     <span className="text-xl font-extrabold text-white">
-                      ${((course.price || 4900) / 100).toFixed(2)}
+                      {formatCoursePrice(course.price)}
                     </span>
                   </div>
 
@@ -212,7 +193,7 @@ export default function StorefrontClient({ tenant, initialCourses, slug }) {
                       onClick={() => setEnrollingCourse(course)}
                       className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors shadow-sm shadow-indigo-600/20 active:scale-95"
                     >
-                      Enroll Now
+                      {course.price === 0 ? "Enroll for free" : "Enrollment details"}
                     </button>
                   </div>
                 </div>
@@ -335,96 +316,15 @@ export default function StorefrontClient({ tenant, initialCourses, slug }) {
         </div>
       </section>
 
-      {/* 6. QUICK ENROLLMENT MODAL */}
       {enrollingCourse && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="relative w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl p-6 shadow-2xl space-y-6">
-            <button
-              onClick={() => {
-                setEnrollingCourse(null);
-                setEnrollStatus({ loading: false, success: false, error: null });
-              }}
-              className="absolute right-4 top-4 text-zinc-400 hover:text-white"
-            >
-              <X size={20} />
-            </button>
-
-            {enrollStatus.success ? (
-              <div className="text-center py-6 space-y-4">
-                <div className="w-16 h-16 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto">
-                  <CheckCircle size={36} weight="fill" />
-                </div>
-                <h3 className="text-xl font-bold text-white">Enrollment Successful!</h3>
-                <p className="text-sm text-zinc-400">
-                  Welcome to <strong>{enrollingCourse.title}</strong>! Your account has been provisioned.
-                </p>
-                <div className="pt-2">
-                  <Link
-                    href="/login"
-                    className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm transition-colors"
-                  >
-                    Go to Student Portal
-                    <ArrowRight size={16} weight="bold" />
-                  </Link>
-                </div>
-              </div>
-            ) : (
-              <form onSubmit={handleEnrollSubmit} className="space-y-4">
-                <div className="space-y-1">
-                  <span className="text-xs font-mono uppercase text-indigo-400">Direct Enrollment</span>
-                  <h3 className="text-xl font-bold text-white">Enroll in {enrollingCourse.title}</h3>
-                  <p className="text-xs text-zinc-400">
-                    Tuition: <strong className="text-white">${((enrollingCourse.price || 4900) / 100).toFixed(2)}</strong> (One-time payment)
-                  </p>
-                </div>
-
-                {enrollStatus.error && (
-                  <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs">
-                    {enrollStatus.error}
-                  </div>
-                )}
-
-                <div className="space-y-3">
-                  <div>
-                    <label className="text-xs font-medium text-zinc-300 block mb-1">Your Full Name</label>
-                    <input
-                      type="text"
-                      required
-                      value={enrollForm.name}
-                      onChange={(e) => setEnrollForm({ ...enrollForm, name: e.target.value })}
-                      placeholder="Jane Doe"
-                      className="w-full px-3.5 py-2.5 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-medium text-zinc-300 block mb-1">Your Email Address</label>
-                    <input
-                      type="email"
-                      required
-                      value={enrollForm.email}
-                      onChange={(e) => setEnrollForm({ ...enrollForm, email: e.target.value })}
-                      placeholder="jane@university.edu"
-                      className="w-full px-3.5 py-2.5 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                </div>
-
-                <div className="pt-2">
-                  <button
-                    type="submit"
-                    disabled={enrollStatus.loading}
-                    className="w-full py-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold text-sm transition-all flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/20 active:scale-95"
-                  >
-                    {enrollStatus.loading ? "Provisioning..." : "Confirm & Complete Enrollment"}
-                  </button>
-                </div>
-
-                <p className="text-[11px] text-zinc-500 text-center">
-                  Instant activation. Encrypted 256-bit checkout with 30-day refund policy.
-                </p>
-              </form>
-            )}
-          </div>
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <section role="dialog" aria-modal="true" aria-label="Course enrollment" className="w-full max-w-md rounded-2xl bg-card text-card-foreground p-6 space-y-4">
+            <div className="flex justify-between items-center">
+              <h2 className="font-bold">{enrollingCourse.title}</h2>
+              <button type="button" onClick={() => setEnrollingCourse(null)} aria-label="Close enrollment"><X size={20} /></button>
+            </div>
+            <FreeCourseEnrollment course={enrollingCourse} />
+          </section>
         </div>
       )}
     </div>

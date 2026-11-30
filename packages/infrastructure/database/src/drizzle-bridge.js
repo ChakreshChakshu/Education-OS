@@ -48,6 +48,7 @@ try {
 } catch (e) {
   drizzleOrm = {
     eq: (col, val) => ({ type: 'eq', col, val }),
+    gt: (col, val) => ({ type: 'gt', col, val }),
     and: (...conditions) => ({ type: 'and', conditions }),
     isNull: (col) => ({ type: 'isNull', col })
   };

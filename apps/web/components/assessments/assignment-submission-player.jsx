@@ -1,5 +1,7 @@
 "use client";
 
+import { safeAssetUrl } from "@/lib/safe-asset-url";
+
 import React, { useState, useEffect, useEffectEvent, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -55,6 +57,7 @@ export function AssignmentSubmissionPlayer({
 
   // Active submission state
   const [submission, setSubmission] = useState(null);
+  const receiptUrl = safeAssetUrl(submission?.fileUrl, { allowLocalBlob: true });
   const [isDragging, setIsDragging] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [isUploading, setIsUploading] = useState(false);
@@ -111,7 +114,7 @@ export function AssignmentSubmissionPlayer({
     setErrorMessage("");
 
     // MIME Validation: strict application/pdf
-    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+    if (file.type !== "application/pdf" || !file.name.toLowerCase().endsWith(".pdf")) {
       setErrorMessage("Invalid file type: Only PDF documents (.pdf) are permitted for homework submission.");
       return;
     }
@@ -425,14 +428,14 @@ export function AssignmentSubmissionPlayer({
                   {new Date(submission.submittedAt).toLocaleString()}
                 </p>
               </div>
-              <a
-                href={submission.fileUrl}
+              {receiptUrl && <a
+                href={receiptUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline px-3 py-1.5 rounded-lg border border-primary/20 bg-card shrink-0"
               >
                 <Eye size={14} weight="bold" /> View PDF
-              </a>
+              </a>}
             </div>
 
             <div className="pt-2 border-t border-border flex flex-col sm:flex-row justify-between text-[11px] font-mono text-muted-foreground gap-1">

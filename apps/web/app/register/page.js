@@ -1,5 +1,7 @@
 "use client";
 
+import { safeAssetUrl } from "@/lib/safe-asset-url";
+
 import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -11,7 +13,6 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
 import { AuthMultiStepLoader } from "@/components/auth-multi-step-loader";
-import { saveCustomInstitution } from "@/lib/catalog-data";
 import {
   GraduationCap,
   Buildings,
@@ -68,12 +69,15 @@ export default function RegisterOnboardingPage() {
   const [slug, setSlug] = useState("");
   const [slugStatus, setSlugStatus] = useState("idle"); // 'idle' | 'checking' | 'available' | 'taken'
   const slugDebounceRef = useRef(null);
+  const slugCheckRef = useRef(0);
+  useEffect(() => () => clearTimeout(slugDebounceRef.current), []);
 
   // Step 2: Campus & Branding
   const [branchName, setBranchName] = useState("Main Campus");
   const [academicTerm, setAcademicTerm] = useState("Spring 2026");
   const [primaryColor, setPrimaryColor] = useState(BRAND_PALETTES[0].hex);
   const [logoUrl, setLogoUrl] = useState("");
+  const logoPreview = safeAssetUrl(logoUrl);
 
   // Auto-generate slug from institution name
   const handleInstitutionNameChange = (val) => {
@@ -86,23 +90,17 @@ export default function RegisterOnboardingPage() {
   };
 
   const triggerSlugCheck = (slugVal) => {
-    if (slugDebounceRef.current) clearTimeout(slugDebounceRef.current);
+    const check = ++slugCheckRef.current;
+    clearTimeout(slugDebounceRef.current);
     if (!slugVal || slugVal.length < 3) {
       setSlugStatus("idle");
       return;
     }
     setSlugStatus("checking");
     slugDebounceRef.current = setTimeout(async () => {
-      try {
-        const res = await ApiClient.checkSlug(slugVal);
-        if (res.success && res.available) {
-          setSlugStatus("available");
-        } else {
-          setSlugStatus("taken");
-        }
-      } catch (err) {
-        setSlugStatus("available"); // Graceful fallback
-      }
+      const res = await ApiClient.checkSlug(slugVal);
+      if (check !== slugCheckRef.current) return;
+      setSlugStatus(!res.success ? "error" : res.available ? "available" : "taken");
     }, 350);
   };
 
@@ -138,6 +136,10 @@ export default function RegisterOnboardingPage() {
       }
       if (slugStatus === "taken") {
         setError("This subdomain is already registered. Please choose another.");
+        return;
+      }
+      if (slugStatus !== "available") {
+        setError(slugStatus === "checking" ? "Wait for the subdomain availability check." : "Could not verify the subdomain. Edit it to retry.");
         return;
       }
       setStep(2);
@@ -178,7 +180,7 @@ export default function RegisterOnboardingPage() {
         settingsJson: {
           branding: {
             primaryColor,
-            logoUrl: logoUrl.trim() || "",
+            logoUrl: logoPreview || "",
             tagline: `${institutionName} Academic Operations`,
             supportEmail: adminEmail
           },
@@ -191,46 +193,20 @@ export default function RegisterOnboardingPage() {
 
       const res = await register(payload);
 
-      // Persist custom institution definition so its public website is instantly accessible
-      saveCustomInstitution({
-        id: slug,
-        slug,
-        name: institutionName,
-        branch: branchName || "Main Campus",
-        city: "Academic Campus",
-        badge: "Accredited Campus",
-        primaryColor,
-        description: `${institutionName} academic operations & institutional course curriculum.`,
-        courseCount: 0
-      });
+      if (!res.success) {
+        setError(res.error || "Could not create the workspace. Please try again.");
+        return;
+      }
 
-      // Display celebratory launch state with dedicated public website URL
       setProvisionedTenant({
         slug,
         name: institutionName,
         branch: branchName || "Main Campus",
         primaryColor
       });
-      setLoading(false);
     } catch (err) {
-      // Graceful fallback to guarantee tenant portal access even during network warning
-      saveCustomInstitution({
-        id: slug,
-        slug,
-        name: institutionName,
-        branch: branchName || "Main Campus",
-        city: "Academic Campus",
-        badge: "Accredited Campus",
-        primaryColor,
-        description: `${institutionName} academic operations & institutional course curriculum.`,
-        courseCount: 0
-      });
-      setProvisionedTenant({
-        slug,
-        name: institutionName,
-        branch: branchName || "Main Campus",
-        primaryColor
-      });
+      setError(err.message || "Could not create the workspace. Please try again.");
+    } finally {
       setLoading(false);
     }
   };
@@ -655,8 +631,8 @@ export default function RegisterOnboardingPage() {
                     className="h-10 w-10 rounded-xl text-white flex items-center justify-center font-extrabold text-sm shrink-0 overflow-hidden shadow-xs"
                     style={{ backgroundColor: primaryColor }}
                   >
-                    {logoUrl ? (
-                      <img src={logoUrl} alt="Logo" className="w-full h-full object-cover" />
+                    {logoPreview ? (
+                      <img src={logoPreview} alt="Logo" className="w-full h-full object-cover" />
                     ) : (
                       <span>{institutionName ? institutionName.charAt(0).toUpperCase() : "E"}</span>
                     )}
@@ -719,8 +695,8 @@ export default function RegisterOnboardingPage() {
                     className="h-12 w-12 rounded-xl text-white flex items-center justify-center font-extrabold text-lg shrink-0 shadow-xs overflow-hidden"
                     style={{ backgroundColor: primaryColor }}
                   >
-                    {logoUrl ? (
-                      <img src={logoUrl} alt="Logo" className="w-full h-full object-cover" />
+                    {logoPreview ? (
+                      <img src={logoPreview} alt="Logo" className="w-full h-full object-cover" />
                     ) : (
                       <span>{institutionName.charAt(0).toUpperCase() || "E"}</span>
                     )}

@@ -3,9 +3,10 @@ const { QuizSubmission } = require('../../domain/entities/QuizSubmission');
 const { StudentProgress } = require('../../domain/entities/StudentProgress');
 
 class MarkLessonCompleteUseCase {
-  constructor({ studentProgressRepository, lessonModuleRepository }) {
+  constructor({ studentProgressRepository, lessonModuleRepository, withCompletionLock }) {
     this.studentProgressRepository = studentProgressRepository;
     this.lessonModuleRepository = lessonModuleRepository;
+    this.withCompletionLock = withCompletionLock;
   }
 
   async execute(dto) {
@@ -23,6 +24,13 @@ class MarkLessonCompleteUseCase {
       return Result.fail('Pass the quiz to complete this lesson.');
     }
 
+    const save = () => this.saveCompletion({ studentUserId, batchId, lessonModuleId });
+    return this.withCompletionLock
+      ? this.withCompletionLock(studentUserId, lessonModuleId, save)
+      : save();
+  }
+
+  async saveCompletion({ studentUserId, batchId, lessonModuleId }) {
     const existingProgress = await this.studentProgressRepository.findByStudentAndModule(
       studentUserId,
       lessonModuleId

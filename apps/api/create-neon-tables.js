@@ -9,7 +9,7 @@ console.log('Connecting to Neon host:', dbUrl ? dbUrl.split('@')[1] : 'MISSING')
 
 const client = new pg.Client({
   connectionString: dbUrl,
-  ssl: { rejectUnauthorized: false }
+  ssl: { rejectUnauthorized: true }
 });
 
 async function runNeonMigration() {
@@ -90,6 +90,16 @@ async function runNeonMigration() {
         deleted_by UUID,
         version INTEGER NOT NULL DEFAULT 1
       );`,
+      `ALTER TABLE courses
+        ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES organizations(id),
+        ADD COLUMN IF NOT EXISTS slug VARCHAR(255),
+        ADD COLUMN IF NOT EXISTS short_description TEXT,
+        ADD COLUMN IF NOT EXISTS thumbnail_file_id UUID,
+        ADD COLUMN IF NOT EXISTS level VARCHAR(50) NOT NULL DEFAULT 'ALL_LEVELS',
+        ADD COLUMN IF NOT EXISTS language VARCHAR(50) NOT NULL DEFAULT 'en',
+        ADD COLUMN IF NOT EXISTS visibility VARCHAR(50) NOT NULL DEFAULT 'PRIVATE',
+        ADD COLUMN IF NOT EXISTS credits INTEGER NOT NULL DEFAULT 3;`,
+      `ALTER TABLE courses ADD COLUMN IF NOT EXISTS price_cents INTEGER NOT NULL DEFAULT 4900 CHECK (price_cents >= 0);`,
 
       // 5. Lesson Modules Table
       `CREATE TABLE IF NOT EXISTS lesson_modules (
@@ -104,6 +114,10 @@ async function runNeonMigration() {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );`,
+
+      `ALTER TABLE lesson_modules
+        ADD COLUMN IF NOT EXISTS hls_url TEXT,
+        ADD COLUMN IF NOT EXISTS is_preview BOOLEAN NOT NULL DEFAULT FALSE;`,
 
       // 6. Enrollments Table
       `CREATE TABLE IF NOT EXISTS enrollments (
@@ -221,6 +235,16 @@ async function runNeonMigration() {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );`,
 
+      `ALTER TABLE batches
+        ADD COLUMN IF NOT EXISTS created_by UUID,
+        ADD COLUMN IF NOT EXISTS updated_by UUID,
+        ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS deleted_by UUID,
+        ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;`,
+      `ALTER TABLE enrollments
+        ADD COLUMN IF NOT EXISTS batch_id UUID REFERENCES batches(id),
+        ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();`,
+
       // 16. Subjects Table
       `CREATE TABLE IF NOT EXISTS subjects (
         id UUID PRIMARY KEY,
@@ -254,6 +278,20 @@ async function runNeonMigration() {
         submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );`,
+
+      `CREATE TABLE IF NOT EXISTS quiz_attempts (
+        id UUID PRIMARY KEY,
+        student_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        lesson_module_id UUID NOT NULL REFERENCES lesson_modules(id) ON DELETE CASCADE,
+        quiz JSONB NOT NULL,
+        started_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp(),
+        expires_at TIMESTAMPTZ,
+        receipt JSONB
+      );`,
+      `CREATE INDEX IF NOT EXISTS idx_quiz_attempts_student_lesson
+        ON quiz_attempts(student_user_id, lesson_module_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_quiz_submissions_student_lesson
+        ON quiz_submissions(student_user_id, lesson_module_id);`,
 
       // 19. Outbox Events Table
       `CREATE TABLE IF NOT EXISTS outbox_events (
@@ -303,7 +341,7 @@ async function runNeonMigration() {
     for (const sql of sqlStatements) {
       await client.query(sql);
     }
-    console.log('🎉 SUCCESS: All 20 tables created directly inside Neon PostgreSQL Cloud!');
+    console.log('🎉 SUCCESS: Database tables provisioned inside Neon PostgreSQL Cloud!');
 
     const res = await client.query(`
       SELECT table_name 

@@ -18,7 +18,7 @@ class LoginUserUseCase {
     }
 
     const user = await this.userRepository.findByEmail(email);
-    if (!user) {
+    if (user?.status !== 'ACTIVE') {
       return Result.fail('Invalid email or password credentials');
     }
 

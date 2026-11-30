@@ -87,6 +87,26 @@ async function learningRoutes(fastify, options) {
     }
   );
 
+  fastify.post('/quizzes/start', {
+    preHandler: authorize('assessment.submit'),
+    schema: {
+      body: {
+        type: 'object',
+        required: ['lessonModuleId'],
+        properties: { lessonModuleId: { type: 'string', format: 'uuid' } }
+      }
+    }
+  }, async (request, reply) => {
+    const studentUserId = resolveStudentUserId(request);
+    if (!studentUserId) return reply.code(401).send({ success: false, error: 'Unauthorized' });
+    const { lessonModuleId } = request.body;
+    if (!(await getLessonEnrollment(request, reply, container, studentUserId, lessonModuleId))) return;
+
+    const result = await container.resolve('SubmitQuizUseCase').start({ studentUserId, lessonModuleId });
+    if (result.isFailure) return reply.code(400).send({ success: false, error: result.error });
+    return reply.send({ success: true, data: result.getValue() });
+  });
+
   fastify.post(
     '/quizzes/submit',
     {
@@ -94,10 +114,11 @@ async function learningRoutes(fastify, options) {
       schema: {
         body: {
           type: 'object',
-          required: ['lessonModuleId', 'answers'],
+          required: ['lessonModuleId', 'attemptId', 'answers'],
           additionalProperties: false,
           properties: {
             lessonModuleId: { type: 'string', format: 'uuid' },
+            attemptId: { type: 'string', format: 'uuid' },
             answers: {
               type: 'object',
               additionalProperties: {
@@ -116,13 +137,14 @@ async function learningRoutes(fastify, options) {
         return reply.status(401).send({ success: false, error: 'Unauthorized' });
       }
 
-      const { lessonModuleId, answers } = request.body;
+      const { lessonModuleId, attemptId, answers } = request.body;
       const enrollment = await getLessonEnrollment(request, reply, container, studentUserId, lessonModuleId);
       if (!enrollment) return;
 
       const result = await container.resolve('SubmitQuizUseCase').execute({
         studentUserId,
         lessonModuleId,
+        attemptId,
         answers,
         batchId: enrollment.batchId
       });

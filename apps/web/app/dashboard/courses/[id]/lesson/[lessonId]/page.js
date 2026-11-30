@@ -1,5 +1,7 @@
 "use client";
 
+import { safeAssetUrl } from "@/lib/safe-asset-url";
+
 import React, { useState, useEffect, use, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -142,6 +144,7 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
     contentType: "VIDEO",
     chapters: []
   };
+  const lessonDocumentUrl = safeAssetUrl(currentLesson.contentUrl);
   const nextLesson = currentLessonIndex !== -1 && currentLessonIndex < allLessons.length - 1 ? allLessons[currentLessonIndex + 1] : null;
   const prevLesson = currentLessonIndex > 0 ? allLessons[currentLessonIndex - 1] : null;
 
@@ -598,9 +601,11 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
             /* Document / PDF Reader Stage */
             <div className="space-y-3">
               <div className="relative w-full aspect-[4/3] md:aspect-[16/10] bg-muted/20 border border-border rounded-2xl overflow-hidden shadow-xs flex flex-col">
-                {currentLesson.contentUrl ? (
+                {lessonDocumentUrl ? (
                   <iframe
-                    src={currentLesson.contentUrl}
+                    src={lessonDocumentUrl}
+                    sandbox=""
+                    referrerPolicy="no-referrer"
                     title={currentLesson.title}
                     className="w-full h-full border-0 bg-card"
                   />
@@ -630,9 +635,9 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {currentLesson.contentUrl && (
+                  {lessonDocumentUrl && (
                     <a
-                      href={currentLesson.contentUrl}
+                      href={lessonDocumentUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-xs font-bold text-foreground transition-colors"

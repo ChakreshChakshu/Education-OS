@@ -1,6 +1,7 @@
 let drizzleNodePg, drizzleNeon, pg, neonPool;
 
 const path = require('path');
+const { AsyncLocalStorage } = require('node:async_hooks');
 
 try {
   drizzleNodePg = require('drizzle-orm/node-postgres').drizzle;
@@ -31,9 +32,12 @@ class DatabaseClient {
     this.connected = false;
     this.db = null;
     this.pool = null;
+    this.transactions = new AsyncLocalStorage();
   }
 
   async connect() {
+    const client = this.transactions.getStore();
+    if (client) return client;
     if (this.connected) return this.db;
 
     const connStr = (this.config && this.config.connectionString) || process.env.DATABASE_URL;
@@ -59,7 +63,7 @@ class DatabaseClient {
     if (pg) {
       this.pool = new pg.Pool({
         connectionString: connStr,
-        ssl: { rejectUnauthorized: false },
+        ssl: { rejectUnauthorized: true },
         max: (this.config && this.config.maxConnections) || 10
       });
 
@@ -77,6 +81,8 @@ class DatabaseClient {
   }
 
   async query(...args) {
+    const client = this.transactions.getStore();
+    if (client) return client.query(...args);
     if (!this.connected) {
       await this.connect();
     }
@@ -87,6 +93,29 @@ class DatabaseClient {
       return this.db.query(...args);
     }
     throw new Error('[DatabaseClient] Query failed: client not connected');
+  }
+
+  async transaction(work) {
+    const current = this.transactions.getStore();
+    if (current) return work(current);
+    if (!this.connected) await this.connect();
+    const client = await this.pool.connect();
+    let rollbackError;
+    try {
+      await client.query('BEGIN');
+      const result = await this.transactions.run(client, () => work(client));
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (failure) {
+        rollbackError = failure;
+      }
+      throw error;
+    } finally {
+      client.release(rollbackError);
+    }
   }
 
   async disconnect() {

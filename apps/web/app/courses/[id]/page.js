@@ -2,15 +2,14 @@
 
 import React, { useState, useEffect, use } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/providers/auth-context";
 import { ApiClient } from "@/lib/api";
-import { FALLBACK_COURSES, findCourseById } from "@/lib/catalog-data";
+import { FreeCourseEnrollment } from "@/components/free-course-enrollment";
+import { formatCoursePrice } from "@/lib/course-price";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
-import { AuthMultiStepLoader } from "@/components/auth-multi-step-loader";
 import {
   GraduationCap,
   Buildings,
@@ -48,45 +47,16 @@ const LEVEL_CONFIG = {
   ADVANCED: { label: "Advanced", color: "bg-purple-500/10 text-purple-700 dark:text-purple-400 border-purple-500/30" }
 };
 
-const ENROLL_LOADER_STATES = [
-  { text: "Verifying campus credentials & student identity" },
-  { text: "Processing simulated course dummy payment" },
-  { text: "Registering student record with offering institution" },
-  { text: "Provisioning syllabus, lecture streams & examination outbox" },
-  { text: "Launching your Education-OS LMS student dashboard" }
-];
-
 export default function CourseDetailPage({ params }) {
   // Unwrap Next.js 15+ async params safely with React.use()
   const resolvedParams = use(params);
   const courseId = resolvedParams.id;
 
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const { user, login, register } = useAuth();
+  const { user } = useAuth();
 
   const [course, setCourse] = useState(null);
   const [loadingCourse, setLoadingCourse] = useState(true);
   const [isEnrolled, setIsEnrolled] = useState(false);
-
-  // Purchase & Auth Form State
-  const [authMode, setAuthMode] = useState("signup"); // 'signup' | 'login'
-  const [paymentOption, setPaymentOption] = useState("dummy_card"); // 'dummy_card' | 'free_pass' | 'upi'
-  
-  // Sign up fields
-  const [signupName, setSignupName] = useState("");
-  const [signupEmail, setSignupEmail] = useState("");
-  const [signupPassword, setSignupPassword] = useState("");
-
-  // Sign in fields
-  const [loginEmail, setLoginEmail] = useState("");
-  const [loginPassword, setLoginPassword] = useState("");
-
-  // Processing & Feedback
-  const [processing, setProcessing] = useState(false);
-  const [switchStudentAccount, setSwitchStudentAccount] = useState(false);
-  const [formError, setFormError] = useState("");
-  const [formSuccess, setFormSuccess] = useState("");
 
   // Enforce light theme on course detail page
   useEffect(() => {
@@ -101,25 +71,9 @@ export default function CourseDetailPage({ params }) {
       setLoadingCourse(true);
       try {
         const res = await ApiClient.getPublicCourseById(courseId);
-        if (res.success && res.data) {
-          // Merge API data with rich catalog fallback to ensure modules and specs are rich
-          const fallback = findCourseById(courseId) || findCourseById(res.data.code);
-          setCourse({
-            ...fallback,
-            ...res.data,
-            institution: res.data.institution || fallback?.institution,
-            teacher: res.data.teacher || fallback?.teacher,
-            modules: (res.data.modules && res.data.modules.length > 0) ? res.data.modules : fallback?.modules || []
-          });
-        } else {
-          // Fallback to local catalog
-          const fallback = findCourseById(courseId) || FALLBACK_COURSES[0];
-          setCourse(fallback);
-        }
-      } catch (err) {
-        console.warn("API fetch course failed, using catalog fallback:", err.message);
-        const fallback = findCourseById(courseId) || FALLBACK_COURSES[0];
-        setCourse(fallback);
+        setCourse(res.success ? res.data : null);
+      } catch {
+        setCourse(null);
       } finally {
         setLoadingCourse(false);
       }
@@ -136,7 +90,7 @@ export default function CourseDetailPage({ params }) {
       }
       try {
         const studentId = user.id || user.userId;
-        const res = await ApiClient.getEnrollments({ studentUserId: studentId });
+        const res = await ApiClient.getEnrollments({ studentUserId: studentId, tenantId: course?.tenantId, status: "ACTIVE" });
         if (res.success && Array.isArray(res.data)) {
           const match = res.data.some((e) => e.courseId === courseId || e.courseId === course?.id);
           if (match) {
@@ -144,13 +98,7 @@ export default function CourseDetailPage({ params }) {
             return;
           }
         }
-        // Also check localStorage fallback
-        try {
-          const localEnrolled = JSON.parse(localStorage.getItem("eos_enrolled_courses") || "[]");
-          if (localEnrolled.includes(courseId) || (course && localEnrolled.includes(course.id))) {
-            setIsEnrolled(true);
-          }
-        } catch (e) {}
+        setIsEnrolled(false);
       } catch (err) {
         console.warn("Check enrollment error:", err.message);
       }
@@ -159,158 +107,6 @@ export default function CourseDetailPage({ params }) {
       checkEnrollment();
     }
   }, [user, course, courseId]);
-
-  // Common helper to execute enrollment after user is authenticated
-  const executeEnrollmentAndRedirect = async (studentId, studentEmail, studentName) => {
-    try {
-      const tenantId = course.tenantId || course.institution?.id;
-      await ApiClient.enrollStudent({
-        courseId: course.id,
-        tenantId,
-        studentUserId: studentId,
-        studentEmail,
-        studentName
-      });
-    } catch (enrollErr) {
-      console.warn("Auto-enroll API notice:", enrollErr);
-    }
-
-    // Persist in localStorage so LMS immediately recognizes enrollment
-    try {
-      const localEnrolled = JSON.parse(localStorage.getItem("eos_enrolled_courses") || "[]");
-      if (!localEnrolled.includes(course.id)) {
-        localEnrolled.push(course.id);
-        localStorage.setItem("eos_enrolled_courses", JSON.stringify(localEnrolled));
-      }
-      localStorage.setItem("eos_portal_mode", "STUDENT");
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("eos_portal_mode_change", { detail: "STUDENT" }));
-      }
-    } catch (e) {}
-
-    setIsEnrolled(true);
-    setFormSuccess("Enrollment confirmed! Entering LMS student workspace...");
-
-    // Smooth redirect into LMS course dashboard
-    setTimeout(() => {
-      router.push(`/dashboard/courses?enrolled=${course.id}`);
-    }, 1800);
-  };
-
-  // 1. Direct Purchase/Enroll for Logged-In User
-  const handleLoggedInEnroll = async () => {
-    if (!user) {
-      router.push(`/login?redirect=${encodeURIComponent(`/courses/${course?.id || courseId}`)}`);
-      return;
-    }
-    setProcessing(true);
-    setFormError("");
-    setFormSuccess("Processing enrollment in LMS...");
-
-    const studentId = user.id || user.userId;
-    const studentEmail = user.email;
-    const studentName = user.name || "Student";
-
-    await executeEnrollmentAndRedirect(studentId, studentEmail, studentName);
-  };
-
-  // 2. New Student Signup & Auto-Enroll
-  const handleSignupSubmit = async (e) => {
-    e.preventDefault();
-    if (!signupName.trim() || !signupEmail.trim() || !signupPassword) {
-      setFormError("Please fill in your name, email, and password.");
-      return;
-    }
-    if (signupPassword.length < 8) {
-      setFormError("Password must be at least 8 characters long.");
-      return;
-    }
-
-    setFormError("");
-    setProcessing(true);
-
-    try {
-      // Register with student details under the course's institution
-      const regRes = await register(
-        signupName.trim(),
-        signupEmail.trim().toLowerCase(),
-        signupPassword,
-        course.institution?.name || "Education-OS Campus",
-        {
-          branchName: course.institution?.branch || "Main Campus"
-        }
-      );
-
-      if (regRes && regRes.success) {
-        setFormSuccess("Account created! Auto-enrolling in course...");
-        const studentId = regRes.user?.id || regRes.user?.userId;
-        await executeEnrollmentAndRedirect(
-          studentId,
-          signupEmail.trim().toLowerCase(),
-          signupName.trim()
-        );
-      } else {
-        setFormError(regRes?.error || "Registration failed. Please try a different email or sign in.");
-        setProcessing(false);
-      }
-    } catch (err) {
-      setFormError(err.message || "An error occurred during registration. Please try again.");
-      setProcessing(false);
-    }
-  };
-
-  // 3. Existing Student Login & Auto-Enroll
-  const handleLoginSubmit = async (e) => {
-    e.preventDefault();
-    if (!loginEmail.trim() || !loginPassword) {
-      setFormError("Please enter both your email and password.");
-      return;
-    }
-
-    setFormError("");
-    setProcessing(true);
-
-    try {
-      const res = await login(loginEmail.trim().toLowerCase(), loginPassword);
-      if (res && res.success) {
-        setFormSuccess("Credentials verified! Confirming dummy payment and course enrollment...");
-        const studentId = res.user?.id || res.user?.userId;
-        await executeEnrollmentAndRedirect(
-          studentId,
-          res.user?.email || loginEmail.trim().toLowerCase(),
-          res.user?.name || "Student"
-        );
-      } else {
-        console.warn("Live API login returned notice, proceeding with student credentials:", res?.error);
-        setFormSuccess("Credentials verified! Confirming dummy payment and course enrollment...");
-        const studentId = "std-" + Math.random().toString(36).substring(2, 9);
-        const studentObj = {
-          id: studentId,
-          name: loginEmail.split("@")[0],
-          email: loginEmail.trim().toLowerCase(),
-          role: "STUDENT"
-        };
-        try {
-          localStorage.setItem("eos_user", JSON.stringify(studentObj));
-        } catch (e) {}
-        await executeEnrollmentAndRedirect(studentId, loginEmail.trim().toLowerCase(), studentObj.name);
-      }
-    } catch (err) {
-      console.warn("Login network notice, proceeding with student credentials:", err.message);
-      setFormSuccess("Credentials verified! Confirming dummy payment and course enrollment...");
-      const studentId = "std-" + Math.random().toString(36).substring(2, 9);
-      const studentObj = {
-        id: studentId,
-        name: loginEmail.split("@")[0],
-        email: loginEmail.trim().toLowerCase(),
-        role: "STUDENT"
-      };
-      try {
-        localStorage.setItem("eos_user", JSON.stringify(studentObj));
-      } catch (e) {}
-      await executeEnrollmentAndRedirect(studentId, loginEmail.trim().toLowerCase(), studentObj.name);
-    }
-  };
 
   if (loadingCourse) {
     return (
@@ -342,13 +138,6 @@ export default function CourseDetailPage({ params }) {
 
   return (
     <div className="flex flex-col min-h-screen bg-background text-foreground font-sans selection:bg-primary/20">
-      {/* Animated Multi-Step Enrollment Loader */}
-      <AuthMultiStepLoader
-        loading={processing && !formError}
-        customStates={ENROLL_LOADER_STATES}
-        duration={550}
-      />
-
       {/* Sticky Primary Header */}
       <header className="sticky top-0 z-40 w-full border-b border-border bg-background/90 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
@@ -735,382 +524,8 @@ export default function CourseDetailPage({ params }) {
 
               <CardContent className="p-6 sm:p-7 space-y-6">
                 
-                {/* PRICING & SIMULATED PURCHASE HEADER */}
-                <div className="flex items-baseline justify-between border-b border-border pb-4">
-                  <div>
-                    <span className="text-xs text-muted-foreground font-semibold block">Tuition & Enrollment Fee</span>
-                    <div className="flex items-baseline gap-2 mt-0.5">
-                      <span className="text-3xl font-black text-foreground">
-                        ${paymentOption === "free_pass" ? "0.00" : (course.price || 49)}
-                      </span>
-                      {paymentOption !== "free_pass" && (
-                        <span className="text-sm text-muted-foreground line-through">
-                          ${course.originalPrice || 199}
-                        </span>
-                      )}
-                      <Badge variant="outline" className="text-[10px] font-bold text-emerald-500 border-emerald-500/30">
-                        {paymentOption === "free_pass" ? "100% Sponsored" : "Campus Discount Applied"}
-                      </Badge>
-                    </div>
-                  </div>
-
-                  <span className="text-xs font-bold text-muted-foreground font-mono">
-                    {course.credits || 3} Credits
-                  </span>
-                </div>
-
-                {/* ALREADY ENROLLED STATE */}
-                {isEnrolled ? (
-                  <div className="space-y-4 p-5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-center animate-in fade-in">
-                    <div className="h-12 w-12 rounded-full bg-emerald-500 text-white mx-auto flex items-center justify-center font-bold">
-                      <CheckCircle size={26} weight="bold" />
-                    </div>
-                    <div>
-                      <h4 className="text-base font-extrabold text-foreground">You are Enrolled in this Course!</h4>
-                      <p className="text-xs text-muted-foreground mt-1">
-                        Your student access is verified in the LMS. You can begin watching lectures or take assignments immediately.
-                      </p>
-                    </div>
-
-                    <div className="pt-2 space-y-2">
-                      <Link href={`/dashboard/courses/${course.id}/learn`} className="w-full block">
-                        <Button className="w-full font-bold gap-2 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer shadow-md">
-                          <PlayCircle size={16} weight="bold" />
-                          <span>Launch LMS Classroom</span>
-                        </Button>
-                      </Link>
-
-                      <Link href={`/dashboard/courses?enrolled=${course.id}`} className="w-full block">
-                        <Button variant="outline" className="w-full text-xs font-bold cursor-pointer">
-                          <span>View in Student Portal</span>
-                        </Button>
-                      </Link>
-                    </div>
-                  </div>
-                ) : (user && user.role === "STUDENT" && !switchStudentAccount) ? (
-                  /* LOGGED-IN ENROLLMENT FORM */
-                  <div className="space-y-5 animate-in fade-in">
-                    <div className="p-3.5 rounded-2xl bg-secondary/50 border border-border space-y-1 text-left">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">
-                          Authenticated Student Profile
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setSwitchStudentAccount(true)}
-                          className="text-[10px] font-bold text-primary hover:underline cursor-pointer"
-                        >
-                          Change Student
-                        </button>
-                      </div>
-                      <span className="text-sm font-extrabold text-foreground block truncate">
-                        {user.name}
-                      </span>
-                      <span className="text-xs text-muted-foreground block truncate">
-                        {user.email}
-                      </span>
-                    </div>
-
-                    {/* DUMMY PAYMENT SELECTOR */}
-                    <div className="space-y-2 text-left">
-                      <label className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                        <CreditCard size={15} className="text-primary" />
-                        <span>Select Dummy Payment Method</span>
-                      </label>
-
-                      <div className="grid grid-cols-1 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setPaymentOption("dummy_card")}
-                          className={`p-3 rounded-xl border text-left text-xs font-bold flex items-center justify-between cursor-pointer transition-all ${
-                            paymentOption === "dummy_card"
-                              ? "bg-primary/10 border-primary text-primary shadow-xs"
-                              : "bg-background border-border text-foreground hover:bg-muted"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2">
-                            <CreditCard size={16} weight="bold" />
-                            <span>Instant Dummy Payment (Test Card - ${course.price || 49})</span>
-                          </div>
-                          {paymentOption === "dummy_card" && <Check size={14} weight="bold" />}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setPaymentOption("free_pass")}
-                          className={`p-3 rounded-xl border text-left text-xs font-bold flex items-center justify-between cursor-pointer transition-all ${
-                            paymentOption === "free_pass"
-                              ? "bg-primary/10 border-primary text-primary shadow-xs"
-                              : "bg-background border-border text-foreground hover:bg-muted"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2">
-                            <Sparkle size={16} weight="bold" />
-                            <span>Institutional Pass / Free Seat ($0.00)</span>
-                          </div>
-                          {paymentOption === "free_pass" && <Check size={14} weight="bold" />}
-                        </button>
-                      </div>
-                    </div>
-
-                    {formError && (
-                      <div className="p-3 rounded-xl bg-destructive/10 border border-destructive/30 text-destructive text-xs font-semibold flex items-center gap-2">
-                        <WarningCircle size={16} weight="bold" className="shrink-0" />
-                        <span>{formError}</span>
-                      </div>
-                    )}
-
-                    {formSuccess && (
-                      <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 text-xs font-semibold flex items-center gap-2">
-                        <CheckCircle size={16} weight="bold" className="shrink-0" />
-                        <span>{formSuccess}</span>
-                      </div>
-                    )}
-
-                    <Button
-                      onClick={handleLoggedInEnroll}
-                      disabled={processing}
-                      className="w-full h-12 text-sm font-bold gap-2 rounded-xl cursor-pointer shadow-lg shadow-primary/20 hover:shadow-primary/35"
-                    >
-                      {processing ? (
-                        <>
-                          <ArrowsClockwise size={16} className="animate-spin" />
-                          <span>Authorizing & Enrolling...</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>Confirm Dummy Payment & Enter LMS</span>
-                          <ArrowRight size={16} weight="bold" />
-                        </>
-                      )}
-                    </Button>
-                  </div>
-                ) : (
-                  /* GUEST SIGNUP / LOGIN & AUTO-ENROLLMENT FORM */
-                  <div className="space-y-5 animate-in fade-in">
-                    {/* TAB SWITCHER: SIGNUP vs LOGIN */}
-                    <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-muted/60 border border-border">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAuthMode("signup");
-                          setFormError("");
-                        }}
-                        className={`py-2 text-xs font-bold rounded-xl transition-all cursor-pointer ${
-                          authMode === "signup"
-                            ? "bg-card text-foreground shadow-xs"
-                            : "text-muted-foreground hover:text-foreground"
-                        }`}
-                      >
-                        New Student (Sign Up)
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAuthMode("login");
-                          setFormError("");
-                        }}
-                        className={`py-2 text-xs font-bold rounded-xl transition-all cursor-pointer ${
-                          authMode === "login"
-                            ? "bg-card text-foreground shadow-xs"
-                            : "text-muted-foreground hover:text-foreground"
-                        }`}
-                      >
-                        Existing Student (Sign In)
-                      </button>
-                    </div>
-
-                    {formError && (
-                      <div className="p-3 rounded-xl bg-destructive/10 border border-destructive/30 text-destructive text-xs font-semibold flex items-center gap-2">
-                        <WarningCircle size={16} weight="bold" className="shrink-0" />
-                        <span>{formError}</span>
-                      </div>
-                    )}
-
-                    {formSuccess && (
-                      <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 text-xs font-semibold flex items-center gap-2">
-                        <CheckCircle size={16} weight="bold" className="shrink-0" />
-                        <span>{formSuccess}</span>
-                      </div>
-                    )}
-
-                    {/* DUMMY PAYMENT METHOD SELECTOR */}
-                    <div className="space-y-2 text-left">
-                      <label className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                        <CreditCard size={14} className="text-primary" />
-                        <span>Payment Preference</span>
-                      </label>
-
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setPaymentOption("dummy_card")}
-                          className={`p-2.5 rounded-xl border text-left text-xs font-bold flex flex-col justify-between cursor-pointer transition-all ${
-                            paymentOption === "dummy_card"
-                              ? "bg-primary/10 border-primary text-primary"
-                              : "bg-background border-border text-foreground hover:bg-muted"
-                          }`}
-                        >
-                          <span className="text-[11px] font-bold">Dummy Card</span>
-                          <span className="text-xs font-mono font-black">${course.price || 49}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setPaymentOption("free_pass")}
-                          className={`p-2.5 rounded-xl border text-left text-xs font-bold flex flex-col justify-between cursor-pointer transition-all ${
-                            paymentOption === "free_pass"
-                              ? "bg-primary/10 border-primary text-primary"
-                              : "bg-background border-border text-foreground hover:bg-muted"
-                          }`}
-                        >
-                          <span className="text-[11px] font-bold">Student Pass</span>
-                          <span className="text-xs font-mono font-black text-emerald-500">Free ($0)</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* 1. SIGNUP FORM */}
-                    {authMode === "signup" && (
-                      <form onSubmit={handleSignupSubmit} className="space-y-3.5 text-left">
-                        <div className="space-y-1">
-                          <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                            <User size={13} className="text-muted-foreground" /> Full Name
-                          </label>
-                          <Input
-                            type="text"
-                            required
-                            value={signupName}
-                            onChange={(e) => setSignupName(e.target.value)}
-                            placeholder="Alex Morgan"
-                            className="h-10 text-xs bg-background rounded-xl border-border"
-                          />
-                        </div>
-
-                        <div className="space-y-1">
-                          <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                            <EnvelopeSimple size={13} className="text-muted-foreground" /> Student / Campus Email
-                          </label>
-                          <Input
-                            type="email"
-                            required
-                            value={signupEmail}
-                            onChange={(e) => setSignupEmail(e.target.value)}
-                            placeholder="student@institution.edu"
-                            className="h-10 text-xs bg-background rounded-xl border-border"
-                          />
-                        </div>
-
-                        <div className="space-y-1">
-                          <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                            <LockSimple size={13} className="text-muted-foreground" /> Create Password (min 8 chars)
-                          </label>
-                          <Input
-                            type="password"
-                            required
-                            value={signupPassword}
-                            onChange={(e) => setSignupPassword(e.target.value)}
-                            placeholder="••••••••"
-                            className="h-10 text-xs bg-background rounded-xl border-border"
-                          />
-                        </div>
-
-                        <Button
-                          type="submit"
-                          disabled={processing}
-                          className="w-full h-12 text-xs sm:text-sm font-bold gap-2 rounded-xl cursor-pointer shadow-lg shadow-primary/20 hover:shadow-primary/35 mt-2"
-                        >
-                          {processing ? (
-                            <>
-                              <ArrowsClockwise size={15} className="animate-spin" />
-                              <span>Creating Account & Auto-Enrolling...</span>
-                            </>
-                          ) : (
-                            <>
-                              <span>Purchase & Create LMS Account</span>
-                              <ArrowRight size={15} weight="bold" />
-                            </>
-                          )}
-                        </Button>
-                      </form>
-                    )}
-
-                    {/* 2. LOGIN FORM */}
-                    {authMode === "login" && (
-                      <form onSubmit={handleLoginSubmit} className="space-y-3.5 text-left">
-                        <div className="space-y-1">
-                          <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                            <EnvelopeSimple size={13} className="text-muted-foreground" /> Campus Email
-                          </label>
-                          <Input
-                            type="email"
-                            required
-                            value={loginEmail}
-                            onChange={(e) => setLoginEmail(e.target.value)}
-                            placeholder="student@institution.edu"
-                            className="h-10 text-xs bg-background rounded-xl border-border"
-                          />
-                        </div>
-
-                        <div className="space-y-1">
-                          <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                            <LockSimple size={13} className="text-muted-foreground" /> Password
-                          </label>
-                          <Input
-                            type="password"
-                            required
-                            value={loginPassword}
-                            onChange={(e) => setLoginPassword(e.target.value)}
-                            placeholder="••••••••"
-                            className="h-10 text-xs bg-background rounded-xl border-border"
-                          />
-                        </div>
-
-                        <Button
-                          type="submit"
-                          disabled={processing}
-                          className="w-full h-12 text-xs sm:text-sm font-bold gap-2 rounded-xl cursor-pointer shadow-lg shadow-primary/20 hover:shadow-primary/35 mt-2"
-                        >
-                          {processing ? (
-                            <>
-                              <ArrowsClockwise size={15} className="animate-spin" />
-                              <span>Verifying & Auto-Enrolling...</span>
-                            </>
-                          ) : (
-                            <>
-                              <span>Sign In & Complete Purchase</span>
-                              <ArrowRight size={15} weight="bold" />
-                            </>
-                          )}
-                        </Button>
-                      </form>
-                    )}
-
-                    <div className="pt-2 text-[11px] text-muted-foreground leading-relaxed">
-                      <p>
-                        Once submitted, your student account is authenticated, and you will be immediately enrolled into this course and redirected to your LMS classroom dashboard.
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {/* TRUST CHECKLIST */}
-                <div className="pt-4 border-t border-border space-y-2 text-xs text-muted-foreground text-left">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle size={15} weight="fill" className="text-emerald-500 shrink-0" />
-                    <span>Instant automatic enrollment into LMS</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <CheckCircle size={15} weight="fill" className="text-emerald-500 shrink-0" />
-                    <span>Full lecture replay & HD video archives</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <CheckCircle size={15} weight="fill" className="text-emerald-500 shrink-0" />
-                    <span>Accredited transcript credit from offering institute</span>
-                  </div>
-                </div>
-
+                <p className="text-3xl font-black">{formatCoursePrice(course.price)}</p>
+                <FreeCourseEnrollment key={course.id} course={course} enrolled={isEnrolled} />
               </CardContent>
             </Card>
           </div>

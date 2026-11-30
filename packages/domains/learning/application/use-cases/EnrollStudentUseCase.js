@@ -12,7 +12,7 @@ class EnrollStudentUseCase {
   }
 
   async execute(request) {
-    const { tenantId, studentUserId, studentEmail, studentName, courseId, batchId } = request;
+    const { tenantId, studentUserId, studentEmail, studentName, courseId, batchId, newStudentOnly = false, idempotent = false } = request;
 
     if (!tenantId) {
       return Result.fail('Tenant ID is required.');
@@ -31,6 +31,7 @@ class EnrollStudentUseCase {
     } else if (studentEmail && this.userRepository) {
       const existingUser = await this.userRepository.findByEmail(studentEmail);
       if (existingUser) {
+        if (newStudentOnly) return Result.ok(null);
         resolvedStudentId = existingUser.id;
         resolvedEmail = existingUser.email?.value || existingUser.email;
       } else if (typeof this.tokenService?.generateToken === 'function' && typeof this.userRepository.createStudentUser === 'function') {
@@ -45,6 +46,7 @@ class EnrollStudentUseCase {
           resolvedStudentId = newUser.id;
           resolvedEmail = newUser.email;
         } else {
+          if (newStudentOnly) return Result.ok(null);
           const concurrentUser = await this.userRepository.findByEmail(studentEmail);
           resolvedStudentId = concurrentUser?.id;
           resolvedEmail = concurrentUser?.email?.value || concurrentUser?.email;
@@ -56,17 +58,10 @@ class EnrollStudentUseCase {
       return Result.fail('Student identifier or valid email is required.');
     }
 
-    // Auto-assign STUDENT role to user for this tenant if roleAssignmentRepository provided
-    if (this.roleAssignmentRepository && typeof this.roleAssignmentRepository.assignRole === 'function') {
-      try {
-        await this.roleAssignmentRepository.assignRole({
-          userId: resolvedStudentId,
-          tenantId,
-          roleName: 'STUDENT'
-        });
-      } catch (err) {
-        // Non-fatal if role assignment already exists or fails soft
-      }
+    const selfService = newStudentOnly || idempotent;
+    const existing = selfService ? null : await this.enrollmentRepository.findByStudentAndCourse(resolvedStudentId, courseId);
+    if (existing?.status === 'ACTIVE') {
+      return Result.fail('Student is already actively enrolled in this course.');
     }
 
     // Generate activation token if tokenService provided
@@ -82,12 +77,6 @@ class EnrollStudentUseCase {
         },
         { expiresIn: '7d' }
       );
-    }
-
-    // Check for existing active enrollment in this course
-    const existing = await this.enrollmentRepository.findByStudentAndCourse(resolvedStudentId, courseId);
-    if (existing && existing.status === 'ACTIVE') {
-      return Result.fail('Student is already actively enrolled in this course.');
     }
 
     let enrollment;
@@ -110,10 +99,26 @@ class EnrollStudentUseCase {
       enrollment = enrollmentResult.getValue();
     }
 
-    const saved = await this.enrollmentRepository.save(enrollment);
+    if (!selfService) {
+      await this.assignStudentRole(resolvedStudentId, tenantId);
+    }
+    const saved = selfService
+      ? await this.enrollmentRepository.createFreeEnrollment(enrollment)
+      : await this.enrollmentRepository.save(enrollment);
+    if (!saved) return Result.fail('Free enrollment is unavailable for this course.');
+    if (selfService && saved.status !== 'ACTIVE') {
+      return Result.fail('Contact the institution to change your existing enrollment.');
+    }
+    if (selfService) await this.assignStudentRole(resolvedStudentId, tenantId);
     saved.activationToken = activationToken;
     saved.student = { id: resolvedStudentId, email: resolvedEmail, name: studentName };
     return Result.ok(saved);
+  }
+
+  async assignStudentRole(userId, tenantId) {
+    if (typeof this.roleAssignmentRepository?.assignRole === 'function') {
+      await this.roleAssignmentRepository.assignRole({ userId, tenantId, roleName: 'STUDENT' });
+    }
   }
 }
 

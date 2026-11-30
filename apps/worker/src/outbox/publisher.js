@@ -117,13 +117,12 @@ class OutboxPublisher {
       for (const event of pendingEvents) {
         try {
           const jobSpec = this.translateEventToJob(event);
-          await this.queue.enqueue(jobSpec.jobName, jobSpec.payload, {
-            queueName: jobSpec.queueName,
-            priority: 0
-          });
-
-          await this.outboxRepo.markDispatched(event.id);
-          console.log(`[OutboxPublisher] Dispatched outbox event '${event.eventName}' (${event.id}) -> Job '${jobSpec.jobName}'`);
+          const dispatched = await this.outboxRepo.dispatchIfPending(event.id, (client) => (
+            this.queue.enqueue(jobSpec.jobName, jobSpec.payload, { queueName: jobSpec.queueName, priority: 0, client })
+          ));
+          if (dispatched) {
+            console.log(`[OutboxPublisher] Dispatched outbox event '${event.eventName}' (${event.id}) -> Job '${jobSpec.jobName}'`);
+          }
         } catch (dispatchErr) {
           console.error(`[OutboxPublisher] Error dispatching event ${event.id}:`, dispatchErr.message);
           await this.outboxRepo.markFailed(event.id, dispatchErr.message);

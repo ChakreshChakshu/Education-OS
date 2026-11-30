@@ -5,7 +5,7 @@ const config = {
     url: process.env.DATABASE_URL || 'postgresql://postgres:password@localhost:5432/education_os'
   },
   jwt: {
-    secret: process.env.JWT_SECRET || 'super-secret-key-change-in-production',
+    secret: process.env.JWT_SECRET,
     expiresIn: process.env.JWT_EXPIRES_IN || '1d'
   },
   r2: {

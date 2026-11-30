@@ -48,6 +48,9 @@ export default function CourseDetailPage({ params: paramsPromise }) {
   const { activeTenant, user } = useAuth();
 
   const [course, setCourse] = useState(null);
+  const [settingsPending, setSettingsPending] = useState(false);
+  const [settingsMessage, setSettingsMessage] = useState("");
+  const [settingsError, setSettingsError] = useState("");
   const [modules, setModules] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("curriculum"); // "curriculum" | "details" | "grading"
@@ -80,15 +83,7 @@ export default function CourseDetailPage({ params: paramsPromise }) {
           duration: courseRes.data.duration || (courseRes.data.credits ? `${courseRes.data.credits * 2} Weeks` : "4 Weeks")
         });
       } else {
-        // Fallback default course context
-        setCourse({
-          id: courseId,
-          code: "CS-101",
-          title: "Course Curriculum Builder",
-          description: "Manage lesson modules, video streams, reading assets, and quiz assessments.",
-          duration: "4 Weeks",
-          status: "ACTIVE"
-        });
+        setCourse(null);
       }
 
       // Load Modules
@@ -293,6 +288,43 @@ export default function CourseDetailPage({ params: paramsPromise }) {
       return 0;
     }
   }, [courseId, activeTab]);
+
+  async function saveSettings(event) {
+    event.preventDefault();
+    const actions = new FormData(event.currentTarget);
+    const publish = event.nativeEvent.submitter?.value === "publish";
+    setSettingsPending(true);
+    setSettingsMessage("");
+    setSettingsError("");
+    try {
+      const result = await ApiClient.saveCourseSettings(courseId, {
+        title: actions.get("title"),
+        description: actions.get("description"),
+        visibility: actions.get("visibility"),
+        priceCents: Number(actions.get("priceCents"))
+      });
+      if (!result.success) {
+        setSettingsError(result.error || "Could not save course settings.");
+        return;
+      }
+      setCourse((current) => ({ ...current, ...result.data }));
+      if (publish) {
+        const published = await ApiClient.saveCourseSettings(courseId, {}, { publish: true });
+        if (!published.success) {
+          setSettingsError(published.error || "Settings saved. Could not publish the course.");
+          return;
+        }
+        setCourse((current) => ({ ...current, ...published.data }));
+      }
+      setSettingsMessage(publish ? "Course published." : "Course settings saved.");
+    } finally {
+      setSettingsPending(false);
+    }
+  }
+
+  if (!loading && !course) {
+    return <p role="alert" className="p-6 text-sm">Could not load the course.</p>;
+  }
 
   if (loading) {
     return (
@@ -715,28 +747,33 @@ export default function CourseDetailPage({ params: paramsPromise }) {
             <CardDescription className="text-sm">Institutional curriculum attributes</CardDescription>
           </CardHeader>
           <CardContent className="px-0 space-y-4 pt-2">
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="text-xs font-bold text-muted-foreground uppercase">Course Code</label>
-                <Input defaultValue={course?.code} className="h-11 text-base font-mono font-bold mt-1" />
+            <form onSubmit={saveSettings} className="space-y-4" key={course.id}>
+              <label className="block text-sm font-medium">Course title
+                <Input name="title" defaultValue={course.title} maxLength={255} required />
+              </label>
+              <label className="block text-sm font-medium">Description
+                <Input name="description" defaultValue={course.description || ""} />
+              </label>
+              <label className="block text-sm font-medium">Visibility
+                <select name="visibility" defaultValue={course.visibility} className="block h-10 rounded-md border bg-background px-3">
+                  <option value="PRIVATE">Private</option>
+                  <option value="UNLISTED">Unlisted</option>
+                  <option value="PUBLIC">Public</option>
+                </select>
+              </label>
+              <label className="block text-sm font-medium">Price (USD cents)
+                <Input name="priceCents" type="number" min={0} max={2147483647} step={1} defaultValue={course.priceCents} required />
+              </label>
+              <p className="text-sm text-muted-foreground">Use 0 to allow free enrollment in a published public course.</p>
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" disabled={settingsPending}>Save settings</Button>
+                {course.status === "DRAFT" && (
+                  <Button type="submit" value="publish" variant="outline" disabled={settingsPending}>Save and publish</Button>
+                )}
               </div>
-              <div>
-                <label className="text-xs font-bold text-muted-foreground uppercase">Course Duration</label>
-                <Input defaultValue={course?.duration || "4 Weeks"} className="h-11 text-base font-bold mt-1" />
-              </div>
-            </div>
-
-            <div>
-              <label className="text-xs font-bold text-muted-foreground uppercase">Course Title</label>
-              <Input defaultValue={course?.title} className="h-11 text-base font-bold mt-1" />
-            </div>
-
-            <div>
-              <label className="text-xs font-bold text-muted-foreground uppercase">Description</label>
-              <Input defaultValue={course?.description} className="h-11 text-base mt-1" />
-            </div>
-
-            <Button size="lg" className="font-bold">Save Course Settings</Button>
+              {settingsMessage && <p role="status" className="text-sm">{settingsMessage}</p>}
+              {settingsError && <p role="alert" className="text-sm text-destructive">{settingsError}</p>}
+            </form>
           </CardContent>
         </Card>
       )}

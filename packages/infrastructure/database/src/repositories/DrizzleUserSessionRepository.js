@@ -1,6 +1,6 @@
 const { BaseRepository } = require('./BaseRepository');
 const { userSessionsTable } = require('../schema/auth.schema');
-const { eq, and, isNull } = require('../drizzle-bridge');
+const { eq, and, isNull, gt } = require('../drizzle-bridge');
 
 function rowToSession(row) {
   if (!row) return null;
@@ -52,7 +52,7 @@ class DrizzleUserSessionRepository extends BaseRepository {
       const rows = await db
         .select()
         .from(this.table)
-        .where(and(eq(this.table.refreshTokenHash, hash), isNull(this.table.revokedAt)))
+        .where(and(eq(this.table.refreshTokenHash, hash), isNull(this.table.revokedAt), gt(this.table.expiresAt, new Date())))
         .limit(1);
       return rows[0] ? rowToSession(rows[0]) : null;
     }
@@ -63,6 +63,22 @@ class DrizzleUserSessionRepository extends BaseRepository {
       [hash]
     );
     return res.rows[0] ? rowToSession(res.rows[0]) : null;
+  }
+
+  async rotate(sessionId, session) {
+    const { rowCount } = await this.db.query(
+      `WITH previous AS (
+         UPDATE user_sessions SET revoked_at = NOW()
+         WHERE id = $1 AND user_id = $3 AND revoked_at IS NULL AND expires_at > NOW()
+         RETURNING user_id
+       )
+       INSERT INTO user_sessions
+         (id, user_id, refresh_token_hash, device_name, ip_address, user_agent, expires_at)
+       SELECT $2, user_id, $4, $5, $6, $7, $8 FROM previous`,
+      [sessionId, session.id, session.userId, session.refreshTokenHash, session.deviceName ?? null,
+        session.ipAddress ?? null, session.userAgent ?? null, session.expiresAt]
+    );
+    return rowCount === 1;
   }
 
   async revoke(id) {

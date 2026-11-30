@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
@@ -53,30 +53,68 @@ export function McqQuizPlayer({
   onCompleted,
   className = ""
 }) {
-  const timeLimitSeconds = (quizConfig?.timeLimitMinutes ?? quizConfig?.timeLimit ?? 0) * 60;
-  const [attempt, setAttempt] = useState(0);
-  const questions = useMemo(() => getQuestions(quizConfig), [quizConfig]);
+  const [attempt, setAttempt] = useState(null);
+  const activeQuiz = attempt?.quiz ?? quizConfig;
+  const questions = useMemo(() => getQuestions(activeQuiz), [activeQuiz]);
 
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState({});
   const [flaggedQuestions, setFlaggedQuestions] = useState(new Set());
-  const [timeRemaining, setTimeRemaining] = useState(timeLimitSeconds);
+  const [timeRemaining, setTimeRemaining] = useState(null);
   const [isEvaluating, setIsEvaluating] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
   const [evaluationResult, setEvaluationResult] = useState(null);
   const [showReviewModal, setShowReviewModal] = useState(false);
   const [submissionError, setSubmissionError] = useState("");
   const submitting = useRef(false);
-  const autoSubmitted = useRef(false);
+  const starting = useRef(false);
+  const expired = timeRemaining === 0;
+  const timeLimitSeconds = attempt?.expiresAt
+    ? (Date.parse(attempt.expiresAt) - Date.parse(attempt.startedAt)) / 1000
+    : 0;
 
-  const performSubmission = useCallback(async () => {
-    if (preview || submitting.current || evaluationResult) return;
+  async function startAttempt() {
+    if (preview || starting.current) return;
+    starting.current = true;
+    setIsStarting(true);
+    setSubmissionError("");
+    try {
+      const response = await ApiClient.startQuiz(moduleId);
+      if (!response.success) {
+        setSubmissionError(response.error || "Could not start the quiz.");
+        return;
+      }
+      const data = response.data;
+      const remainingMs = data.expiresAt ? Date.parse(data.expiresAt) - Date.parse(data.serverNow) : null;
+      const deadline = remainingMs === null ? null : performance.now() + remainingMs;
+      setAttempt({ ...data, deadline });
+      setTimeRemaining(remainingMs === null ? null : Math.max(0, Math.ceil(remainingMs / 1000)));
+      setSelectedAnswers({});
+      setFlaggedQuestions(new Set());
+      setCurrentQuestionIndex(0);
+      setShowReviewModal(false);
+      setEvaluationResult(null);
+    } finally {
+      starting.current = false;
+      setIsStarting(false);
+    }
+  }
+
+  async function performSubmission() {
+    if (!attempt || preview || submitting.current || evaluationResult) return;
+    if (attempt.deadline !== null && performance.now() >= attempt.deadline) {
+      setTimeRemaining(0);
+      return;
+    }
     submitting.current = true;
     setIsEvaluating(true);
     setShowReviewModal(false);
     setSubmissionError("");
 
     try {
-      const response = await ApiClient.submitQuiz({ lessonModuleId: moduleId, answers: selectedAnswers });
+      const response = await ApiClient.submitQuiz({
+        lessonModuleId: moduleId, attemptId: attempt.id, answers: selectedAnswers
+      });
       if (!response.success) {
         setSubmissionError(response.error || "Could not submit quiz. Try again.");
         return;
@@ -88,19 +126,15 @@ export function McqQuizPlayer({
       submitting.current = false;
       setIsEvaluating(false);
     }
-  }, [preview, moduleId, selectedAnswers, evaluationResult, onCompleted]);
+  }
 
   useEffect(() => {
-    if (preview || timeLimitSeconds <= 0 || evaluationResult || timeRemaining <= 0) return;
-    const timer = setTimeout(() => setTimeRemaining((remaining) => remaining - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [preview, timeLimitSeconds, evaluationResult, timeRemaining]);
-
-  useEffect(() => {
-    if (timeLimitSeconds <= 0 || timeRemaining > 0 || autoSubmitted.current || !questions.length) return;
-    autoSubmitted.current = true;
-    void performSubmission();
-  }, [timeLimitSeconds, timeRemaining, questions.length, performSubmission]);
+    if (!attempt || attempt.deadline === null || evaluationResult || expired) return;
+    const timer = setInterval(() => {
+      setTimeRemaining(Math.max(0, Math.ceil((attempt.deadline - performance.now()) / 1000)));
+    }, 200);
+    return () => clearInterval(timer);
+  }, [attempt, evaluationResult, expired]);
 
   const formatTimer = (totalSec) => {
     if (totalSec <= 0) return "00:00";
@@ -143,18 +177,23 @@ export function McqQuizPlayer({
     setFlaggedQuestions(next);
   };
 
-  const handleRetake = () => {
-    setAttempt((previous) => previous + 1);
-    setSelectedAnswers({});
-    setFlaggedQuestions(new Set());
-    setTimeRemaining(timeLimitSeconds);
-    setEvaluationResult(null);
-    setCurrentQuestionIndex(0);
-    autoSubmitted.current = false;
-  };
-
   const answeredCount = Object.values(selectedAnswers).filter((answers) => answers.length > 0).length;
-  const maxAttempts = quizConfig?.maxAttempts;
+
+  if (!preview && (!attempt || (expired && !evaluationResult && !isEvaluating))) {
+    return (
+      <Card className={`space-y-3 p-6 ${className}`}>
+        <CardTitle>{activeQuiz?.title || "Knowledge Assessment"}</CardTitle>
+        {expired && <p role="status" className="text-sm">Time expired. This attempt counts toward your limit.</p>}
+        {(!attempt || attempt.attemptsRemaining !== 0) && (
+          <Button onClick={startAttempt} disabled={isStarting}>
+            {isStarting ? "Loading…" : expired ? "Start next attempt" : "Start or resume quiz"}
+          </Button>
+        )}
+        {expired && attempt.attemptsRemaining === 0 && <p className="text-sm">No attempts remaining.</p>}
+        {submissionError && <p role="alert" className="text-sm text-destructive">{submissionError}</p>}
+      </Card>
+    );
+  }
 
   if (!questions.length) {
     return <p className="text-sm text-muted-foreground">This quiz has no questions available.</p>;
@@ -199,11 +238,12 @@ export function McqQuizPlayer({
 
           {/* Action Row */}
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-            {(!maxAttempts || attempt + 1 < maxAttempts) && (
+            {attempt.attemptsRemaining !== 0 && (
               <Button
                 variant={isPass ? "outline" : "default"}
                 size="md"
-                onClick={handleRetake}
+                onClick={startAttempt}
+                disabled={isStarting}
                 className="gap-2 font-bold cursor-pointer"
               >
                 <ArrowsClockwise size={16} weight="bold" />
@@ -211,6 +251,7 @@ export function McqQuizPlayer({
               </Button>
             )}
           </div>
+          {submissionError && <p role="alert" className="text-sm text-destructive">{submissionError}</p>}
         </Card>
 
       </div>
@@ -234,7 +275,7 @@ export function McqQuizPlayer({
                 {answeredCount} of {questions.length} Answered
               </span>
             </div>
-            <h3 className="text-lg font-extrabold text-foreground">{quizConfig?.title || "Knowledge Assessment"}</h3>
+            <h3 className="text-lg font-extrabold text-foreground">{activeQuiz?.title || "Knowledge Assessment"}</h3>
           </div>
 
           {/* Enforced Countdown Timer Bar */}

@@ -78,30 +78,20 @@ function CoursesContent() {
   const fileInputRef = useRef(null);
 
   useEffect(() => {
-    if (newlyEnrolledParam) {
-      setActiveTab("ENROLLED");
-      setHighlightCourseId(newlyEnrolledParam);
-      setEnrollmentBanner(true);
-      setEnrolledMap((prev) => ({
-        ...prev,
-        [newlyEnrolledParam]: {
-          isEnrolled: true,
-          progressPercent: 0,
-          batchName: "Standard"
-        }
-      }));
-    }
-  }, [newlyEnrolledParam]);
-
-  useEffect(() => {
+    let current = true;
+    setEnrolledMap({});
+    setHighlightCourseId(null);
+    setEnrollmentBanner(false);
     async function loadData() {
       setDataLoading(true);
       try {
         const studentId = user?.id || user?.userId;
         const [res, enrollRes] = await Promise.all([
           activeTenant?.id ? ApiClient.getCourses({ tenantId: activeTenant.id }) : Promise.resolve(null),
-          studentId && activeTenant?.id ? ApiClient.getEnrollments({ studentUserId: studentId, tenantId: activeTenant.id }) : Promise.resolve({ success: true, data: [] })
+          studentId && activeTenant?.id ? ApiClient.getEnrollments({ studentUserId: studentId, tenantId: activeTenant.id, status: "ACTIVE" }) : Promise.resolve({ success: true, data: [] })
         ]);
+
+        if (!current) return;
 
         if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
           setCourses(res.data.map(c => ({
@@ -120,18 +110,6 @@ function CoursesContent() {
         }
 
         const map = {};
-        // Also pick up any local storage enrollments from the public storefront
-        try {
-          const localEnrolled = JSON.parse(localStorage.getItem("eos_enrolled_courses") || "[]");
-          localEnrolled.forEach((cid) => {
-            map[cid] = {
-              isEnrolled: true,
-              progressPercent: 0,
-              batchName: "Standard"
-            };
-          });
-        } catch (e) {}
-
         if (enrollRes?.success && Array.isArray(enrollRes.data)) {
           for (const enr of enrollRes.data) {
             map[enr.courseId] = {
@@ -143,22 +121,20 @@ function CoursesContent() {
           }
         }
 
-        if (newlyEnrolledParam) {
-          map[newlyEnrolledParam] = {
-            isEnrolled: true,
-            progressPercent: 0,
-            batchName: "Standard"
-          };
+        if (newlyEnrolledParam && map[newlyEnrolledParam]) {
+          setActiveTab("ENROLLED");
+          setHighlightCourseId(newlyEnrolledParam);
+          setEnrollmentBanner(true);
         }
-
         setEnrolledMap(map);
       } catch (err) {
         console.error("Failed to load courses:", err);
       } finally {
-        setDataLoading(false);
+        if (current) setDataLoading(false);
       }
     }
     loadData();
+    return () => { current = false; };
   }, [activeTenant, user, newlyEnrolledParam]);
 
   const handleEnrollCourse = async (courseId) => {
@@ -169,12 +145,7 @@ function CoursesContent() {
         router.push("/login");
         return;
       }
-      const res = await ApiClient.enrollStudent({
-        courseId,
-        studentUserId: studentId,
-        studentEmail: user?.email,
-        studentName: user?.name || "Student"
-      });
+      const res = await ApiClient.selfEnrollCourse(courseId);
 
       if (res.success) {
         setEnrolledMap(prev => ({
