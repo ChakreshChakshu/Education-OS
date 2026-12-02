@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { FALLBACK_COURSES } from "@/lib/catalog-data";
 import { resolveCourseThumbnail, handleCourseImageError } from "@/lib/course-media";
 import { CourseCreationWizard } from "@/components/dashboard/course-creation-wizard";
 import { 
@@ -100,7 +99,7 @@ function CoursesContent() {
 
         if (!current) return;
 
-        if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
+        if (res?.success && Array.isArray(res.data)) {
           setCourses(res.data.map(c => ({
             ...c,
             enrolled: c.enrolled || 0,
@@ -110,10 +109,7 @@ function CoursesContent() {
             slug: c.slug || c.code?.toLowerCase() || ""
           })));
         } else {
-          setCourses(FALLBACK_COURSES.map(c => ({
-            ...c,
-            instructor: c.teacher?.name || "Academic Faculty"
-          })));
+          setCourses([]);
         }
 
         const map = {};
@@ -135,6 +131,7 @@ function CoursesContent() {
         }
         setEnrolledMap(map);
       } catch (err) {
+        if (current) setCourses([]);
         console.error("Failed to load courses:", err);
       } finally {
         if (current) setDataLoading(false);
