@@ -7,6 +7,7 @@
     "dev": "node --watch src/index.js",
     "build": "echo \"api build: no-op\"",
     "start": "node src/index.js",
+    "migrate": "node create-neon-tables.js",
     "lint": "eslint src/**/*.js",
     "test": "node --test test/*.test.js",
     "clean": "rimraf dist"
@@ -21,5 +22,8 @@
     "fastify": "^4.26.1",
     "jsonwebtoken": "^9.0.3",
     "pg": "^8.23.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.1"
   }
 }

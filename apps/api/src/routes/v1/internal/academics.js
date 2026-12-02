@@ -62,9 +62,13 @@ async function academicsRoutes(fastify, options) {
     });
   });
 
+  const courseIdSchema = { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } };
+  const moduleParamsSchema = { type: 'object', required: ['id', 'moduleId'], properties: {
+    id: { type: 'string', format: 'uuid' }, moduleId: { type: 'string', format: 'uuid' }
+  } };
   const isUuid = (str) => typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
 
-  fastify.get('/courses/:id', { preHandler: authorize('course.read') }, async (request, reply) => {
+  fastify.get('/courses/:id', { preHandler: authorize('course.read'), schema: { params: courseIdSchema } }, async (request, reply) => {
     if (!isUuid(request.params.id)) {
       return reply.status(404).send({ success: false, error: 'Course not found' });
     }
@@ -110,13 +114,13 @@ async function academicsRoutes(fastify, options) {
           required: ['title', 'code'],
           properties: {
             tenantId: { type: ['string', 'null'] },
-            organizationId: { type: ['string', 'null'] },
+            organizationId: { type: ['string', 'null'], format: 'uuid' },
             title: { type: 'string', minLength: 1 },
             code: { type: 'string', minLength: 1 },
             slug: { type: ['string', 'null'] },
             shortDescription: { type: ['string', 'null'] },
             description: { type: ['string', 'null'] },
-            thumbnailFileId: { type: ['string', 'null'] },
+            thumbnailFileId: { type: ['string', 'null'], format: 'uuid' },
             level: { type: 'string', enum: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED', 'ALL_LEVELS'] },
             language: { type: 'string' },
             visibility: { type: 'string', enum: ['PUBLIC', 'PRIVATE', 'UNLISTED'] },
@@ -187,7 +191,6 @@ async function academicsRoutes(fastify, options) {
     } });
   }
 
-  const courseIdSchema = { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } };
   fastify.patch('/courses/:id', {
     preHandler: authorize('course.update'),
     schema: {
@@ -209,7 +212,7 @@ async function academicsRoutes(fastify, options) {
     schema: { params: courseIdSchema }
   }, (request, reply) => changeCourse(request, reply, (course) => course.publish()));
 
-  fastify.get('/courses/:id/modules', { preHandler: authorize('lesson.read') }, async (request, reply) => {
+  fastify.get('/courses/:id/modules', { preHandler: authorize('lesson.read'), schema: { params: courseIdSchema } }, async (request, reply) => {
     if (!isUuid(request.params.id)) {
       return reply.send({ success: true, data: [] });
     }
@@ -261,7 +264,7 @@ async function academicsRoutes(fastify, options) {
     });
   });
 
-  fastify.post('/courses/:id/modules', { preHandler: authorize('lesson.publish') }, async (request, reply) => {
+  fastify.post('/courses/:id/modules', { preHandler: authorize('lesson.publish'), schema: { params: courseIdSchema } }, async (request, reply) => {
     const moduleRepo = container.resolve('LessonModuleRepository');
     const courseRepo = container.resolve('CourseRepository');
     const { title, contentType, contentUrl, hlsUrl, isPreview, order, quiz } = request.body || {};
@@ -299,7 +302,46 @@ async function academicsRoutes(fastify, options) {
     });
   });
 
-  fastify.put('/courses/:id/modules/:moduleId', { preHandler: authorize('lesson.publish') }, async (request, reply) => {
+  fastify.patch('/courses/:id/modules/order', {
+    preHandler: authorize('lesson.publish'),
+    schema: {
+      params: courseIdSchema,
+      body: { type: 'object', required: ['moduleIds'], properties: {
+        moduleIds: { type: 'array', minItems: 1, maxItems: 1000, uniqueItems: true,
+          items: { type: 'string', format: 'uuid' } }
+      } }
+    }
+  }, async (request, reply) => {
+    const course = await container.resolve('CourseRepository').findById(request.params.id);
+    if (!course) return reply.code(404).send({ success: false, error: 'Course not found.' });
+    if (!assertSameTenant(request, reply, course.tenantId)) return;
+    if (!(await container.resolve('RoleAssignmentRepository').hasPermission({
+      userId: getUserId(request), tenantId: course.tenantId,
+      organizationId: course.organizationId, permissionKey: 'lesson.publish'
+    }))) return reply.code(403).send({ success: false, error: 'Course editing permission required.' });
+
+    const order = request.body.moduleIds;
+    const result = await container.resolve('DatabaseClient').transaction(async (client) => {
+      const { rows: [locked] } = await client.query(
+        'SELECT id FROM courses WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE',
+        [course.id, course.tenantId]
+      );
+      if (!locked) return false;
+      const { rows } = await client.query('SELECT id FROM lesson_modules WHERE course_id = $1 AND deleted_at IS NULL FOR UPDATE', [course.id]);
+      const moduleIds = new Set(rows.map((row) => row.id));
+      if (moduleIds.size !== order.length || !order.every((id) => moduleIds.has(id))) return false;
+      await client.query(`
+        UPDATE lesson_modules m SET order_index = incoming.position::integer, updated_at = NOW()
+        FROM unnest($2::uuid[]) WITH ORDINALITY AS incoming(id, position)
+        WHERE m.course_id = $1 AND m.id = incoming.id AND m.deleted_at IS NULL`,
+      [course.id, order]);
+      return true;
+    });
+    if (!result) return reply.code(409).send({ success: false, error: 'The curriculum changed. Reload it before reordering.' });
+    return { success: true };
+  });
+
+  fastify.put('/courses/:id/modules/:moduleId', { preHandler: authorize('lesson.publish'), schema: { params: moduleParamsSchema } }, async (request, reply) => {
     const moduleRepo = container.resolve('LessonModuleRepository');
     const courseRepo = container.resolve('CourseRepository');
     const { moduleId, id: courseId } = request.params;
@@ -340,7 +382,7 @@ async function academicsRoutes(fastify, options) {
     });
   });
 
-  fastify.delete('/courses/:id/modules/:moduleId', { preHandler: authorize('lesson.publish') }, async (request, reply) => {
+  fastify.delete('/courses/:id/modules/:moduleId', { preHandler: authorize('lesson.publish'), schema: { params: moduleParamsSchema } }, async (request, reply) => {
     const moduleRepo = container.resolve('LessonModuleRepository');
     const courseRepo = container.resolve('CourseRepository');
     const { moduleId, id: courseId } = request.params;
@@ -363,7 +405,10 @@ async function academicsRoutes(fastify, options) {
     });
   });
 
-  fastify.get('/batches', { preHandler: authorize('course.read') }, async (request, reply) => {
+  fastify.get('/batches', {
+    preHandler: authorize('course.read'),
+    schema: { querystring: { type: 'object', properties: { courseId: { type: 'string', format: 'uuid' } } } }
+  }, async (request, reply) => {
     const batchRepo = container.resolve('BatchRepository');
     const courseRepo = container.resolve('CourseRepository');
     const courseId = request.query.courseId;
@@ -399,7 +444,7 @@ async function academicsRoutes(fastify, options) {
           type: 'object',
           required: ['courseId', 'name'],
           properties: {
-            courseId: { type: 'string' },
+            courseId: { type: 'string', format: 'uuid' },
             name: { type: 'string', minLength: 1 },
             term: { type: 'string' },
             capacity: { type: 'integer', minimum: 1 }
@@ -429,7 +474,16 @@ async function academicsRoutes(fastify, options) {
     }
   );
 
-  fastify.get('/enrollments', { preHandler: authorize('course.read') }, async (request, reply) => {
+  fastify.get('/enrollments', {
+    preHandler: authorize('course.read'),
+    schema: { querystring: { type: 'object', properties: {
+      courseId: { type: 'string', format: 'uuid' },
+      batchId: { type: 'string', format: 'uuid' },
+      studentUserId: { type: 'string', format: 'uuid' },
+      status: { type: 'string', enum: ['ACTIVE', 'COMPLETED', 'DROPPED', 'SUSPENDED'] },
+      search: { type: 'string', maxLength: 255 }
+    } } }
+  }, async (request, reply) => {
     if (!requireTenant(request, reply)) {
       return;
     }
@@ -632,7 +686,7 @@ async function academicsRoutes(fastify, options) {
         params: {
           type: 'object',
           required: ['id'],
-          properties: { id: { type: 'string' } }
+          properties: { id: { type: 'string', format: 'uuid' } }
         }
       }
     },

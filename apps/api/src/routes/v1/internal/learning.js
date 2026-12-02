@@ -1,5 +1,6 @@
 const { isDevAuthBypassEnabled, isUuid } = require('../../../middleware/tenantScope');
 const { authorize } = require('../../../middleware/authorize');
+const assignmentRoutes = require('./assignments');
 const { requireActiveEnrollment } = require('../courseEnrollment');
 
 const DEV_BYPASS_STUDENT_ID = '018f92ab-1234-7890-a1b2-c3d4e5f6a7b8';
@@ -48,10 +49,16 @@ async function getLessonEnrollment(request, reply, container, studentUserId, les
 
 async function learningRoutes(fastify, options) {
   const container = options.container;
+  await fastify.register(assignmentRoutes, { prefix: '/assignments', container });
 
   fastify.post(
     '/lessons/complete',
-    { preHandler: authorize('lesson.read') },
+    {
+      preHandler: authorize('lesson.read'),
+      schema: { body: { type: 'object', required: ['lessonModuleId'], properties: {
+        lessonModuleId: { type: 'string', format: 'uuid' }
+      } } }
+    },
     async (request, reply) => {
       const studentUserId = resolveStudentUserId(request, request.body?.studentUserId);
       if (!studentUserId) {
@@ -206,7 +213,7 @@ async function learningRoutes(fastify, options) {
           type: 'object',
           required: ['lessonId'],
           properties: {
-            lessonId: { type: 'string' }
+            lessonId: { type: 'string', format: 'uuid' }
           }
         }
       }
@@ -250,7 +257,7 @@ async function learningRoutes(fastify, options) {
           type: 'object',
           required: ['lessonId'],
           properties: {
-            lessonId: { type: 'string' }
+            lessonId: { type: 'string', format: 'uuid' }
           }
         },
         body: {
@@ -303,7 +310,7 @@ async function learningRoutes(fastify, options) {
           type: 'object',
           required: ['lessonId'],
           properties: {
-            lessonId: { type: 'string' }
+            lessonId: { type: 'string', format: 'uuid' }
           }
         }
       }
@@ -347,7 +354,7 @@ async function learningRoutes(fastify, options) {
           type: 'object',
           required: ['lessonId'],
           properties: {
-            lessonId: { type: 'string' }
+            lessonId: { type: 'string', format: 'uuid' }
           }
         },
         body: {
@@ -403,8 +410,8 @@ async function learningRoutes(fastify, options) {
           type: 'object',
           required: ['lessonId', 'bookmarkId'],
           properties: {
-            lessonId: { type: 'string' },
-            bookmarkId: { type: 'string' }
+            lessonId: { type: 'string', format: 'uuid' },
+            bookmarkId: { type: 'string', format: 'uuid' }
           }
         }
       }

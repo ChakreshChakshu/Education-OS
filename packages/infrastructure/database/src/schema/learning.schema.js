@@ -63,7 +63,8 @@ const studentProgressTable = pgTable(
   },
   (table) => ({
     studentIdx: index('idx_sp_student_id').on(table.studentUserId),
-    moduleIdx: index('idx_sp_module_id').on(table.lessonModuleId)
+    moduleIdx: index('idx_sp_module_id').on(table.lessonModuleId),
+    studentLessonUq: uniqueIndex('uq_student_progress_student_lesson').on(table.studentUserId, table.lessonModuleId)
   })
 );
 
@@ -128,6 +129,7 @@ const lessonBookmarksTable = pgTable(
     title: varchar('title', { length: 255 }).notNull(),
     note: text('note'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
   },
   (table) => ({
@@ -136,11 +138,33 @@ const lessonBookmarksTable = pgTable(
   })
 );
 
+const assignmentSubmissionsTable = pgTable('assignment_submissions', {
+  id: uuid('id').primaryKey(),
+  studentUserId: uuid('student_user_id').notNull().references(() => usersTable.id, { onDelete: 'cascade' }),
+  lessonModuleId: uuid('lesson_module_id').notNull().references(() => lessonModulesTable.id, { onDelete: 'cascade' }),
+  version: integer('version').notNull(),
+  fileName: varchar('file_name', { length: 255 }).notNull(),
+  fileSize: integer('file_size').notNull(),
+  fileHash: varchar('file_hash', { length: 64 }).notNull(),
+  rubric: jsonb('rubric').notNull(),
+  passingScore: doublePrecision('passing_score').notNull(),
+  grade: jsonb('grade'),
+  status: varchar('status', { length: 24 }).notNull().default('PENDING_REVIEW'),
+  submittedAt: timestamp('submitted_at', { withTimezone: true }).notNull().defaultNow(),
+  gradedAt: timestamp('graded_at', { withTimezone: true }),
+  graderUserId: uuid('grader_user_id').references(() => usersTable.id, { onDelete: 'set null' })
+}, (table) => ({
+  versionUq: uniqueIndex('assignment_submissions_student_user_id_lesson_module_id_version_key')
+    .on(table.studentUserId, table.lessonModuleId, table.version),
+  lessonIdx: index('idx_assignment_submissions_lesson').on(table.lessonModuleId, table.submittedAt)
+}));
+
 module.exports = {
   lessonModulesTable,
   studentProgressTable,
   quizSubmissionsTable,
   quizAttemptsTable,
+  assignmentSubmissionsTable,
   lessonNotesTable,
   lessonBookmarksTable
 };

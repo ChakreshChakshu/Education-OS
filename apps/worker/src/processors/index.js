@@ -286,7 +286,8 @@ const PROCESSORS = {
       to,
       subject,
       html,
-      text
+      text,
+      idempotencyKey: job?.id
     }).catch((err) => {
       if (template === 'password_reset') throw new Error('Password reset email delivery failed.');
       throw err;

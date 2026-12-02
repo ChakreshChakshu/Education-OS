@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/providers/auth-context";
 import { ApiClient } from "@/lib/api";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
@@ -32,7 +33,13 @@ import {
 } from "@phosphor-icons/react";
 
 export default function StudentsPage() {
-  const { activeTenant } = useAuth();
+  return <Suspense fallback={<p className="p-6 text-sm">Loading student roster…</p>}><StudentsContent /></Suspense>;
+}
+
+function StudentsContent() {
+  const { activeTenant, dashboardAccess } = useAuth();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const [enrollments, setEnrollments] = useState([]);
   const [courses, setCourses] = useState([]);
   const [batches, setBatches] = useState([]);
@@ -62,6 +69,13 @@ export default function StudentsPage() {
   const [batchCapacity, setBatchCapacity] = useState(50);
   const [submittingBatch, setSubmittingBatch] = useState(false);
   const [batchError, setBatchError] = useState("");
+
+  useEffect(() => {
+    if (dashboardAccess.portalMode === "ADMIN" && searchParams.get("action") === "enroll") {
+      setIsEnrollModalOpen(true);
+      router.replace("/dashboard/students");
+    }
+  }, [dashboardAccess.portalMode, router, searchParams]);
 
   // Fetch all initial data
   const fetchData = useCallback(async (isSilent = false) => {

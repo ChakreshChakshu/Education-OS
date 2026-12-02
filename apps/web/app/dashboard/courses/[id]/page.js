@@ -16,7 +16,6 @@ import { AssignmentBuilderModal } from "@/components/assessments/assignment-buil
 import { InstructorGradingWorkbench } from "@/components/assessments/instructor-grading-workbench";
 import { McqQuizPlayer } from "@/components/assessments/mcq-quiz-player";
 import { AssignmentSubmissionPlayer } from "@/components/assessments/assignment-submission-player";
-import { AssessmentService } from "@/services/assessment-service";
 import { 
   ArrowLeft, 
   Plus, 
@@ -108,107 +107,57 @@ export default function CourseDetailPage({ params: paramsPromise }) {
     loadCourseData();
   }, [courseId]);
 
-  // Save Video / Document standard module
-  const handleSaveStandardModule = async (e) => {
-    e.preventDefault();
-    if (!title) return;
+  const [moduleError, setModuleError] = useState("");
+  const [savingModule, setSavingModule] = useState(false);
+  const [movingModule, setMovingModule] = useState(false);
 
-    let payload = {
-      title,
-      contentType: modalType,
-      contentUrl: url || "#",
-      hlsUrl: hlsUrl || (url.includes('.m3u8') ? url : null),
-      order: editingModuleId ? (modules.find(m => m.id === editingModuleId)?.order || 1) : (modules.length + 1)
-    };
-
-    if (editingModuleId) {
-      const res = await ApiClient.updateCourseModule(courseId, editingModuleId, payload);
-      if (res.success && res.data) {
-        setModules(modules.map(m => m.id === editingModuleId ? { ...m, ...res.data } : m));
-      } else {
-        setModules(modules.map(m => m.id === editingModuleId ? { ...m, ...payload } : m));
-      }
-    } else {
-      const res = await ApiClient.createCourseModule(courseId, payload);
-      const createdModule = (res.success && res.data) ? res.data : {
-        id: "module_" + Date.now(),
-        courseId,
+  async function saveModule(payload) {
+    if (savingModule) return false;
+    setSavingModule(true);
+    setModuleError("");
+    try {
+      const request = {
         ...payload,
-        status: "PUBLISHED"
+        order: modules.find((module) => module.id === editingModuleId)?.order ?? modules.length + 1
       };
-      setModules([...modules, createdModule]);
+      const result = editingModuleId
+        ? await ApiClient.updateCourseModule(courseId, editingModuleId, request)
+        : await ApiClient.createCourseModule(courseId, request);
+      if (!result.success || !result.data) {
+        setModuleError(result.error || "Could not save the lesson.");
+        return false;
+      }
+      setModules((previous) => editingModuleId
+        ? previous.map((module) => module.id === editingModuleId ? { ...module, ...result.data } : module)
+        : [...previous, result.data]);
+      return true;
+    } finally {
+      setSavingModule(false);
     }
+  }
 
-    closeModal();
+  const handleSaveStandardModule = async (event) => {
+    event.preventDefault();
+    if (!title.trim()) return;
+    if (await saveModule({ title, contentType: modalType, contentUrl: url, hlsUrl: hlsUrl || null })) closeModal();
   };
 
-  // Save MCQ Quiz from McqQuizBuilderModal
-  const handleSaveQuiz = async (quizData) => {
-    const payload = {
-      title: quizData.title,
-      contentType: "QUIZ",
-      contentUrl: "#",
-      quiz: quizData,
-      order: editingModuleId ? (modules.find(m => m.id === editingModuleId)?.order || 1) : (modules.length + 1)
-    };
-
-    if (editingModuleId) {
-      const res = await ApiClient.updateCourseModule(courseId, editingModuleId, payload);
-      if (res.success && res.data) {
-        setModules(modules.map(m => m.id === editingModuleId ? { ...m, ...res.data, quiz: quizData } : m));
-      } else {
-        setModules(modules.map(m => m.id === editingModuleId ? { ...m, ...payload } : m));
-      }
-    } else {
-      const res = await ApiClient.createCourseModule(courseId, payload);
-      const created = (res.success && res.data) ? { ...res.data, quiz: quizData } : {
-        id: "module_" + Date.now(),
-        courseId,
-        ...payload,
-        status: "PUBLISHED"
-      };
-      setModules([...modules, created]);
-    }
-
+  const handleSaveQuiz = async (quiz) => {
+    if (!(await saveModule({ title: quiz.title, contentType: "QUIZ", contentUrl: "", quiz }))) return;
     setIsQuizBuilderOpen(false);
     setEditingModuleId(null);
     setActiveEditingAssessment(null);
   };
 
-  // Save PDF Assignment from AssignmentBuilderModal
-  const handleSaveAssignment = async (assignmentData) => {
-    const payload = {
-      title: assignmentData.title,
-      contentType: "ASSIGNMENT",
-      contentUrl: assignmentData.templatePdfUrl || "#",
-      quiz: assignmentData, // Preserved in module metadata
-      order: editingModuleId ? (modules.find(m => m.id === editingModuleId)?.order || 1) : (modules.length + 1)
-    };
-
-    if (editingModuleId) {
-      const res = await ApiClient.updateCourseModule(courseId, editingModuleId, payload);
-      if (res.success && res.data) {
-        setModules(modules.map(m => m.id === editingModuleId ? { ...m, ...res.data, quiz: assignmentData } : m));
-      } else {
-        setModules(modules.map(m => m.id === editingModuleId ? { ...m, ...payload } : m));
-      }
-    } else {
-      const res = await ApiClient.createCourseModule(courseId, payload);
-      const created = (res.success && res.data) ? { ...res.data, quiz: assignmentData } : {
-        id: "module_" + Date.now(),
-        courseId,
-        ...payload,
-        status: "PUBLISHED"
-      };
-      setModules([...modules, created]);
-    }
-
+  const handleSaveAssignment = async (quiz) => {
+    if (!(await saveModule({ title: quiz.title, contentType: "ASSIGNMENT", contentUrl: quiz.templatePdfUrl || "", quiz }))) return;
     setIsAssignmentBuilderOpen(false);
     setEditingModuleId(null);
     setActiveEditingAssessment(null);
   };
 
   const handleOpenEditModule = (mod) => {
+    setModuleError("");
     setEditingModuleId(mod.id);
 
     if (mod.contentType === "QUIZ") {
@@ -236,58 +185,41 @@ export default function CourseDetailPage({ params: paramsPromise }) {
     try {
       const res = await ApiClient.deleteCourseModule(courseId, moduleId);
       if (res.success) {
-        setModules(modules.filter(m => m.id !== moduleId));
+        setModules((items) => items.filter((module) => module.id !== moduleId));
       } else {
-        alert(res.error || "Failed to delete module");
+        setModuleError(res.error || "Could not delete the lesson.");
       }
     } catch (err) {
-      console.error("Delete error:", err);
-      setModules(modules.filter(m => m.id !== moduleId));
+      setModuleError(err.message || "Could not delete the lesson.");
     } finally {
       setIsDeleting(null);
     }
   };
 
   const handleMoveModule = async (index, direction) => {
-    const targetIndex = direction === "up" ? index - 1 : index + 1;
-    if (targetIndex < 0 || targetIndex >= modules.length) return;
-
-    const updated = [...modules];
-    const temp = updated[index];
-    updated[index] = updated[targetIndex];
-    updated[targetIndex] = temp;
-
-    // Update order numbers
-    const reordered = updated.map((m, idx) => ({ ...m, order: idx + 1 }));
-    setModules(reordered);
-
-    // Save order changes
+    const target = direction === "up" ? index - 1 : index + 1;
+    if (movingModule || target < 0 || target >= modules.length) return;
+    setMovingModule(true);
+    setModuleError("");
     try {
-      await ApiClient.updateCourseModule(courseId, temp.id, { order: targetIndex + 1 });
-      await ApiClient.updateCourseModule(courseId, updated[index].id, { order: index + 1 });
-    } catch (e) {
-      console.warn("Could not persist module reordering:", e);
+      const updated = [...modules];
+      [updated[index], updated[target]] = [updated[target], updated[index]];
+      const result = await ApiClient.reorderCourseModules(courseId, updated.map((module) => module.id));
+      if (result.success) setModules(updated.map((module, position) => ({ ...module, order: position + 1 })));
+      else setModuleError(result.error || "Could not save the lesson order.");
+    } finally {
+      setMovingModule(false);
     }
   };
 
   const closeModal = () => {
+    setModuleError("");
     setModalType(null);
     setEditingModuleId(null);
     setTitle("");
     setUrl("");
     setHlsUrl("");
   };
-
-  // Pending submissions calculation for badge
-  const pendingSubmissionsCount = React.useMemo(() => {
-    if (typeof window === "undefined") return 0;
-    try {
-      const all = AssessmentService.getAssignmentSubmissions(courseId);
-      return all.filter(s => s.status === "PENDING_REVIEW").length;
-    } catch (e) {
-      return 0;
-    }
-  }, [courseId, activeTab]);
 
   async function saveSettings(event) {
     event.preventDefault();
@@ -489,11 +421,6 @@ export default function CourseDetailPage({ params: paramsPromise }) {
         >
           <SlidersHorizontal size={18} weight="bold" />
           <span>Grading Workbench</span>
-          {pendingSubmissionsCount > 0 && (
-            <Badge variant="destructive" className="h-5 px-1.5 text-[10px] font-bold">
-              {pendingSubmissionsCount}
-            </Badge>
-          )}
         </button>
         <button
           onClick={() => setActiveTab("details")}
@@ -596,7 +523,7 @@ export default function CourseDetailPage({ params: paramsPromise }) {
                               variant="ghost"
                               size="sm"
                               className="h-5 w-5 p-0 text-muted-foreground hover:text-foreground disabled:opacity-30 cursor-pointer"
-                              disabled={idx === 0}
+                              disabled={movingModule || idx === 0}
                               onClick={() => handleMoveModule(idx, "up")}
                               title="Move up"
                             >
@@ -606,7 +533,7 @@ export default function CourseDetailPage({ params: paramsPromise }) {
                               variant="ghost"
                               size="sm"
                               className="h-5 w-5 p-0 text-muted-foreground hover:text-foreground disabled:opacity-30 cursor-pointer"
-                              disabled={idx === modules.length - 1}
+                              disabled={movingModule || idx === modules.length - 1}
                               onClick={() => handleMoveModule(idx, "down")}
                               title="Move down"
                             >
@@ -729,6 +656,8 @@ export default function CourseDetailPage({ params: paramsPromise }) {
         </div>
       )}
 
+      {moduleError && !modalType && !isQuizBuilderOpen && !isAssignmentBuilderOpen && <p role="alert" className="text-sm text-destructive">{moduleError}</p>}
+
       {/* TAB 2: INSTRUCTOR GRADING WORKBENCH */}
       {activeTab === "grading" && (
         <InstructorGradingWorkbench
@@ -796,6 +725,7 @@ export default function CourseDetailPage({ params: paramsPromise }) {
             </CardHeader>
 
             <form onSubmit={handleSaveStandardModule}>
+              {moduleError && <p role="alert" className="px-6 pt-4 text-sm text-destructive">{moduleError}</p>}
               <CardContent className="space-y-4 pt-5">
                 <div className="space-y-1.5">
                   <label className="text-xs font-bold text-muted-foreground uppercase">Module Title</label>
@@ -858,6 +788,8 @@ export default function CourseDetailPage({ params: paramsPromise }) {
         }}
         initialQuiz={activeEditingAssessment}
         onSave={handleSaveQuiz}
+        saving={savingModule}
+        error={moduleError}
       />
 
       {/* PDF ASSIGNMENT BUILDER MODAL (TYPE B) */}
@@ -870,6 +802,8 @@ export default function CourseDetailPage({ params: paramsPromise }) {
         }}
         initialAssignment={activeEditingAssessment}
         onSave={handleSaveAssignment}
+        saving={savingModule}
+        error={moduleError}
       />
 
       {/* FAST LESSON / ASSESSMENT PREVIEW MODAL */}
@@ -958,7 +892,7 @@ export default function CourseDetailPage({ params: paramsPromise }) {
               {previewLesson.contentType === "ASSIGNMENT" && (
                 <AssignmentSubmissionPlayer
                   assignmentConfig={previewLesson.quiz || previewLesson}
-                  courseId={courseId}
+                  preview
                   moduleId={previewLesson.id}
                   studentUser={user}
                 />

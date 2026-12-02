@@ -1,8 +1,9 @@
 const { Result } = require('../../core');
 
 class ConfirmMediaUploadUseCase {
-  constructor({ mediaAssetRepository }) {
+  constructor({ mediaAssetRepository, storageProvider }) {
     this.mediaAssetRepository = mediaAssetRepository;
+    this.storageProvider = storageProvider;
   }
 
   async execute(dto) {
@@ -13,7 +14,14 @@ class ConfirmMediaUploadUseCase {
       return Result.fail('Media asset not found.');
     }
 
-    if (asset.status === 'PENDING_UPLOAD') {
+    const newlyConfirmed = asset.status === 'PENDING_UPLOAD';
+    if (newlyConfirmed) {
+      if (this.storageProvider) {
+        const metadata = await this.storageProvider.metadata(asset.storageKey);
+        if (metadata?.contentType !== asset.mimeType.value || metadata.sizeBytes !== asset.size.bytes) {
+          return Result.fail('The uploaded object does not match the expected type and size.');
+        }
+      }
       asset.markUploaded();
       await this.mediaAssetRepository.save(asset);
     }
@@ -23,7 +31,8 @@ class ConfirmMediaUploadUseCase {
       tenantId: asset.tenantId,
       filename: asset.filename,
       status: asset.status,
-      storageKey: asset.storageKey
+      storageKey: asset.storageKey,
+      newlyConfirmed
     });
   }
 }

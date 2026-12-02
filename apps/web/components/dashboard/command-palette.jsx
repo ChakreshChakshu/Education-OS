@@ -32,10 +32,13 @@ export function CommandPalette({ open, onOpenChange }) {
   const studentId = user?.id || user?.userId;
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [courses, setCourses] = useState([]);
+  const scope = `${tenantId}:${studentId}:${portalMode}`;
+  const [courseResults, setCourseResults] = useState(null);
+  const courses = courseResults?.scope === scope ? courseResults.data : [];
   const inputRef = useRef(null);
 
   useEffect(() => {
+    setCourseResults(null);
     if (!open || !tenantId) return;
     let current = true;
     async function loadCourses() {
@@ -48,18 +51,19 @@ export function CommandPalette({ open, onOpenChange }) {
       if (!current || !catalog?.success || !Array.isArray(catalog.data)) return;
       const enrolled = enrollments?.success && Array.isArray(enrollments.data) ? enrollments.data : [];
       const enrolledIds = new Set(enrolled.map((entry) => entry.courseId));
-      setCourses(managementView ? catalog.data : catalog.data.filter((course) => enrolledIds.has(course.id)));
+      setCourseResults({ scope, data: managementView ? catalog.data : catalog.data.filter((course) => enrolledIds.has(course.id)) });
     }
     loadCourses();
     return () => { current = false; };
-  }, [open, tenantId, studentId, managementView]);
+  }, [open, tenantId, studentId, managementView, scope]);
 
   // Reset search and selection on open
   useEffect(() => {
     if (open) {
       setQuery("");
       setSelectedIndex(0);
-      setTimeout(() => inputRef.current?.focus(), 50);
+      const timer = setTimeout(() => inputRef.current?.focus(), 50);
+      return () => clearTimeout(timer);
     }
   }, [open]);
 

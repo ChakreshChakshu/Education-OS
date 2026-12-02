@@ -30,6 +30,8 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
   const params = use(paramsPromise);
   const courseId = params.id;
   const { activeTenant, user } = useAuth();
+  const studentId = user?.id || user?.userId;
+  const tenantId = activeTenant?.id;
 
   const [course, setCourse] = useState(null);
   const [modules, setModules] = useState([]);
@@ -37,114 +39,58 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
   const [completedModuleIds, setCompletedModuleIds] = useState(new Set());
   const [loading, setLoading] = useState(true);
 
+  const [loadError, setLoadError] = useState("");
+  const [completionError, setCompletionError] = useState("");
+
   useEffect(() => {
-    async function loadData() {
-      setLoading(true);
-      const courseRes = await ApiClient.getCourseById(courseId);
-      if (courseRes.success && courseRes.data) {
+    let current = true;
+    setLoading(true);
+    setLoadError("");
+    setModules([]);
+    setCompletedModuleIds(new Set());
+    setActiveModuleIndex(0);
+    if (!studentId || !tenantId) return;
+    Promise.all([
+      ApiClient.getCourseById(courseId),
+      ApiClient.getCourseModules(courseId, { tenantId }),
+      ApiClient.getCourseProgress(courseId, studentId, { tenantId })
+    ]).then(([courseRes, modulesRes, progressRes]) => {
+      if (!current) return;
+      if (!courseRes.success || !modulesRes.success) {
+        setLoadError(modulesRes.error || courseRes.error || "Could not load this course.");
+      } else {
         setCourse(courseRes.data);
-      } else {
-        setCourse({
-          id: courseId,
-          code: "CS-101",
-          title: "Enterprise Educational Architecture",
-          description: "Learn domain aggregates, clean architecture, and scalable system design.",
-          duration: "4 Weeks"
-        });
-      }
-
-      const modulesRes = await ApiClient.getCourseModules(courseId);
-      if (modulesRes.success && Array.isArray(modulesRes.data) && modulesRes.data.length > 0) {
         setModules(modulesRes.data);
-      } else {
-        // Sample demonstration modules if clean course has no modules yet
-        setModules([
-          {
-            id: "mod_demo_1",
-            title: "Lecture 1: Introduction to Clean Domain Aggregates",
-            contentType: "VIDEO",
-            contentUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
-            order: 1
-          },
-          {
-            id: "mod_demo_2",
-            title: "Reading: Domain-Driven Design Reference Guide (PDF)",
-            contentType: "DOCUMENT",
-            contentUrl: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-            order: 2
-          },
-          {
-            id: "mod_demo_4",
-            title: "Homework: Distributed Sagas Problem Set (Type B)",
-            contentType: "ASSIGNMENT",
-            quiz: {
-              title: "Distributed Sagas & Idempotency Lab Report",
-              instructions: "Download the problem set template. Analyze two-phase commit vs saga orchestrator patterns, and upload your PDF submission.",
-              templatePdfUrl: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-              templateFileName: "Sagas_Problem_Set_Handout.pdf",
-              dueDate: new Date(Date.now() + 86400000 * 7).toISOString(),
-              passingScore: 70,
-              maxFileSizeMB: 25,
-              rubricCriteria: [
-                { id: "c1", name: "Methodology & Architecture", maxPoints: 15, description: "Clear decomposition of compensation steps." },
-                { id: "c2", name: "Failure Mode Proofs", maxPoints: 15, description: "Validation under network partition." },
-                { id: "c3", name: "PDF Standard Formatting", maxPoints: 5, description: "Compliance with university standards." }
-              ]
-            },
-            order: 4
-          }
-        ]);
+        setCompletedModuleIds(new Set(progressRes.data?.completedLessonIds || []));
       }
-      const progress = await ApiClient.getCourseProgress(courseId, user?.id || user?.userId);
-      setCompletedModuleIds(new Set(progress.data?.completedLessonIds || []));
       setLoading(false);
-    }
-
-    loadData();
-  }, [courseId, user?.id, user?.userId]);
+    });
+    return () => { current = false; };
+  }, [courseId, tenantId, studentId]);
 
   const activeModule = modules[activeModuleIndex] || null;
   const documentUrl = safeAssetUrl(activeModule?.contentUrl);
 
-  const toggleComplete = async (modId) => {
-    const next = new Set(completedModuleIds);
-    const isNowDone = !next.has(modId);
-    if (isNowDone) {
-      next.add(modId);
-    } else {
-      next.delete(modId);
-    }
-    setCompletedModuleIds(next);
-
-    if (isNowDone && user?.id) {
-      await ApiClient.completeLesson({
-        studentUserId: user.id,
-        lessonModuleId: modId,
-        batchId: course?.batchId
-      });
-    }
+  const isAssessment = ["QUIZ", "ASSIGNMENT"].includes(activeModule?.contentType);
+  const markComplete = async (moduleId) => {
+    if (completedModuleIds.has(moduleId) || isAssessment) return;
+    setCompletionError("");
+    const result = await ApiClient.completeLesson({ lessonModuleId: moduleId });
+    if (result.success) setCompletedModuleIds((previous) => new Set([...previous, moduleId]));
+    else setCompletionError(result.error || "Could not save lesson progress.");
   };
 
   const handleQuizCompleted = ({ lessonModuleId }) => {
     setCompletedModuleIds((previous) => new Set([...previous, lessonModuleId]));
   };
 
-  const handleAssessmentCompleted = () => {
-    if (activeModule?.id) {
-      setCompletedModuleIds(new Set([...completedModuleIds, activeModule.id]));
-      if (user?.id) {
-        ApiClient.completeLesson({
-          studentUserId: user.id,
-          lessonModuleId: activeModule.id,
-          batchId: course?.batchId
-        });
-      }
-    }
-  };
+
 
   if (loading) {
     return <div className="p-8 text-center text-muted-foreground font-medium">Loading Student Classroom...</div>;
   }
+
+  if (loadError) return <p role="alert" className="p-6">{loadError}</p>;
 
   const progressPercent = modules.length > 0 
     ? Math.round((completedModuleIds.size / modules.length) * 100) 
@@ -152,6 +98,7 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
 
   return (
     <div className="space-y-6">
+      {completionError && <p role="alert" className="text-sm text-destructive">{completionError}</p>}
       {/* Top Header Navigation */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-6 rounded-2xl border border-border">
         <div className="space-y-1">
@@ -159,7 +106,7 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
             <ArrowLeft size={16} weight="bold" /> Back to Course Builder
           </Link>
           <div className="flex items-center gap-3">
-            <Badge variant="outline" className="font-mono text-xs font-bold px-2.5 py-0.5">{course?.code || "CS-101"}</Badge>
+            <Badge variant="outline" className="font-mono text-xs font-bold px-2.5 py-0.5">{course?.code}</Badge>
             <h1 className="text-2xl font-extrabold tracking-tight text-foreground">{course?.title}</h1>
           </div>
         </div>
@@ -203,14 +150,14 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
 
               {activeModule && (
                 <Button
-                  disabled={activeModule.contentType === "QUIZ"}
-                  onClick={() => toggleComplete(activeModule.id)}
+                  disabled={isAssessment || completedModuleIds.has(activeModule.id)}
+                  onClick={() => markComplete(activeModule.id)}
                   variant={completedModuleIds.has(activeModule.id) ? "success" : "outline"}
                   size="sm"
                   className="gap-2 font-bold shrink-0 cursor-pointer"
                 >
                   <CheckCircle size={18} weight="bold" />
-                  {completedModuleIds.has(activeModule.id) ? "Completed" : activeModule.contentType === "QUIZ" ? "Pass to complete" : "Mark Complete"}
+                  {completedModuleIds.has(activeModule.id) ? "Completed" : isAssessment ? "Pass to complete" : "Mark Complete"}
                 </Button>
               )}
             </CardHeader>
@@ -227,7 +174,7 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
                       { time: 60, title: "Architecture Core" },
                       { time: 180, title: "Implementation Summary" }
                     ]}
-                    onEnded={() => toggleComplete(activeModule.id)}
+                    onEnded={() => markComplete(activeModule.id)}
                   />
 
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 rounded-xl border border-border bg-card">
@@ -278,10 +225,10 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
               {activeModule?.contentType === "ASSIGNMENT" && (
                 <AssignmentSubmissionPlayer
                   assignmentConfig={activeModule.quiz || activeModule}
-                  courseId={courseId}
+                  key={activeModule.id}
                   moduleId={activeModule.id}
                   studentUser={user}
-                  onCompleted={handleAssessmentCompleted}
+                  onCompleted={handleQuizCompleted}
                 />
               )}
             </CardContent>

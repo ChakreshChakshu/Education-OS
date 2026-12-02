@@ -100,8 +100,10 @@ class Course extends AggregateRoot {
       .toString()
       .toLowerCase()
       .trim()
-      .replace(/[\s\W-]+/g, '-')
-      .replace(/^-+|-+$/g, '');
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 255)
+      .replace(/-$/, '');
   }
 
   updateSettings({ title = this.title, description = this.description, visibility = this.visibility, priceCents = this.priceCents }) {

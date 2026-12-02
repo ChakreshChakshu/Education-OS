@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { AssessmentService } from "@/services/assessment-service";
+import { ApiClient } from "@/lib/api";
 import {
   FilePdf,
   SlidersHorizontal,
@@ -49,19 +49,23 @@ export function InstructorGradingWorkbench({
   const [suggestedImprovements, setSuggestedImprovements] = useState("");
   const [isSavingGrade, setIsSavingGrade] = useState(false);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState("");
+  const [errorNotice, setErrorNotice] = useState("");
+  const [loading, setLoading] = useState(true);
 
-  // Load submissions from assessment service
   useEffect(() => {
-    if (courseId) {
-      const subs = AssessmentService.getAssignmentSubmissions(
-        courseId,
-        activeModuleFilter === "all" ? null : activeModuleFilter
-      );
-      setSubmissions(subs);
-      if (subs.length > 0 && !selectedSubmissionId) {
-        setSelectedSubmissionId(subs[0].id);
-      }
-    }
+    let current = true;
+    setSubmissions([]);
+    setSelectedSubmissionId(null);
+    setErrorNotice("");
+    setLoading(true);
+    ApiClient.getAssignmentSubmissions(courseId, activeModuleFilter === "all" ? null : activeModuleFilter)
+      .then((result) => {
+        if (!current) return;
+        if (result.success) setSubmissions(result.data);
+        else setErrorNotice(result.error || "Could not load submissions.");
+        setLoading(false);
+      });
+    return () => { current = false; };
   }, [courseId, activeModuleFilter]);
 
   const activeSubmission = useMemo(() => {
@@ -69,22 +73,7 @@ export function InstructorGradingWorkbench({
   }, [submissions, selectedSubmissionId]);
   const submissionUrl = safeAssetUrl(activeSubmission?.fileUrl);
 
-  // Find module rubric criteria for this submission
-  const targetModule = useMemo(() => {
-    if (!activeSubmission) return null;
-    return modules.find((m) => m.id === activeSubmission.moduleId) || null;
-  }, [modules, activeSubmission]);
-
-  const rubricCriteria = useMemo(() => {
-    if (targetModule?.rubricCriteria && Array.isArray(targetModule.rubricCriteria)) {
-      return targetModule.rubricCriteria;
-    }
-    return [
-      { id: "c1", name: "Methodology & Architecture", maxPoints: 15, description: "Clear decomposition of bounded contexts." },
-      { id: "c2", name: "Accuracy & Verification Proofs", maxPoints: 15, description: "Correct fault tolerance calculations." },
-      { id: "c3", name: "Formatting & Style Standard", maxPoints: 5, description: "Compliance with university PDF guidelines." }
-    ];
-  }, [targetModule]);
+  const rubricCriteria = activeSubmission?.rubricCriteria || [];
 
   // Sync grading form state when selected submission changes
   useEffect(() => {
@@ -109,7 +98,7 @@ export function InstructorGradingWorkbench({
   }, [rubricCriteria]);
 
   const currentPercentage = maxTotalScore > 0 ? Math.round((currentTotalScore / maxTotalScore) * 100) : 0;
-  const isPassing = currentPercentage >= (targetModule?.passingScore || 70);
+  const isPassing = maxTotalScore > 0 && currentTotalScore / maxTotalScore * 100 >= (activeSubmission?.passingScore ?? 70);
 
   // Filter queue
   const filteredSubmissions = useMemo(() => {
@@ -134,33 +123,24 @@ export function InstructorGradingWorkbench({
   };
 
   // Submit Grade
-  const handleSaveGrade = (statusToSet = "GRADED") => {
-    if (!activeSubmission) return;
+  const handleSaveGrade = async (status = "GRADED") => {
+    if (!activeSubmission || isSavingGrade) return;
     setIsSavingGrade(true);
-
+    setSaveSuccessNotice("");
+    setErrorNotice("");
     try {
-      const updated = AssessmentService.gradeAssignmentSubmission({
-        courseId,
-        moduleId: activeSubmission.moduleId,
-        submissionId: activeSubmission.id,
-        rubricScores,
-        rubricCriteria,
-        feedbackText,
-        suggestedImprovements,
-        status: statusToSet
+      const result = await ApiClient.gradeAssignment(activeSubmission.id, {
+        rubricScores, feedbackText, suggestedImprovements, status
       });
-
-      // Update local submissions queue
-      const refreshed = submissions.map((s) => (s.id === updated.id ? updated : s));
-      setSubmissions(refreshed);
-
-      setSaveSuccessNotice(
-        statusToSet === "REVISION_REQUESTED"
-          ? "Revision requested successfully. Student has been notified."
-          : `Grade published: ${updated.totalScore}/${updated.maxScore} (${updated.percentage}%)`
-      );
-    } catch (err) {
-      console.error("Grading save error:", err);
+      if (!result.success) {
+        setErrorNotice(result.error || "Could not save the grade.");
+        return;
+      }
+      const updated = result.data;
+      setSubmissions((previous) => previous.map((submission) => submission.id === updated.id ? updated : submission));
+      setSaveSuccessNotice(status === "REVISION_REQUESTED"
+        ? "Revision requested."
+        : `Grade published. ${updated.totalScore}/${updated.maxScore} (${updated.percentage}%)`);
     } finally {
       setIsSavingGrade(false);
     }
@@ -170,6 +150,8 @@ export function InstructorGradingWorkbench({
 
   return (
     <div className={`space-y-6 ${className}`}>
+      {loading && <p role="status" className="text-sm">Loading submissions…</p>}
+      {errorNotice && <p role="alert" className="text-sm text-destructive">{errorNotice}</p>}
       {/* Top Header & Metrics Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 rounded-2xl border border-border bg-card shadow-xs">
         <div className="space-y-1">
@@ -268,7 +250,7 @@ export function InstructorGradingWorkbench({
 
                       <div className="flex items-center justify-between text-[11px] text-muted-foreground font-mono pt-1 border-t border-border/50">
                         <span className="truncate max-w-[140px]">{sub.fileName}</span>
-                        <span>{sub.version} · {sub.fileSizeText}</span>
+                        <span>{sub.version} · {(sub.fileSize / (1024 * 1024)).toFixed(2)} MB</span>
                       </div>
                     </div>
                   );
@@ -299,7 +281,7 @@ export function InstructorGradingWorkbench({
                       </Badge>
                     </div>
                     <p className="text-xs text-muted-foreground font-mono truncate">
-                      {activeSubmission.fileName} · {activeSubmission.fileSizeText} · {activeSubmission.pageCount} Pages
+                      {activeSubmission.fileName} · {(activeSubmission.fileSize / (1024 * 1024)).toFixed(2)} MB
                     </p>
                   </div>
                 </div>
@@ -419,7 +401,7 @@ export function InstructorGradingWorkbench({
                     <div className="flex flex-col gap-2 pt-2 border-t border-border">
                       <Button
                         size="md"
-                        disabled={isSavingGrade}
+                        disabled={isSavingGrade || activeSubmission.status === "GRADED"}
                         onClick={() => handleSaveGrade("GRADED")}
                         className="w-full font-bold bg-primary text-primary-foreground gap-1.5 cursor-pointer shadow-xs"
                       >
@@ -430,7 +412,7 @@ export function InstructorGradingWorkbench({
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={isSavingGrade}
+                        disabled={isSavingGrade || activeSubmission.status === "GRADED"}
                         onClick={() => handleSaveGrade("REVISION_REQUESTED")}
                         className="w-full font-bold text-amber-400 border-amber-500/40 hover:bg-amber-500/10 gap-1.5 cursor-pointer text-xs"
                       >

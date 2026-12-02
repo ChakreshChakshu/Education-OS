@@ -11,7 +11,10 @@ class CreatePresignedUploadUrlUseCase {
   async execute(dto) {
     const { tenantId, uploaderUserId, filename, mimeType, sizeBytes } = dto;
 
-    if (typeof filename !== 'string') return Result.fail('Filename is required.');
+    if (typeof filename !== 'string' || filename.trim().length === 0 || filename.length > 200) {
+      return Result.fail('A filename of up to 200 characters is required.');
+    }
+    if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 1) return Result.fail('Upload size must be a positive integer.');
 
     const safeFilename = filename.replace(/[^a-zA-Z0-9.-]/g, '_');
     const assetRes = MediaAsset.create({
@@ -31,7 +34,13 @@ class CreatePresignedUploadUrlUseCase {
 
     let uploadUrl = `/uploads/${asset.storageKey}`;
     if (this.storageProvider && this.storageProvider.getSignedUrl) {
-      uploadUrl = await this.storageProvider.getSignedUrl(asset.storageKey, 3600);
+      uploadUrl = await this.storageProvider.getSignedUrl(asset.storageKey, 900, {
+        contentType: asset.mimeType.value, sizeBytes: asset.size.bytes
+      });
+    }
+
+    if (uploadUrl.startsWith('/')) {
+      return Result.fail('Direct-to-storage uploads require R2. Use the media upload endpoint instead.');
     }
 
     if (this.mediaAssetRepository && this.mediaAssetRepository.save) {
@@ -44,6 +53,7 @@ class CreatePresignedUploadUrlUseCase {
       filename: asset.filename,
       storageKey: asset.storageKey,
       uploadUrl,
+      headers: { 'Content-Type': asset.mimeType.value },
       status: asset.status
     });
   }

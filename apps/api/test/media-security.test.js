@@ -114,11 +114,12 @@ test('media status and confirmation use the authorized tenant', async (t) => {
         confirmationRequests.push(input);
         return {
           isFailure: false,
-          getValue: () => ({ id: assetId, tenantId, status: 'ENCODING' })
+          getValue: () => ({ id: assetId, tenantId, status: 'ENCODING', newlyConfirmed: true })
         };
       }
     },
     DatabaseClient: {
+      transaction: (operation) => operation({ query: async () => ({ rows: [] }) }),
       query: async (sql, values) => {
         databaseRequests.push(values);
         assert.match(sql, /tenant_id = \$2/);

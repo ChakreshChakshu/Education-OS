@@ -2,6 +2,31 @@ const { eq, and, desc, sql } = require('../drizzle-bridge');
 const { enrollmentsTable } = require('../schema/academics.schema');
 const { Enrollment } = require('../domain-learning-bridge');
 
+async function refreshEnrollmentProgress(client, studentUserId, lessonModuleId) {
+  const { rows } = await client.query(
+    `SELECT e.id, e.course_id
+     FROM enrollments e
+     JOIN lesson_modules m ON m.course_id = e.course_id
+     WHERE m.id = $1 AND e.student_user_id = $2 AND e.status = 'ACTIVE'
+     ORDER BY e.id FOR UPDATE OF e`,
+    [lessonModuleId, studentUserId]
+  );
+  if (!rows.length) return;
+
+  const enrollmentIds = rows.map((row) => row.id);
+  // Read after obtaining the enrollment lock so another completed lesson is visible.
+  await client.query(
+    `UPDATE enrollments SET progress_percentage = (
+       SELECT COALESCE(round(100.0 * count(p.id) / NULLIF(count(m.id), 0)), 0)::integer
+       FROM lesson_modules m
+       LEFT JOIN student_progress p ON p.lesson_module_id = m.id AND p.student_user_id = $2 AND p.status = 'COMPLETED'
+       WHERE m.course_id = $1 AND m.deleted_at IS NULL
+     ), updated_at = NOW()
+     WHERE id = ANY($3::uuid[])`,
+    [rows[0].course_id, studentUserId, enrollmentIds]
+  );
+}
+
 class DrizzleEnrollmentRepository {
   constructor(db) {
     this.db = db;
@@ -230,4 +255,4 @@ class DrizzleEnrollmentRepository {
   }
 }
 
-module.exports = { DrizzleEnrollmentRepository };
+module.exports = { DrizzleEnrollmentRepository, refreshEnrollmentProgress };

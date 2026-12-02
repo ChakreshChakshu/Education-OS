@@ -17,6 +17,7 @@ import {
   X,
   GraduationCap
 } from "@phosphor-icons/react";
+import { TenantLogo } from "@/components/ui/tenant-logo";
 import { FreeCourseEnrollment } from "@/components/free-course-enrollment";
 import { formatCoursePrice } from "@/lib/course-price";
 
@@ -25,6 +26,14 @@ export default function StorefrontClient({ tenant, initialCourses }) {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedLevel, setSelectedLevel] = useState("ALL");
   const [enrollingCourse, setEnrollingCourse] = useState(null);
+
+  const branding = tenant.branding || {};
+  const proof = [
+    ["Students", branding.socialProof?.studentsCount],
+    ["Courses", branding.socialProof?.coursesCount],
+    ["Completion rate", branding.socialProof?.completionRate]
+  ].filter(([, value]) => value);
+  const labelColor = /^#[0-9a-f]{6}$/i.test(branding.primaryColor) ? branding.primaryColor : undefined;
 
   // Filter courses by search and level
   const filteredCourses = courses.filter((c) => {
@@ -43,14 +52,11 @@ export default function StorefrontClient({ tenant, initialCourses }) {
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_80%_at_50%_-20%,rgba(99,102,241,0.15),rgba(255,255,255,0))]" />
         
         <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-6">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-xs font-semibold">
-            <Sparkle size={14} weight="fill" />
-            <span>Accredited Self-Paced Academy</span>
-          </div>
+          {branding.logoUrl && <TenantLogo tenant={{ name: tenant.name, logoUrl: branding.logoUrl }} size="xl" className="mx-auto" />}
 
           <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white max-w-4xl mx-auto leading-tight">
             Level up your career with courses from{" "}
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 via-indigo-200 to-emerald-400">
+            <span style={{ color: labelColor }}>
               {tenant.name}
             </span>
           </h1>
@@ -59,25 +65,17 @@ export default function StorefrontClient({ tenant, initialCourses }) {
             {tenant.branding?.tagline || "Industry-verified curricula, self-paced interactive modules, and verifiable graduation certificates."}
           </p>
 
-          {/* Social Proof Stats Strip */}
-          <div className="pt-6 grid grid-cols-2 md:grid-cols-4 gap-4 max-w-3xl mx-auto">
-            <div className="p-4 rounded-xl bg-zinc-900/80 border border-zinc-800/80">
-              <span className="text-2xl font-bold text-white block">10,000+</span>
-              <span className="text-xs text-zinc-400">Graduated Students</span>
+          {branding.description && <p className="text-sm text-zinc-400">{branding.description}</p>}
+          {proof.length > 0 && (
+            <div className="grid gap-4 sm:grid-cols-3">
+              {proof.map(([label, value]) => (
+                <div key={label} className="rounded-xl border border-zinc-800 p-4">
+                  <span className="block text-xl font-bold text-white">{value}</span>
+                  <span className="text-xs text-zinc-400">{label}</span>
+                </div>
+              ))}
             </div>
-            <div className="p-4 rounded-xl bg-zinc-900/80 border border-zinc-800/80">
-              <span className="text-2xl font-bold text-emerald-400 block">4.9 / 5.0</span>
-              <span className="text-xs text-zinc-400">Average Student Rating</span>
-            </div>
-            <div className="p-4 rounded-xl bg-zinc-900/80 border border-zinc-800/80">
-              <span className="text-2xl font-bold text-indigo-400 block">100%</span>
-              <span className="text-xs text-zinc-400">Self-Paced Learning</span>
-            </div>
-            <div className="p-4 rounded-xl bg-zinc-900/80 border border-zinc-800/80">
-              <span className="text-2xl font-bold text-white block">Official</span>
-              <span className="text-xs text-zinc-400">Verifiable Certificate</span>
-            </div>
-          </div>
+          )}
         </div>
       </section>
 
@@ -183,7 +181,7 @@ export default function StorefrontClient({ tenant, initialCourses }) {
 
                   <div className="flex items-center gap-2">
                     <Link
-                      href={`/courses/${course.id}`}
+                      href={`/org/${tenant.slug}/courses/${course.id}`}
                       className="px-3.5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold transition-colors flex items-center gap-1.5"
                     >
                       <PlayCircle size={15} />

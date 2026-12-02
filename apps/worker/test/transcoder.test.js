@@ -122,18 +122,24 @@ test('Video transcoding processor verifies asset ownership and updates only matc
   assert.match(changes[0].sql, /NULLIF\(asset.storage_url, ''\) = lesson.content_url/);
 });
 
-test('Email processor renders student invitation template and dispatches via ResendMailProvider', async () => {
+test('Email processor renders a student invitation without sending mail', async (t) => {
+  const { ResendMailProvider } = require('../../../packages/infrastructure/mail/src');
+  t.mock.method(ResendMailProvider.prototype, 'sendMail', async (message) => {
+    assert.equal(message.to, 'student@example.test');
+    assert.match(message.html, /Enterprise Domain Architecture/);
+    assert.match(message.html, /Test Student &amp; Team/);
+    return { id: 'fixture-message' };
+  });
   const { PROCESSORS } = require('../src/processors');
   const { JOBS } = require('../src/jobs');
 
   const result = await PROCESSORS[JOBS.EMAIL_SEND]({
-    to: process.env.RESEND_TEST_RECIPIENT || 'sharma.ankush9193@gmail.com',
+    to: 'student@example.test',
     template: 'student_invitation',
-    name: 'Test Student',
+    name: 'Test Student & Team',
     courseTitle: 'Enterprise Domain Architecture',
     courseCode: 'CS-401',
-    temporaryPassword: 'Learn@9999',
-    activationToken: 'eyJhbGciOiJIUzI1Ni...'
+    activationUrl: '/activate?token=fixture'
   });
 
   assert.equal(result.success, true);

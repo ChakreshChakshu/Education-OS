@@ -53,13 +53,14 @@ const {
   DrizzleRoleAssignmentRepository,
   DrizzleOutboxRepository,
   DatabaseClient,
-  seedRbacDefaults
+  seedRbacDefaults,
+  refreshEnrollmentProgress
 } = infraDatabase;
 
 const { LocalStorageProvider, R2StorageProvider } = infraStorage;
 
-function registerServices(container) {
-  const jwtSecret = process.env.JWT_SECRET || (process.env.NODE_ENV === 'test'
+function registerServices(container, { databaseClient, signingSecret } = {}) {
+  const jwtSecret = signingSecret || process.env.JWT_SECRET || (process.env.NODE_ENV === 'test'
     ? require('node:crypto').randomBytes(32).toString('hex')
     : null);
   if (!jwtSecret) throw new Error('JWT_SECRET environment variable is required.');
@@ -93,14 +94,14 @@ function registerServices(container) {
   container.register('TokenService', () => tokenService);
 
   // Database Client Instance
-  const dbClient = new DatabaseClient({
+  const dbClient = databaseClient || new DatabaseClient({
     connectionString: process.env.DATABASE_URL
   });
   container.register('DatabaseClient', () => dbClient);
 
   // Best-effort RBAC bootstrap: seeds default roles/permissions if the tables are reachable
   // and empty. Non-fatal — the app must still boot when DATABASE_URL isn't configured (local dev).
-  seedRbacDefaults(dbClient).catch((err) => {
+  if (!databaseClient) seedRbacDefaults(dbClient).catch((err) => {
     console.warn('[RBAC Seed] Skipped — could not seed default roles/permissions:', err.message);
   });
 
@@ -267,6 +268,7 @@ function registerServices(container) {
       new MarkLessonCompleteUseCase({
         studentProgressRepository: c.resolve('StudentProgressRepository'),
         lessonModuleRepository: c.resolve('LessonModuleRepository'),
+        onCompletion: (studentId, lessonId) => refreshEnrollmentProgress(dbClient, studentId, lessonId),
         withCompletionLock: (studentUserId, lessonModuleId, save) => dbClient.transaction(async (client) => {
           await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [studentUserId, lessonModuleId]);
           return save();
@@ -365,7 +367,8 @@ function registerServices(container) {
     'ConfirmMediaUploadUseCase',
     (c) =>
       new ConfirmMediaUploadUseCase({
-        mediaAssetRepository: c.resolve('MediaAssetRepository')
+        mediaAssetRepository: c.resolve('MediaAssetRepository'),
+        storageProvider: c.resolve('PrivateStorageProvider')
       })
   );
 }

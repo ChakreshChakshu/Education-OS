@@ -29,6 +29,8 @@ function AssignmentBuilderForm({
   onClose,
   initialAssignment,
   onSave,
+  saving = false,
+  error,
   moduleTitle = ""
 }) {
   // Active tab: "briefing" | "rubric" | "settings"
@@ -55,16 +57,15 @@ function AssignmentBuilderForm({
 
   // Deadline & Policies
   const [dueDate, setDueDate] = useState(() => {
-    if (initialAssignment?.dueDate) return initialAssignment.dueDate;
-    // Default 7 days from now
-    const d = new Date();
-    d.setDate(d.getDate() + 7);
-    return d.toISOString().slice(0, 16);
+    const configured = initialAssignment?.dueDate;
+    const date = configured ? new Date(configured) : new Date(Date.now() + 7 * 86400_000);
+    if (Number.isNaN(date.getTime())) return "";
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
   });
   const [allowLateSubmissions, setAllowLateSubmissions] = useState(
     initialAssignment?.allowLateSubmissions !== undefined ? initialAssignment.allowLateSubmissions : true
   );
-  const [maxFileSizeMB, setMaxFileSizeMB] = useState(initialAssignment?.maxFileSizeMB || 25);
+  const [maxFileSizeMB, setMaxFileSizeMB] = useState(Math.min(50, initialAssignment?.maxFileSizeMB || 25));
 
   // Rubric Criteria
   const [rubricCriteria, setRubricCriteria] = useState(() => {
@@ -138,7 +139,7 @@ function AssignmentBuilderForm({
       instructions,
       templatePdfUrl,
       templateFileName,
-      dueDate,
+      dueDate: dueDate ? new Date(dueDate).toISOString() : null,
       allowLateSubmissions,
       maxFileSizeMB: Number(maxFileSizeMB) || 25,
       rubricCriteria,
@@ -148,7 +149,7 @@ function AssignmentBuilderForm({
       contentUrl: templatePdfUrl
     };
 
-    onSave(payload);
+    if (!saving) onSave(payload);
   };
 
   return (
@@ -178,6 +179,7 @@ function AssignmentBuilderForm({
             <X size={20} />
           </button>
         </CardHeader>
+        {error && <p role="alert" className="px-6 pt-4 text-sm text-destructive">{error}</p>}
 
         {/* Tab Switcher */}
         <div className="flex border-b border-border bg-muted/20 px-5 text-sm font-bold gap-6 shrink-0">
@@ -339,7 +341,7 @@ function AssignmentBuilderForm({
                           <Input
                             type="number"
                             min="1"
-                            max="100"
+                            max="50"
                             className="h-9 w-20 text-center font-mono font-bold text-xs"
                             value={crit.maxPoints}
                             onChange={(e) => handleUpdateCriterion(idx, "maxPoints", e.target.value)}
@@ -399,7 +401,7 @@ function AssignmentBuilderForm({
                   <Input
                     type="number"
                     min="1"
-                    max="100"
+                    max="50"
                     className="h-10 text-base font-bold font-mono"
                     value={passingScore}
                     onChange={(e) => setPassingScore(parseInt(e.target.value) || 70)}
@@ -419,14 +421,14 @@ function AssignmentBuilderForm({
                     <div className="space-y-0.5">
                       <p className="text-sm font-bold text-foreground">Maximum PDF File Size</p>
                       <p className="text-xs text-muted-foreground">
-                        Enforces client-side validation against oversized file abuse.
+                        Enforces the upload size limit for this assignment.
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <Input
                         type="number"
                         min="1"
-                        max="100"
+                        max="50"
                         className="h-9 w-20 text-center font-bold font-mono text-xs"
                         value={maxFileSizeMB}
                         onChange={(e) => setMaxFileSizeMB(parseInt(e.target.value) || 25)}
@@ -468,6 +470,7 @@ function AssignmentBuilderForm({
               type="button"
               size="md"
               className="font-bold bg-primary text-primary-foreground cursor-pointer shadow-xs"
+              disabled={saving}
               onClick={handleSave}
             >
               Save Assignment

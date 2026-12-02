@@ -1,3 +1,5 @@
+import { resolveApiOrigin } from './lib/api-origin.mjs';
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   async headers() {
@@ -7,8 +9,7 @@ const nextConfig = {
     }];
   },
   async rewrites() {
-    const configuredApi = process.env.API_ORIGIN || process.env.NEXT_PUBLIC_API_URL;
-    const apiOrigin = configuredApi?.startsWith('http') ? new URL(configuredApi).origin : 'http://localhost:3001';
+    const apiOrigin = resolveApiOrigin(process.env.API_ORIGIN, process.env.NEXT_PUBLIC_API_URL);
     return [
       { source: '/uploads/:path*', destination: `${apiOrigin}/uploads/:path*` },
       { source: '/api/v1/:path*', destination: `${apiOrigin}/api/v1/:path*` },

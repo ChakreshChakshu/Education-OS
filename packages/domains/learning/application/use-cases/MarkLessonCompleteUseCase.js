@@ -3,10 +3,11 @@ const { QuizSubmission } = require('../../domain/entities/QuizSubmission');
 const { StudentProgress } = require('../../domain/entities/StudentProgress');
 
 class MarkLessonCompleteUseCase {
-  constructor({ studentProgressRepository, lessonModuleRepository, withCompletionLock }) {
+  constructor({ studentProgressRepository, lessonModuleRepository, withCompletionLock, onCompletion }) {
     this.studentProgressRepository = studentProgressRepository;
     this.lessonModuleRepository = lessonModuleRepository;
     this.withCompletionLock = withCompletionLock;
+    this.onCompletion = onCompletion;
   }
 
   async execute(dto) {
@@ -15,6 +16,10 @@ class MarkLessonCompleteUseCase {
     const module = await this.lessonModuleRepository.findById(lessonModuleId);
     if (!module) {
       return Result.fail('Lesson module not found.');
+    }
+
+    if (module.contentType === 'ASSIGNMENT') {
+      return Result.fail('Pass the assignment to complete this lesson.');
     }
 
     if (module.contentType === 'QUIZ' && (
@@ -37,6 +42,7 @@ class MarkLessonCompleteUseCase {
     );
 
     if (existingProgress?.status === 'COMPLETED') {
+      await this.onCompletion?.(studentUserId, lessonModuleId);
       return Result.ok({
         id: existingProgress.id,
         studentUserId: existingProgress.studentUserId,
@@ -59,6 +65,7 @@ class MarkLessonCompleteUseCase {
 
     const progress = progressResult.getValue();
     await this.studentProgressRepository.save(progress);
+    await this.onCompletion?.(studentUserId, lessonModuleId);
 
     return Result.ok({
       id: progress.id,

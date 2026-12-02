@@ -78,6 +78,13 @@ function CoursesContent() {
   const fileInputRef = useRef(null);
 
   useEffect(() => {
+    if (portalMode === "ADMIN" && searchParams.get("action") === "new") {
+      setIsModalOpen(true);
+      router.replace("/dashboard/courses");
+    }
+  }, [portalMode, router, searchParams]);
+
+  useEffect(() => {
     let current = true;
     setEnrolledMap({});
     setHighlightCourseId(null);

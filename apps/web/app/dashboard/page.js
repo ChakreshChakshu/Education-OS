@@ -10,12 +10,8 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { AnalyticsHub } from "@/components/dashboard/analytics-hub";
 import { TenantLogo } from "@/components/ui/tenant-logo";
-import { PerformanceBarChart } from "@/components/dashboard/performance-bar-chart";
 import { StudentClassCard } from "@/components/dashboard/student-class-card";
-import { DashboardTaskList } from "@/components/dashboard/dashboard-task-list";
-import { DashboardScheduleSidebar } from "@/components/dashboard/dashboard-schedule-sidebar";
 import { resolveCourseThumbnail, handleCourseImageError } from "@/lib/course-media";
 import { 
   Users, 
@@ -71,12 +67,6 @@ function DashboardOverview() {
   // Student portal data
   const [enrolledCourses, setEnrolledCourses] = useState([]);
   const [allCatalogCourses, setAllCatalogCourses] = useState([]);
-  const [studentStats, setStudentStats] = useState({
-    enrolledCount: 0,
-    completedLessonsCount: 0,
-    avgProgress: 0,
-    quizzesPassed: 0
-  });
   const [activeCourse, setActiveCourse] = useState(null);
   const [enrollingCourseId, setEnrollingCourseId] = useState(null);
   const [loading, setLoading] = useState(Boolean(tenantId));
@@ -144,12 +134,6 @@ function DashboardOverview() {
           ? Math.round(enriched.reduce((acc, c) => acc + c.progressPercent, 0) / enriched.length) 
           : 0;
 
-        setStudentStats({
-          enrolledCount: enriched.length,
-          completedLessonsCount: totalCompleted,
-          avgProgress: avg,
-          quizzesPassed: Math.floor(totalCompleted * 0.4)
-        });
 
         // Pick active course (first one with progress < 100 or first enrolled)
         const current = enriched.find(c => c.progressPercent < 100) || enriched[0] || null;
@@ -383,7 +367,7 @@ function DashboardOverview() {
                 Hi, {user?.name?.split(" ")[0] || "Student"}! 👋
               </h1>
               <p className="text-xs sm:text-sm text-muted-foreground font-medium">
-                Let&apos;s check your progress and upcoming classes for today.
+                View your course progress and resume lessons.
               </p>
             </div>
 
@@ -402,9 +386,6 @@ function DashboardOverview() {
               )}
             </div>
           </div>
-
-          {/* Performance Bar Chart Bento */}
-          <PerformanceBarChart stats={studentStats} courses={enrolledCourses} />
 
           {/* My Classes Grid (Educame 2-Column style) */}
           <div className="space-y-4">
@@ -448,9 +429,6 @@ function DashboardOverview() {
               </Card>
             )}
           </div>
-
-          {/* Today Tasks Checklist */}
-          <DashboardTaskList enrolledCourses={enrolledCourses} />
 
           {/* Available Courses Catalog Preview */}
           {unenrolledCourses.length > 0 && (
@@ -512,10 +490,7 @@ function DashboardOverview() {
           )}
         </div>
 
-        {/* Right Schedule Sidebar (3rd Column) */}
-        <aside className="w-full xl:w-80 shrink-0 space-y-6">
-          <DashboardScheduleSidebar user={user} activeCourse={activeCourse} />
-        </aside>
+
       </div>
     );
   }
@@ -523,7 +498,6 @@ function DashboardOverview() {
   // ==========================================
   // ADMIN EXECUTIVE OVERVIEW VIEW (EDUCAME BENTO DESIGN)
   // ==========================================
-  const activeColor = activeTenant?.settings?.branding?.primaryColor || "#5b12ed";
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
@@ -651,12 +625,6 @@ function DashboardOverview() {
           </div>
         </Card>
       </div>
-
-      {/* Analytics Hub Bento */}
-      <AnalyticsHub
-        enrollments={adminEnrollments}
-        primaryColor={activeColor}
-      />
 
       {/* 2-Column Section: Active Courses & Campus Live Feed */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

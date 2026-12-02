@@ -36,7 +36,8 @@ export function ParallaxComponent({
 
     const triggerElement = parallaxRef.current?.querySelector('[data-parallax-layers]');
 
-    if (triggerElement) {
+    if (!triggerElement) return;
+    const context = gsap.context(() => {
       const tl = gsap.timeline({
         scrollTrigger: {
           trigger: triggerElement,
@@ -62,14 +63,8 @@ export function ParallaxComponent({
           idx === 0 ? undefined : "<"
         );
       });
-    }
-
-    return () => {
-      ScrollTrigger.getAll().forEach((st: ScrollTrigger) => st.kill());
-      if (triggerElement) {
-        gsap.killTweensOf(triggerElement);
-      }
-    };
+    }, parallaxRef);
+    return () => context.revert();
   }, []);
 
   return (

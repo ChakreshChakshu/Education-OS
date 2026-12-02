@@ -1,521 +1,159 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const Fastify = require('fastify');
-const crypto = require('crypto');
-const path = require('path');
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
+const { randomUUID } = require('node:crypto');
+const { buildPostgresApp } = require('./helpers/postgres-app');
 
-const { container } = require('../src/bootstrap/container');
-const { registerProviders } = require('../src/bootstrap/providers');
-const { registerServices } = require('../src/bootstrap/services');
-const internalV1Routes = require('../src/routes/v1/internal');
-const publicV1Routes = require('../src/routes/v1/public');
+const base = '/api/v1';
+const password = 'EducationTest123';
 
-async function buildApp() {
-  const app = Fastify();
-  await app.register(require('@fastify/cookie'));
-  process.env.ALLOW_DEV_AUTH_BYPASS = 'true';
-  registerProviders(container);
-  registerServices(container);
+test('workspace, curriculum, grades, and media persist under real authorization', async (t) => {
+  const { app, databaseClient, storage } = await buildPostgresApp(t);
+  const call = (method, url, payload, headers) => app.inject({ method, url: base + url, payload, headers });
+  const bearer = (login, tenantId) => ({ authorization: `Bearer ${login.accessToken}`, ...(tenantId && { 'x-tenant-id': tenantId }) });
+  async function register(name, slug) {
+    const email = `${slug}@example.test`;
+    const result = await call('POST', '/public/auth/register', { email, password, name, slug });
+    assert.equal(result.statusCode, 201, result.body);
+    const login = await call('POST', '/public/auth/login', { email, password });
+    assert.equal(login.statusCode, 200, login.body);
+    return { ...login.json(), tenant: result.json().tenant };
+  }
 
-  await app.register(internalV1Routes, { prefix: '/api/v1/internal', container });
-  await app.register(publicV1Routes, { prefix: '/api/v1/public', container });
+  assert.equal((await call('POST', '/public/auth/register', { email: 'invalid', name: 'Invalid', password })).statusCode, 400);
+  const owner = await register('Owner', 'campus-owner');
+  const student = await register('Student', 'other-campus');
+  const ownerHeaders = bearer(owner, owner.tenant.id);
+  const studentHeaders = bearer(student, owner.tenant.id);
 
-  return app;
-}
-
-test('POST /api/v1/public/auth/register creates a user successfully', async () => {
-  const app = await buildApp();
-  const uniqueEmail = `alice_${Date.now()}_${crypto.randomBytes(4).toString('hex')}@skillyards.com`;
-
-  const response = await app.inject({
-    method: 'POST',
-    url: '/api/v1/public/auth/register',
-    payload: {
-      email: uniqueEmail,
-      password: 'SecurePassword123',
-      name: 'Alice Johnson'
-    }
+  await t.test('requires authentication and provisions a workspace for the authenticated owner', async () => {
+    assert.equal((await call('POST', '/internal/tenants', { name: 'Unauthenticated', slug: 'unauthenticated' })).statusCode, 401);
+    const response = await call('POST', '/internal/tenants', {
+      name: 'New Branch', slug: 'new-branch', ownerUserId: student.user.id
+    }, ownerHeaders);
+    assert.equal(response.statusCode, 201, response.body);
+    assert.equal(response.json().data.membership.userId, owner.user.id);
+    const matches = await databaseClient.query('SELECT count(*)::int AS count FROM organization_memberships');
+    assert.equal(matches.rows[0].count, 3);
   });
 
-  assert.equal(response.statusCode, 201);
-  const body = JSON.parse(response.payload);
-  assert.equal(body.success, true);
-  assert.equal(body.data.name, 'Alice Johnson');
-  assert.equal(body.data.email, uniqueEmail);
-  assert.notEqual(body.data.id, undefined);
+  let course;
+  let video;
+  let quiz;
+  let assignment;
+  let batch;
+  let coursePath;
+  await t.test('creates and publishes a course, scopes its cohort, and persists lesson edits', async () => {
+    const response = await call('POST', '/internal/academics/courses', { title: 'Engineering', code: 'ENG-101', visibility: 'PUBLIC' }, ownerHeaders);
+    assert.equal(response.statusCode, 201, response.body);
+    course = response.json().data;
+    coursePath = '/internal/academics/courses/' + course.id;
+    assert.equal((await call('PATCH', coursePath, { priceCents: 0 }, ownerHeaders)).statusCode, 200);
+    assert.equal((await call('POST', coursePath + '/publish', {}, ownerHeaders)).statusCode, 200);
+    const cohort = await call('POST', '/internal/academics/batches', { courseId: course.id, name: 'Section A', capacity: 20 }, ownerHeaders);
+    assert.equal(cohort.statusCode, 201, cohort.body);
+    batch = cohort.json().data;
+    assert.equal((await call('GET', '/internal/academics/batches?courseId=' + course.id, undefined, ownerHeaders)).json().data[0].id, batch.id);
+    async function createModule(payload) {
+      const result = await call('POST', coursePath + '/modules', payload, ownerHeaders);
+      assert.equal(result.statusCode, 201, result.body);
+      return result.json().data;
+    }
+    video = await createModule({ title: 'Watch', contentType: 'VIDEO', order: 1 });
+    quiz = await createModule({ title: 'Quiz', contentType: 'QUIZ', order: 2, quiz: {
+      question: 'Choose one', options: [{ key: 'A', text: 'Correct' }, { key: 'B', text: 'Incorrect' }], correct: 'A', maxAttempts: 1
+    } });
+    assignment = await createModule({ title: 'Report', contentType: 'ASSIGNMENT', order: 3, quiz: {
+      rubricCriteria: [{ id: 'analysis', name: 'Analysis', description: 'Strength of analysis', maxPoints: 10 }], passingScore: 80
+    } });
+    const temporary = await createModule({ title: 'Temporary', contentType: 'DOCUMENT', order: 4 });
+    assert.equal((await call('PUT', coursePath + '/modules/' + video.id, { title: 'Revised video' }, ownerHeaders)).statusCode, 200);
+    assert.equal((await call('DELETE', coursePath + '/modules/' + temporary.id, undefined, ownerHeaders)).statusCode, 200);
+    const order = [assignment.id, quiz.id, video.id];
+    assert.equal((await call('PATCH', coursePath + '/modules/order', { moduleIds: order }, ownerHeaders)).statusCode, 200);
+    assert.deepEqual((await call('GET', coursePath + '/modules', undefined, ownerHeaders)).json().data.map(({ id }) => id), order);
+    assert.equal((await call('GET', coursePath + '/modules', undefined, studentHeaders)).statusCode, 403);
+    assert.equal((await call('POST', `/public/courses/${course.id}/self-enroll`, {}, bearer(student))).statusCode, 200);
+  });
+
+  const learning = '/internal/learning';
+  await t.test('grants only enrolled students access and stores quiz and PDF grades', async () => {
+    const lesson = (id) => ({ lessonModuleId: id });
+    const complete = (id) => call('POST', learning + '/lessons/complete', lesson(id), studentHeaders);
+    assert.equal((await complete(video.id)).statusCode, 200);
+    assert.equal((await complete(assignment.id)).statusCode, 400);
+    const notes = learning + '/lessons/' + video.id + '/notes';
+    assert.equal((await call('PUT', notes, { content: 'Lecture notes' }, studentHeaders)).statusCode, 200);
+    assert.equal((await call('GET', notes, undefined, studentHeaders)).json().data.content, 'Lecture notes');
+    const bookmarks = learning + '/lessons/' + video.id + '/bookmarks';
+    assert.equal((await call('POST', bookmarks, { timestampSeconds: 5, title: 'Key idea' }, studentHeaders)).statusCode, 201);
+    assert.equal((await call('GET', bookmarks, undefined, studentHeaders)).json().data[0].title, 'Key idea');
+    const modules = (await call('GET', coursePath + '/modules', undefined, studentHeaders)).json().data;
+    assert.equal(modules.find(({ id }) => id === quiz.id).quiz.questions[0].options[0].correct, undefined);
+    const start = await call('POST', learning + '/quizzes/start', lesson(quiz.id), studentHeaders);
+    assert.equal(start.statusCode, 200, start.body);
+    const attempt = start.json().data.id;
+    const quizResult = await call('POST', learning + '/quizzes/submit', {
+      ...lesson(quiz.id), attemptId: attempt, answers: { q_legacy_1: ['A'] }
+    }, studentHeaders);
+    assert.equal(quizResult.statusCode, 201, quizResult.body);
+    assert.equal(quizResult.json().data.passed, true);
+    assert.equal((await call('POST', learning + '/quizzes/start', lesson(quiz.id), studentHeaders)).statusCode, 400);
+
+    const assignments = learning + '/assignments';
+    const submitPath = assignments + '/' + assignment.id + '/submission?filename=report.pdf';
+    const pdf = Buffer.from('%PDF-1.7\n%%EOF\n');
+    const submit = (data) => call('POST', submitPath, data, { ...studentHeaders, 'content-type': 'application/pdf' });
+    assert.equal((await submit(Buffer.from('Not a PDF'))).statusCode, 400);
+    const submission = await submit(pdf);
+    assert.equal(submission.statusCode, 201, submission.body);
+    const receipt = submission.json().data;
+    const file = await app.inject({ url: receipt.fileUrl, headers: studentHeaders });
+    assert.deepEqual(file.rawPayload, pdf);
+    assert.equal(file.headers['cache-control'], 'private, no-store');
+    assert.equal((await app.inject({ url: receipt.fileUrl, headers: bearer(student, student.tenant.id) })).statusCode, 404);
+    const queue = assignments + '/courses/' + course.id + '/submissions';
+    assert.equal((await call('GET', queue, undefined, studentHeaders)).statusCode, 404);
+    assert.equal((await call('GET', queue, undefined, ownerHeaders)).json().data[0].rubricCriteria[0].id, 'analysis');
+    const gradePath = assignments + '/submissions/' + receipt.id + '/grade';
+    const grade = await call('PATCH', gradePath, { status: 'GRADED', rubricScores: { analysis: 8 } }, ownerHeaders);
+    assert.equal(grade.statusCode, 200, grade.body);
+    assert.equal(grade.json().data.percentage, 80);
+    const progress = await call('GET', learning + '/courses/' + course.id + '/progress', undefined, studentHeaders);
+    assert.equal(progress.json().data.progressPercent, 100);
+    const stored = await databaseClient.query('SELECT progress_percentage FROM enrollments WHERE course_id = $1', [course.id]);
+    assert.equal(stored.rows[0].progress_percentage, 100);
+  });
+
+  await t.test('checks upload metadata before confirming and queues each transcode once', async () => {
+    const request = { filename: 'lecture.mp4', mimeType: 'video/mp4', sizeBytes: 16 };
+    const denied = await call('POST', '/internal/media/presign', request, studentHeaders);
+    assert.equal(denied.statusCode, 403);
+    const presign = await call('POST', '/internal/media/presign', request, ownerHeaders);
+    assert.equal(presign.statusCode, 201, presign.body);
+    const { id, storageKey } = presign.json().data;
+    const confirm = () => call('POST', '/internal/media/confirm', { mediaAssetId: id }, ownerHeaders);
+    assert.equal((await confirm()).statusCode, 400);
+    await storage.upload(storageKey, Buffer.alloc(request.sizeBytes), request.mimeType);
+    assert.equal((await confirm()).statusCode, 200);
+    assert.equal((await confirm()).statusCode, 200);
+    const jobs = await databaseClient.query('SELECT count(*)::int AS count FROM outbox_events WHERE aggregate_id = $1', [id]);
+    assert.equal(jobs.rows[0].count, 1);
+  });
+
+  await t.test('recovers stalled jobs and ignores acknowledgments from expired attempts', async () => {
+    const { PostgresQueueProvider } = require('../../../packages/infrastructure/queue/src/PostgresQueueProvider');
+    const queue = new PostgresQueueProvider(databaseClient);
+    const id = randomUUID();
+    await queue.enqueue('test.job', {}, { id, maxAttempts: 2 });
+    const [first] = await queue.dequeue();
+    assert.equal(await queue.renewLease(id, first.attempts), true);
+    await databaseClient.query("UPDATE jobs SET lease_until = NOW() - INTERVAL '1 minute' WHERE id = $1", [id]);
+    assert.equal(await queue.reapStalled(), 1);
+    const [second] = await queue.dequeue();
+    assert.equal(second.attempts, 2);
+    assert.equal(await queue.ack(id, first.attempts), null);
+    await databaseClient.query("UPDATE jobs SET lease_until = NOW() - INTERVAL '1 minute' WHERE id = $1", [id]);
+    assert.equal(await queue.reapStalled(), 1);
+    assert.equal((await databaseClient.query('SELECT status FROM jobs WHERE id = $1', [id])).rows[0].status, 'DEAD_LETTER');
+  });
 });
-
-test('POST /api/v1/public/auth/register rejects invalid email format', async () => {
-  const app = await buildApp();
-
-  const response = await app.inject({
-    method: 'POST',
-    url: '/api/v1/public/auth/register',
-    payload: {
-      email: 'invalid-email',
-      password: 'SecurePassword123',
-      name: 'Alice'
-    }
-  });
-
-  assert.equal(response.statusCode, 400);
-});
-
-test('POST /api/v1/internal/tenants provisions tenant and organization', async () => {
-  const app = await buildApp();
-  const ownerUserId = crypto.randomUUID();
-  const uniqueEmail = `owner_${Date.now()}_${crypto.randomBytes(4).toString('hex')}@institution.com`;
-  const uniqueSlug = `metro-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-
-  // Resolve user repository from container after app initialization
-  const userRepo = container.resolve('UserRepository');
-  const { User } = require('../src/bootstrap/domain-bridge').identityDomain.domain;
-  const user = User.create(
-    {
-      email: uniqueEmail,
-      passwordHash: 'hashed_pw',
-      name: 'Owner User'
-    },
-    ownerUserId
-  ).getValue();
-  await userRepo.save(user);
-
-  const response = await app.inject({
-    method: 'POST',
-    url: '/api/v1/internal/tenants',
-    payload: {
-      name: 'Metropolitan Academy',
-      slug: uniqueSlug,
-      ownerUserId: ownerUserId
-    }
-  });
-
-  assert.equal(response.statusCode, 201);
-  const body = JSON.parse(response.payload);
-  assert.equal(body.success, true);
-  assert.equal(body.data.tenant.name, 'Metropolitan Academy');
-  assert.equal(body.data.tenant.slug, uniqueSlug);
-  assert.equal(body.data.organization.name, 'Main Branch');
-  assert.equal(body.data.membership.role, 'TENANT_OWNER');
-});
-
-async function getOrCreateTestTenant(app) {
-  const ownerUserId = crypto.randomUUID();
-  const userRepo = container.resolve('UserRepository');
-  const { User } = require('../src/bootstrap/domain-bridge').identityDomain.domain;
-  const user = User.create(
-    {
-      email: `test_owner_${Date.now()}_${crypto.randomBytes(4).toString('hex')}@inst.com`,
-      passwordHash: 'hashed_pw',
-      name: 'Test Owner'
-    },
-    ownerUserId
-  ).getValue();
-  await userRepo.save(user);
-
-  const tRes = await app.inject({
-    method: 'POST',
-    url: '/api/v1/internal/tenants',
-    payload: {
-      name: 'Test Academy',
-      slug: `test-acad-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
-      ownerUserId
-    }
-  });
-  return JSON.parse(tRes.payload).data.tenant.id;
-}
-
-test('POST /api/v1/internal/academics/courses creates a course', async () => {
-  const app = await buildApp();
-  const tenantId = await getOrCreateTestTenant(app);
-
-  const response = await app.inject({
-    method: 'POST',
-    url: '/api/v1/internal/academics/courses',
-    headers: { 'x-tenant-id': tenantId },
-    payload: {
-      tenantId: tenantId,
-      title: 'Database Management Systems',
-      code: 'CS-302',
-      description: 'Relational & NoSQL Systems',
-      credits: 4
-    }
-  });
-
-  assert.equal(response.statusCode, 201);
-  const body = JSON.parse(response.payload);
-  assert.equal(body.success, true);
-  assert.equal(body.data.title, 'Database Management Systems');
-  assert.equal(body.data.code, 'CS-302');
-  assert.equal(body.data.credits, 4);
-
-  // Verify GET /courses retrieves created course
-  const listRes = await app.inject({
-    method: 'GET',
-    url: '/api/v1/internal/academics/courses',
-    headers: { 'x-tenant-id': tenantId }
-  });
-  assert.equal(listRes.statusCode, 200);
-  const listBody = JSON.parse(listRes.payload);
-  assert.equal(listBody.success, true);
-  assert.equal(listBody.data.length, 1);
-  assert.equal(listBody.data[0].code, 'CS-302');
-});
-
-
-test('POST /api/v1/internal/academics/batches provisions a cohort batch', async () => {
-  const app = await buildApp();
-  const tenantId = await getOrCreateTestTenant(app);
-
-  // Create course first via endpoint
-  const courseRes = await app.inject({
-    method: 'POST',
-    url: '/api/v1/internal/academics/courses',
-    headers: { 'x-tenant-id': tenantId },
-    payload: {
-      tenantId: tenantId,
-      title: 'Software Engineering',
-      code: 'CS-405'
-    }
-  });
-  const courseData = JSON.parse(courseRes.payload).data;
-
-  const response = await app.inject({
-    method: 'POST',
-    url: '/api/v1/internal/academics/batches',
-    payload: {
-      courseId: courseData.id,
-      name: '2026-Fall-Batch-1',
-      term: 'FALL-2026',
-      capacity: 50
-    }
-  });
-
-  assert.equal(response.statusCode, 201);
-  const body = JSON.parse(response.payload);
-  assert.equal(body.success, true);
-  assert.equal(body.data.name, '2026-Fall-Batch-1');
-  assert.equal(body.data.term, 'FALL-2026');
-});
-
-test('POST /api/v1/internal/learning/lessons/complete records lesson completion', async () => {
-  const app = await buildApp();
-  const tenantId = await getOrCreateTestTenant(app);
-  const studentUserId = crypto.randomUUID();
-  const userRepo = container.resolve('UserRepository');
-  const { User } = require('../src/bootstrap/domain-bridge').identityDomain.domain;
-  const student = User.create(
-    {
-      email: `student_${Date.now()}_${crypto.randomBytes(4).toString('hex')}@test.com`,
-      passwordHash: 'hashed_pw',
-      name: 'Test Student'
-    },
-    studentUserId
-  ).getValue();
-  await userRepo.save(student);
-
-  // Create prerequisite course to satisfy FK
-  const courseRes = await app.inject({
-    method: 'POST',
-    url: '/api/v1/internal/academics/courses',
-    headers: { 'x-tenant-id': tenantId },
-    payload: {
-      tenantId: tenantId,
-      title: 'Cloud Computing Architecture',
-      code: 'CS-501'
-    }
-  });
-  const courseId = JSON.parse(courseRes.payload).data.id;
-
-  const moduleRepo = container.resolve('LessonModuleRepository');
-  const { LessonModule } = require('../src/bootstrap/domain-bridge').learningDomain.domain;
-  const module = LessonModule.create({
-    courseId,
-    title: 'Cloud Native Computing'
-  }).getValue();
-  await moduleRepo.save(module);
-
-  const response = await app.inject({
-    method: 'POST',
-    url: '/api/v1/internal/learning/lessons/complete',
-    payload: {
-      studentUserId: studentUserId,
-      lessonModuleId: module.id
-    }
-  });
-
-  assert.equal(response.statusCode, 200);
-  const body = JSON.parse(response.payload);
-  assert.equal(body.success, true);
-  assert.equal(body.data.alreadyCompleted, false);
-});
-
-test('POST /api/v1/internal/learning/quizzes/submit processes quiz submission', async () => {
-  const app = await buildApp();
-  const tenantId = await getOrCreateTestTenant(app);
-  const { User } = require('../src/bootstrap/domain-bridge').identityDomain.domain;
-  const student = User.create({
-    email: `quiz_${crypto.randomUUID()}@example.com`,
-    name: 'Quiz Student',
-    passwordHash: 'test-fixture'
-  }).getValue();
-  await container.resolve('UserRepository').save(student);
-  const accessToken = container.resolve('TokenService').generateToken({ userId: student.id });
-
-  // Create prerequisite course to satisfy FK
-  const courseRes = await app.inject({
-    method: 'POST',
-    url: '/api/v1/internal/academics/courses',
-    headers: { 'x-tenant-id': tenantId },
-    payload: {
-      tenantId: tenantId,
-      title: 'Distributed Systems Course',
-      code: 'CS-601'
-    }
-  });
-  const courseId = JSON.parse(courseRes.payload).data.id;
-
-  const moduleRepo = container.resolve('LessonModuleRepository');
-  const { LessonModule } = require('../src/bootstrap/domain-bridge').learningDomain.domain;
-  const module = LessonModule.create({
-    courseId,
-    title: 'Distributed Systems Quiz',
-    contentType: 'QUIZ',
-    quiz: {
-      question: 'Select the valid choice.',
-      correct: 'A',
-      options: [{ key: 'A', text: 'First' }, { key: 'B', text: 'Second' }],
-      passingScore: 75
-    }
-  }).getValue();
-  await moduleRepo.save(module);
-
-  const response = await app.inject({
-    method: 'POST',
-    url: '/api/v1/internal/learning/quizzes/submit',
-    headers: { authorization: `Bearer ${accessToken}`, 'x-tenant-id': tenantId },
-    payload: { lessonModuleId: module.id, answers: { q_legacy_1: ['A'] } }
-  });
-
-  assert.equal(response.statusCode, 201);
-  const body = JSON.parse(response.payload);
-  assert.equal(body.success, true);
-  assert.equal(body.data.passed, true);
-  assert.equal(body.data.score, 100);
-});
-
-test('POST /api/v1/internal/media/presign creates presigned upload URL', async () => {
-  const app = await buildApp();
-  const tenantId = await getOrCreateTestTenant(app);
-
-  const response = await app.inject({
-    method: 'POST',
-    url: '/api/v1/internal/media/presign',
-    payload: {
-      tenantId,
-      filename: 'lecture-architecture.mp4',
-      mimeType: 'video/mp4',
-      sizeBytes: 1024 * 1024 * 80
-    }
-  });
-
-  assert.equal(response.statusCode, 201);
-  const body = JSON.parse(response.payload);
-  assert.equal(body.success, true);
-  assert.equal(body.data.filename, 'lecture-architecture.mp4');
-  assert.equal(body.data.status, 'PENDING_UPLOAD');
-  assert.notEqual(body.data.uploadUrl, undefined);
-});
-
-test('POST /api/v1/internal/media/confirm confirms file upload completion', async () => {
-  const app = await buildApp();
-  const tenantId = await getOrCreateTestTenant(app);
-
-  // Create presigned asset first
-  const presignRes = await app.inject({
-    method: 'POST',
-    url: '/api/v1/internal/media/presign',
-    payload: {
-      tenantId,
-      filename: 'lecture-intro.mp4',
-      mimeType: 'video/mp4',
-      sizeBytes: 1024 * 1024 * 50
-    }
-  });
-  const assetData = JSON.parse(presignRes.payload).data;
-
-  const response = await app.inject({
-    method: 'POST',
-    url: '/api/v1/internal/media/confirm',
-    payload: {
-      tenantId,
-      mediaAssetId: assetData.id
-    }
-  });
-
-  assert.equal(response.statusCode, 200);
-  const body = JSON.parse(response.payload);
-  assert.equal(body.success, true);
-  assert.equal(body.data.status, 'ENCODING');
-});
-
-test('Lesson modules support CRUD: create, update, list, and delete', async () => {
-  const app = await buildApp();
-  const tenantId = await getOrCreateTestTenant(app);
-
-  // 1. Create course
-  const courseRes = await app.inject({
-    method: 'POST',
-    url: '/api/v1/internal/academics/courses',
-    headers: { 'x-tenant-id': tenantId },
-    payload: {
-      tenantId,
-      title: 'Distributed Systems',
-      code: 'CS-601'
-    }
-  });
-  const courseId = JSON.parse(courseRes.payload).data.id;
-
-  // 2. Create module
-  const createModRes = await app.inject({
-    method: 'POST',
-    url: `/api/v1/internal/academics/courses/${courseId}/modules`,
-    payload: {
-      title: 'Consensus Protocols',
-      contentType: 'VIDEO',
-      contentUrl: 'https://r2.cdn/consensus.mp4',
-      order: 1
-    }
-  });
-  assert.equal(createModRes.statusCode, 201);
-  const createdMod = JSON.parse(createModRes.payload).data;
-  assert.equal(createdMod.title, 'Consensus Protocols');
-
-  // 3. Update module
-  const updateModRes = await app.inject({
-    method: 'PUT',
-    url: `/api/v1/internal/academics/courses/${courseId}/modules/${createdMod.id}`,
-    payload: {
-      title: 'Raft & Paxos Consensus Protocols',
-      contentType: 'VIDEO'
-    }
-  });
-  assert.equal(updateModRes.statusCode, 200);
-  const updatedMod = JSON.parse(updateModRes.payload).data;
-  assert.equal(updatedMod.title, 'Raft & Paxos Consensus Protocols');
-
-  // 4. Verify listed
-  const listRes = await app.inject({
-    method: 'GET',
-    url: `/api/v1/internal/academics/courses/${courseId}/modules`
-  });
-  assert.equal(listRes.statusCode, 200);
-  const listData = JSON.parse(listRes.payload).data;
-  assert.equal(listData.length, 1);
-  assert.equal(listData[0].id, createdMod.id);
-
-  // 5. Delete module
-  const deleteRes = await app.inject({
-    method: 'DELETE',
-    url: `/api/v1/internal/academics/courses/${courseId}/modules/${createdMod.id}`
-  });
-  assert.equal(deleteRes.statusCode, 200);
-
-  // 6. Verify no longer listed
-  const listAfterDel = await app.inject({
-    method: 'GET',
-    url: `/api/v1/internal/academics/courses/${courseId}/modules`
-  });
-  assert.equal(listAfterDel.statusCode, 200);
-  const listAfterDelData = JSON.parse(listAfterDel.payload).data;
-  assert.equal(listAfterDelData.some(m => m.id === createdMod.id), false);
-});
-
-test('Student progress tracking: complete lesson and query course progress', async () => {
-  const app = await buildApp();
-  const tenantId = await getOrCreateTestTenant(app);
-  const userRepo = container.resolve('UserRepository');
-  const moduleRepo = container.resolve('LessonModuleRepository');
-  const { User } = require('../src/bootstrap/domain-bridge').identityDomain.domain;
-
-  // Create prerequisite course to satisfy FK
-  const courseRes = await app.inject({
-    method: 'POST',
-    url: '/api/v1/internal/academics/courses',
-    headers: { 'x-tenant-id': tenantId },
-    payload: {
-      tenantId,
-      title: 'Progress Tracking 101',
-      code: `PRG-${Date.now().toString().slice(-4)}`
-    }
-  });
-  const courseId = JSON.parse(courseRes.payload).data.id;
-
-  const module1 = {
-    id: crypto.randomUUID(),
-    courseId,
-    title: 'Lesson 1: Outbox Fundamentals',
-    contentType: 'VIDEO',
-    order: 1,
-    status: 'PUBLISHED',
-    props: { createdAt: new Date() }
-  };
-  const module2 = {
-    id: crypto.randomUUID(),
-    courseId,
-    title: 'Lesson 2: Dequeuing Workers',
-    contentType: 'DOCUMENT',
-    order: 2,
-    status: 'PUBLISHED',
-    props: { createdAt: new Date() }
-  };
-  await moduleRepo.save(module1);
-  await moduleRepo.save(module2);
-
-  const testStudentId = crypto.randomUUID();
-  const studentProgressUser = User.create(
-    {
-      email: `student_prog_${Date.now()}_${crypto.randomBytes(4).toString('hex')}@test.com`,
-      passwordHash: 'hashed_pw',
-      name: 'Progress Student'
-    },
-    testStudentId
-  ).getValue();
-  await userRepo.save(studentProgressUser);
-
-  // 1. Initially 0% progress
-  const initialProgRes = await app.inject({
-    method: 'GET',
-    url: `/api/v1/internal/learning/courses/${courseId}/progress?studentUserId=${testStudentId}`
-  });
-  assert.equal(initialProgRes.statusCode, 200);
-  const initialProg = JSON.parse(initialProgRes.payload).data;
-  assert.equal(initialProg.progressPercent, 0);
-  assert.equal(initialProg.completedLessonIds.length, 0);
-  assert.equal(initialProg.totalModules, 2);
-
-  // 2. Complete Lesson 1
-  const completeRes = await app.inject({
-    method: 'POST',
-    url: '/api/v1/internal/learning/lessons/complete',
-    payload: {
-      studentUserId: testStudentId,
-      lessonModuleId: module1.id
-    }
-  });
-  assert.equal(completeRes.statusCode, 200);
-
-  // 3. Query progress -> 50%
-  const updatedProgRes = await app.inject({
-    method: 'GET',
-    url: `/api/v1/internal/learning/courses/${courseId}/progress?studentUserId=${testStudentId}`
-  });
-  assert.equal(updatedProgRes.statusCode, 200);
-  const updatedProg = JSON.parse(updatedProgRes.payload).data;
-  assert.equal(updatedProg.progressPercent, 50);
-  assert.equal(updatedProg.completedCount, 1);
-  assert.equal(updatedProg.completedLessonIds.includes(module1.id), true);
-});
-
-

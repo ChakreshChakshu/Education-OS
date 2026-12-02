@@ -75,8 +75,6 @@ function ResetPasswordContent() {
   }, [token]);
 
   const hasMinLength = password.length >= 8;
-  const hasLetter = /[a-zA-Z]/.test(password);
-  const hasNumber = /[0-9]/.test(password);
   const passwordsMatch = password && confirmPassword && password === confirmPassword;
 
   const handleResetSubmit = async (e) => {
@@ -281,10 +279,6 @@ function ResetPasswordContent() {
                   <div className={`flex items-center gap-1.5 ${hasMinLength ? "text-emerald-600 font-semibold" : ""}`}>
                     <Check size={13} weight="bold" className={hasMinLength ? "text-emerald-600" : "text-muted-foreground/50"} />
                     <span>At least 8 characters</span>
-                  </div>
-                  <div className={`flex items-center gap-1.5 ${hasLetter && hasNumber ? "text-emerald-600 font-semibold" : ""}`}>
-                    <Check size={13} weight="bold" className={hasLetter && hasNumber ? "text-emerald-600" : "text-muted-foreground/50"} />
-                    <span>Contains letters and numbers</span>
                   </div>
                   {confirmPassword && (
                     <div className={`flex items-center gap-1.5 ${passwordsMatch ? "text-emerald-600 font-semibold" : "text-destructive font-semibold"}`}>

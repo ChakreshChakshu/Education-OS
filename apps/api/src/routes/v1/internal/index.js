@@ -1,3 +1,4 @@
+const { tenantSettingsSchema } = require('../tenantSettings');
 const academicsRoutes = require('./academics');
 const learningRoutes = require('./learning');
 const mediaRoutes = require('./media');
@@ -83,7 +84,7 @@ async function internalRoutes(fastify, options) {
         properties: {
           tenantId: { type: 'string', format: 'uuid' },
           name: { type: 'string', minLength: 1 },
-          settingsJson: { type: 'object' }
+          settingsJson: tenantSettingsSchema
         }
       }
     },
@@ -129,7 +130,7 @@ async function internalRoutes(fastify, options) {
           required: ['name', 'slug'],
           properties: {
             name: { type: 'string', minLength: 1 },
-            slug: { type: 'string', minLength: 3 },
+            slug: { type: 'string', minLength: 3, maxLength: 63 },
             orgName: { type: 'string' },
             orgCode: { type: 'string' }
           }

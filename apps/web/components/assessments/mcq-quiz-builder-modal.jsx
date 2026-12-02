@@ -32,6 +32,8 @@ function McqQuizBuilderForm({
   onClose,
   initialQuiz,
   onSave,
+  saving = false,
+  error,
   moduleTitle = ""
 }) {
   // Active builder tab: "questions" | "settings" | "preview"
@@ -255,7 +257,7 @@ function McqQuizBuilderForm({
       correct: questions[0]?.options.find((o) => o.isCorrect)?.key || "A"
     };
 
-    onSave(payload);
+    if (!saving) onSave(payload);
   };
 
   return (
@@ -287,6 +289,7 @@ function McqQuizBuilderForm({
             </button>
           </div>
         </CardHeader>
+        {error && <p role="alert" className="px-6 pt-4 text-sm text-destructive">{error}</p>}
 
         {/* Tab Switcher */}
         <div className="flex border-b border-border bg-muted/20 px-5 text-sm font-bold gap-6 shrink-0">
@@ -773,6 +776,7 @@ function McqQuizBuilderForm({
               type="button"
               size="md"
               className="font-bold bg-primary text-primary-foreground cursor-pointer shadow-xs"
+              disabled={saving}
               onClick={handleSaveQuiz}
             >
               Save Assessment

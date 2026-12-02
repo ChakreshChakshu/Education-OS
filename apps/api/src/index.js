@@ -26,6 +26,12 @@ const fastify = Fastify({
   trustProxy: trustedProxies.length > 0 ? trustedProxies : false
 });
 
+fastify.setErrorHandler((error, request, reply) => {
+  if (error.statusCode >= 400 && error.statusCode < 500) return reply.send(error);
+  request.log.error({ err: error }, 'API request failed');
+  return reply.code(500).send({ success: false, error: 'Could not process the request.' });
+});
+
 async function start() {
   await fastify.register(helmet);
   await fastify.register(rateLimit, { global: false });

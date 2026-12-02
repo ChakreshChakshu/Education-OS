@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState, useEffect, useCallback, forwardRef, useImperativeHandle } from "react";
+import React, { useRef, useState, useEffect, useEffectEvent, useCallback, forwardRef, useImperativeHandle } from "react";
 import Hls from "hls.js";
 import { ApiClient } from "@/lib/api";
 import {
@@ -273,6 +273,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
     };
     const handleDurationChange = () => setDuration(video.duration);
     const handleWaiting = () => setIsBuffering(true);
+    const handleVolume = () => setIsMuted(video.muted || video.volume === 0);
     const handlePlaying = () => setIsBuffering(false);
     const handleEnded = () => {
       setIsPlaying(false);
@@ -286,6 +287,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
     video.addEventListener("waiting", handleWaiting);
     video.addEventListener("playing", handlePlaying);
     video.addEventListener("ended", handleEnded);
+    video.addEventListener("volumechange", handleVolume);
 
     return () => {
       video.removeEventListener("play", handlePlay);
@@ -295,6 +297,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
       video.removeEventListener("waiting", handleWaiting);
       video.removeEventListener("playing", handlePlaying);
       video.removeEventListener("ended", handleEnded);
+      video.removeEventListener("volumechange", handleVolume);
     };
   }, [onTimeUpdate, onEnded]);
 
@@ -314,10 +317,10 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
   }, []);
 
   // Keyboard Shortcuts
-  useEffect(() => {
-    const handleKeyDown = (e) => {
+  const handleKeyDown = useEffectEvent((e) => {
       // Ignore if user is typing in an input or textarea
-      if (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+      if (!containerRef.current?.contains(document.activeElement) ||
+          document.activeElement?.matches("input, textarea, button, [contenteditable]")) return;
 
       if (e.code === "Space" || e.key === "k") {
         e.preventDefault();
@@ -335,11 +338,13 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
         e.preventDefault();
         seekRelative(5);
       }
-    };
+  });
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [togglePlay]);
+  useEffect(() => {
+    const listener = (event) => handleKeyDown(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
 
   // Controls auto-hide on inactivity
   const handleMouseMove = () => {
@@ -372,13 +377,12 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
   const toggleMute = () => {
     const video = videoRef.current;
     if (!video) return;
-    if (isMuted) {
-      video.muted = false;
-      setIsMuted(false);
+    if (video.volume === 0) {
       video.volume = volume || 0.5;
+      setVolume(video.volume);
+      video.muted = false;
     } else {
-      video.muted = true;
-      setIsMuted(true);
+      video.muted = !video.muted;
     }
   };
 
@@ -388,7 +392,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
     const val = parseFloat(e.target.value);
     setVolume(val);
     video.volume = val;
-    setIsMuted(val === 0);
+    if (val > 0) video.muted = false;
   };
 
   const toggleFullscreen = () => {
@@ -447,6 +451,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
   return (
     <div
       ref={containerRef}
+      tabIndex={0}
       onMouseMove={handleMouseMove}
       onMouseLeave={() => {
         if (isPlaying) setShowControls(false);

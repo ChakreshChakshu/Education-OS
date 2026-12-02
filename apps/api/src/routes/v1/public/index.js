@@ -1,9 +1,12 @@
+const { tenantSettingsSchema } = require('../tenantSettings');
 const { authenticateJWT } = require('../../../middleware/auth');
 const { getUserId, isUuid } = require('../../../middleware/tenantScope');
 const { isPublishedPublicCourse, requireFreePublicCourse } = require('../courseAvailability');
 const { mediaUrlsForCourse } = require('../../mediaAccess');
-const { learningDomain, infraMail } = require('../../../bootstrap/domain-bridge');
+const { academicsDomain, identityDomain, learningDomain, infraMail } = require('../../../bootstrap/domain-bridge');
 const { getPasswordResetBaseUrl } = infraMail;
+const { Course } = academicsDomain.domain;
+const { TenantSlug } = identityDomain.domain;
 const { queueEnrollmentInvitation } = require('../enrollmentInvitation');
 const { STUDENT_ACTIVATION_TYPE, activationPasswordHash } = learningDomain.application;
 const { setAuthCookies, clearAuthCookies, generateCsrfToken } = require('../../../middleware/authCookies');
@@ -20,14 +23,6 @@ function verifyStudentActivation(tokenService, token) {
     return decoded;
   }
   return null;
-}
-
-function slugify(input) {
-  return input
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 80);
 }
 
 class RegistrationRejected extends Error {}
@@ -178,13 +173,13 @@ async function publicRoutes(fastify, options) {
     },
     async (request, reply) => {
       const tenantRepository = container.resolve('TenantRepository');
-      const normalizedSlug = slugify(request.query.slug || '');
-      if (normalizedSlug.length < 3) {
+      const normalizedSlug = TenantSlug.normalize(request.query.slug);
+      if (!TenantSlug.isValid(normalizedSlug) || normalizedSlug.length > 63) {
         return reply.status(200).send({
           success: true,
           slug: normalizedSlug,
           available: false,
-          reason: 'Subdomain must be at least 3 characters'
+          reason: 'Subdomain must be 3–63 characters using letters, numbers, and hyphens.'
         });
       }
 
@@ -203,7 +198,7 @@ async function publicRoutes(fastify, options) {
     async (request, reply) => {
       try {
         const tenantRepository = container.resolve('TenantRepository');
-        const normalizedSlug = slugify(request.params.slug || '');
+        const normalizedSlug = TenantSlug.normalize(request.params.slug);
         const tenant = await tenantRepository.findBySlug(normalizedSlug);
         if (tenant?.status !== 'ACTIVE') {
           return reply.status(404).send({ success: false, error: 'Institution not found' });
@@ -218,7 +213,7 @@ async function publicRoutes(fastify, options) {
           }
         });
       } catch (err) {
-        return reply.status(500).send({ success: false, error: err.message });
+        return reply.code(500).send({ success: false, error: 'Could not load the institution.' });
       }
     }
   );
@@ -237,12 +232,12 @@ async function publicRoutes(fastify, options) {
             password: { type: 'string', minLength: 8 },
             name: { type: 'string', minLength: 1 },
             institutionName: { type: 'string' },
-            slug: { type: 'string' },
+            slug: { type: 'string', maxLength: 63 },
             branchName: { type: 'string' },
             phone: { type: 'string' },
             timezone: { type: 'string' },
             language: { type: 'string' },
-            settingsJson: { type: 'object' }
+            settingsJson: tenantSettingsSchema
           }
         }
       }
@@ -255,10 +250,10 @@ async function publicRoutes(fastify, options) {
           const user = result.getValue();
 
           const name = request.body.institutionName?.trim() || `${user.name}'s Workspace`;
-          const requestedSlug = request.body.slug && slugify(request.body.slug);
+          const requestedSlug = request.body.slug && TenantSlug.normalize(request.body.slug);
           const suffix = user.id.replace(/-/g, '').slice(0, 6);
-          const generatedSlug = slugify(name).slice(0, 56).replace(/-$/, '') || 'workspace';
-          const slug = requestedSlug?.length >= 3 ? requestedSlug : `${generatedSlug}-${suffix}`;
+          const generatedSlug = TenantSlug.fromName(name).slice(0, 56).replace(/-$/, '') || 'workspace';
+          const slug = requestedSlug || `${generatedSlug}-${suffix}`;
           const tenantResult = await container.resolve('CreateTenantUseCase').execute({
             name,
             slug,
@@ -603,6 +598,7 @@ async function publicRoutes(fastify, options) {
       }
 
       const settings = tenant.settingsJson || {};
+      const branding = { ...settings, ...settings.branding };
       return reply.status(200).send({
         success: true,
         tenant: {
@@ -611,17 +607,13 @@ async function publicRoutes(fastify, options) {
           slug: tenant.slug?.value || tenant.slug,
           status: tenant.status,
           branding: {
-            tagline: settings.tagline || 'Excellence in Online Education',
-            description: settings.description || 'Explore industry-leading courses and certifications designed by our expert faculty.',
-            primaryColor: settings.primaryColor || '#6366f1',
-            accentColor: settings.accentColor || '#10b981',
-            logoUrl: settings.logoUrl || null,
-            bannerUrl: settings.bannerUrl || null,
-            socialProof: settings.socialProof || {
-              studentsCount: '10,000+',
-              coursesCount: '25+',
-              completionRate: '94%'
-            }
+            tagline: branding.tagline || 'Excellence in Online Education',
+            description: branding.description || '',
+            primaryColor: branding.primaryColor || '#6366f1',
+            accentColor: branding.accentColor || '#10b981',
+            logoUrl: branding.logoUrl || null,
+            bannerUrl: branding.bannerUrl || null,
+            socialProof: branding.socialProof || null
           }
         }
       });
@@ -665,7 +657,7 @@ async function publicRoutes(fastify, options) {
             id: c.id,
             title: c.title,
             code: c.code?.value || c.code,
-            slug: c.slug || slugify(c.title),
+            slug: c.slug || Course.slugify(c.title),
             shortDescription: c.shortDescription || '',
             description: c.description || '',
             level: c.level || 'ALL_LEVELS',
@@ -713,10 +705,9 @@ async function publicRoutes(fastify, options) {
       }
 
       const courseRepo = container.resolve('CourseRepository');
-      let course = await courseRepo.findById(courseId);
-      if (!course) {
-        course = await courseRepo.findByCode(tenant.id, courseId);
-      }
+      const course = isUuid(courseId)
+        ? await courseRepo.findById(courseId)
+        : await courseRepo.findPublicByCodeOrSlug(courseId, tenant.id);
 
       if (!isPublishedPublicCourse(course) || course.tenantId !== tenant.id) {
         return reply.status(404).send({
@@ -754,7 +745,7 @@ async function publicRoutes(fastify, options) {
           id: course.id,
           title: course.title,
           code: course.code?.value || course.code,
-          slug: course.slug || slugify(course.title),
+          slug: course.slug || Course.slugify(course.title),
           shortDescription: course.shortDescription || '',
           description: course.description || '',
           level: course.level || 'ALL_LEVELS',
@@ -893,7 +884,7 @@ async function publicRoutes(fastify, options) {
             tenantId: course.tenantId,
             title: course.title,
             code: course.code.value,
-            slug: course.slug || slugify(course.title),
+            slug: course.slug || Course.slugify(course.title),
             shortDescription: course.shortDescription || '',
             description: course.description || '',
             thumbnailUrl: course.thumbnailUrl || null,
@@ -973,7 +964,7 @@ async function publicRoutes(fastify, options) {
             tenantId: course.tenantId,
             title: course.title,
             code: course.code?.value || course.code,
-            slug: course.slug || slugify(course.title),
+            slug: course.slug || Course.slugify(course.title),
             shortDescription: course.shortDescription || '',
             description: course.description || '',
             thumbnailUrl: course.thumbnailUrl || null,
@@ -999,7 +990,7 @@ async function publicRoutes(fastify, options) {
         request.log.error(`Public course detail error: ${err.message}`);
         return reply.status(500).send({
           success: false,
-          error: err.message
+          error: 'Could not load the course.'
         });
       }
     }

@@ -994,23 +994,23 @@ Roadmap checkmarks indicate implemented fixes. Staging verification and remainin
 | `UI-05` | Auth and proxy share hostname detection. Apex and preview hosts keep normal workspace selection. Tenant hosts route dashboard and sign-in to the shared app, and the access-restricted screen imports its lock icon. | Verify the signed-in flow on apex and tenant hosts in a browser. |
 | `UI-06` | Login accepts same-origin paths and falls back to the dashboard for other destinations. Auto-enrollment uses the authenticated student and reports success only after the API confirms it. | — |
 | `UI-07` | Quiz and assignment forms mount only while their modals are open, with fresh state for the selected assessment. A local Chrome smoke test opened, closed, and reopened both builders. | — |
-| `UI-08` | Submission receipts import the PDF link's eye icon and notify completion once per loaded passing receipt. A local Chrome smoke test verified receipt rendering and cleared it when switching assignments. | PDF storage and download persistence remain under `UI-09` and `BE-18`. |
+| `UI-08` | Submission receipts import the PDF link's eye icon and notify completion once per loaded passing receipt. A local Chrome smoke test verified receipt rendering and cleared it when switching assignments. | Verify assignment PDF downloads in a signed-in staging browser. |
 | `BE-06` | Media assets, quiz submissions, batches, organizations and organization memberships use the API's database client. | Verify batch, organization and membership persistence on staging PostgreSQL. |
 | `BE-08` | Forgot-password always returns a generic acknowledgment for valid addresses. The worker sends one email using validated `APP_URL`, and new links carry the token in a fragment. The browser verifies it in a POST body, and API logs omit URL query strings. | Set the same public HTTPS `APP_URL` on the API and worker and verify delivery in staging. |
-| `BE-17` | Jobs with a missing source now fail instead of publishing synthetic content. | Worker stalled-job recovery remains open. |
+| `BE-17` | Jobs with a missing source now fail instead of publishing synthetic content. | Verify recovery across multiple workers in staging. |
 | `UI-03` / `BE-13` | Students submit selected option IDs. The API grades against the stored quiz, records the result and completes the lesson after a passing score. Course module responses omit answer keys and rationales for students. Both legacy and multi-question quizzes are supported. Lesson edits preserve the stored quiz. | Verify with staging PostgreSQL and both student views in a browser. Historical scores and completions still need review. |
 | `UI-02` / `UI-17` | Course prices use integer USD cents. Guest enrollment sends activation links for new accounts, and signed-in users enroll with their verified identity. Only published public courses explicitly priced at zero accept self-enrollment. Paid checkout is disabled for this release. | Verify delivery and cross-workspace enrollment in staging. |
 | `BE-09` | The global catalog filters by course visibility, publication status, and active tenant in PostgreSQL. List requests have bounded page sizes. Course detail and self-enrollment enforce the same eligibility rules. | Verify the catalog and eligibility rules against the staging dataset. |
 | `UI-14` | The server starts or resumes quiz attempts, enforces deadlines and attempt limits, and counts expired attempts and historical submissions. Submission, grading and passing lesson completion persist together. | Verify PostgreSQL concurrency and the countdown in both student views. |
-| `BE-19` / `UI-20` | Course settings save through scoped API routes. Staff can publish draft courses, and enrollment batch changes require a batch belonging to the course. | Slug normalization and the remaining optimistic UI changes are open. |
-| `UI-19` / `UI-22` | Batch requests use the selected course and tenant. The dashboard verifies enrollment against the API before showing a confirmation badge. | LMS player synchronization and other course detail issues are open. |
-| `BE-07` / `BE-11` | The API requires a configured JWT secret outside tests and accepts bcrypt hashes. Login, refresh, and role queries check applicable account and tenant status. Refresh rotation, registrations, tenant provisioning, and outbox dispatch use database transactions. Lesson completion serializes concurrent writes for each student and lesson. | Legacy password hashes need password recovery. Reconcile historical progress duplicates before adding a database uniqueness constraint. |
+| `BE-19` / `UI-20` | Course settings save through scoped API routes. Staff can publish draft courses, and enrollment batch changes require a batch belonging to the course. | Verify curriculum editing and reordering in staging. |
+| `UI-19` / `UI-22` | Batch requests use the selected course and tenant. The dashboard verifies enrollment against the API before showing a confirmation badge. | Verify both LMS routes share progress in staging. |
+| `BE-07` / `BE-11` | The API requires a configured JWT secret outside tests and accepts bcrypt hashes. Login, refresh, and role queries check applicable account and tenant status. Refresh rotation, registrations, tenant provisioning, and outbox dispatch use database transactions. Lesson completion serializes concurrent writes for each student and lesson. | Legacy password hashes need password recovery. Apply the migration that archives historical progress duplicates and adds the uniqueness constraint. |
 | `UI-12` / `UI-13` | Edge redirects preserve dashboard paths and query strings, including dotted paths. Tenant storefront rewrites check the request host. Activation refreshes the shared session, and registration waits for a confirmed slug and API success. | Verify routing on the staging apex and tenant domains. |
 | `BE-10` | Helmet adds response headers. Authentication and guest enrollment have IP-based rate limits. General API bodies are limited to 1 MiB, with a separate media upload limit. | Set `API_TRUSTED_PROXIES` to the trusted proxy addresses if the API sits behind a proxy. Rate limits are per API instance. |
-| `UI-09` | Document and receipt links and tenant logos validate URL schemes. Document and grading iframes use restrictive sandboxes. PDF selection checks both MIME type and filename. | Persist assignment uploads and grades, and verify sandboxed PDF previews in a browser. |
-| `BE-15` / `BE-16` | Password changes revoke refresh sessions. Activation requires eight characters. Email templates escape interpolated HTML, and PostgreSQL clients verify TLS certificates. | Add settings validation and verify TLS against staging. Previously issued access tokens expire on their normal schedule. |
+| `UI-09` | Document and receipt links and tenant logos validate URL schemes. Document and grading iframes use restrictive sandboxes. PDF selection checks both MIME type and filename. | PDFs, versions, rubrics, and grades persist through the API. Verify downloads and sandboxed previews in staging. |
+| `BE-15` / `BE-16` | Password changes revoke refresh sessions. Activation requires eight characters. Email templates escape interpolated HTML, and PostgreSQL clients verify TLS certificates. | Tenant settings are validated on creation and update. Verify TLS against staging. Previously issued access tokens expire on their normal schedule. |
 
-Local API and domain tests passed, and the web production build passed with Webpack. Both provisioning scripts ran twice against disposable PostgreSQL. The database checks covered course publication and filtering, enrollment, quiz expiry and replay, batch and organization persistence, refresh rotation, outbox dispatch, registration rollback, and rate limits. Apply the additive schema changes before deploying the API. Staging PostgreSQL, email delivery and private R2 playback still need end-to-end verification.
+47 of the 48 roadmap items have repository fixes. The private R2 rollout and staging verification remain open. Local checks cover PostgreSQL migrations, archived progress, authorization, assignment uploads and grades, quiz and enrollment progress, and worker lease recovery. Apply the migrations before starting the updated API and worker. Use the [private media rollout procedure](deployment_and_devops.md#private-media-rollout) for staging checks and the legacy media cutover.
 
 ### P0 — Immediate Release Blockers (Critical Security, Data Corruption, & Fatal Crashes)
 
@@ -1049,41 +1049,41 @@ Local API and domain tests passed, and the web production build passed with Webp
    - [x] Register Helmet and apply authentication and guest enrollment rate limits. Cap general API bodies at 1 MiB.
 3. **Fix Public Catalog Filtering, Edge Proxy, Cookie/CSRF & Refresh Races (`BE-09`, `UI-10`, `UI-11`, `UI-12`, `UI-13`)**:
    - [x] Restrict public listings and self-enrollment to published public courses in active tenants, and paginate the global catalog in SQL.
-   - Proxy `/api/*` via Next.js or configure shared parent cookie `Domain` + `SameSite=Lax`; route all mutations through a unified CSRF/credentials helper; add a singleton `refreshInFlightPromise` in `ApiClient`.
+   - [x] Proxy browser API requests through Next.js and use the shared cookie and CSRF helper for mutations. Share a single refresh request across retrying calls.
    - [x] Synchronize the authenticated session after activation and handle signup failures in the registration UI.
    - [x] Fix dotted dashboard paths, tenant host validation, redirect query strings and slug availability errors.
 4. **Sanitize External URLs, Iframes, & PDF Validation (`UI-09`)**:
    - [x] Validate document and logo URLs, sandbox iframes, and enforce PDF MIME type and extension.
-   - Persist assignment files through backend storage.
+   - [x] Store assignment PDFs privately and authorize downloads for the enrolled submitter and course graders.
 
 ### P2 — Data Integrity, Schema Parity, Assessment Persistence, & UI Stability
 
 1. **Implement Real DB Transactions & Atomic Concurrency (`BE-11`)**:
    - [x] Rotate refresh sessions atomically.
    - [x] Provision registrations and workspaces in transactions. Enqueue jobs and mark outbox events dispatched in the same transaction. Serialize student progress writes.
-   - Reconcile historical duplicate progress rows and enforce a database uniqueness constraint.
+   - [x] Archive duplicate progress rows and enforce one record per student and lesson through a versioned migration.
 2. **Resolve Schema Drift, `LessonModule` Quiz Wipe, & Publish Lifecycle (`BE-13`, `BE-14`, `BE-18`, `BE-19`)**:
    - [x] Preserve quiz configuration when reloading and editing lesson modules.
    - [x] Preserve lesson module HLS URLs and preview flags.
-   - [ ] Move provisioning to versioned Drizzle SQL migrations, update enrollment progress on completion, and persist Type B submissions and grades.
+   - [x] Run versioned PostgreSQL migrations with a Drizzle-format journal, update enrollment progress after completion, and persist Type B submissions and grades.
    - [x] Add scoped course settings and publishing routes and validate batch ownership when creating or updating enrollments.
-   - Normalize slugs consistently and apply UUID validation and safe errors to the remaining routes (`BE-14`).
+   - [x] Normalize slugs consistently, validate UUIDs on the affected routes, and omit internal errors from HTTP 5xx responses.
 3. **Fix Media Upload Constraints, Worker Resilience, TLS, & Session Hygiene (`BE-12`, `BE-15`, `BE-16`, `BE-17`)**:
-   - Enforce `MimeType` allowlist + R2 `PutObjectCommand` `ContentType`/size constraints, clean up temp upload files, and eliminate hardcoded `localhost:3001` URLs (`BE-12`, `UI-18`).
+   - [x] Enforce media MIME and size limits, sign R2 PUT headers, verify uploaded metadata, and reconcile failed uploads. Use the configured API origin for playback.
    - [x] Align activation password validation to eight characters.
    - [x] Revoke refresh sessions on password change, escape email HTML and verify PostgreSQL TLS certificates.
-   - Validate tenant settings and add a stalled-job reaper.
+   - [x] Validate tenant settings and recover stalled queue jobs using renewable leases and attempt-scoped acknowledgments.
    - [x] Fail missing-source transcodes instead of marking synthetic output as ready.
 4. **Fix Cross-Layer Schemas & UI Component Bugs (`UI-14`–`UI-23`)**:
    - [x] Format course prices consistently, load batches for the selected course, use the server quiz timer and verify enrollment badges against the API.
-   - Align storefront branding fields, finish splitting `API_ORIGIN` from `/api/v1`, fix the rubric and grading data, handle remaining optimistic course edits, fix media player lifecycle issues, synchronize LMS views, and scope the command palette cache.
+   - [x] Use saved storefront branding and assignment rubrics. Apply curriculum changes after API success, scope playback and upload effects, use server progress in both LMS views, and scope command palette results and actions to the active workspace.
 
 ### P3 — Cleanup, UX Polish, & Technical Hygiene
 
-- Scope `apple-cards-carousel.tsx` Escape/overflow effects to `open === true` and use `gsap.context()` in `parallax-scrolling.tsx` (`UI-24`).
-- Replace landing template demo pricing (`Pricing5Demo`) and synthetic dashboard widgets (`UI-25`).
-- Fix or remove `/docs` link, unify client/server password complexity rules, fix direct `/org/[slug]` links (`UI-26`), remove hardcoded developer emails (`UI-27`), and delete dead legacy mock files (`AuthProvider.jsx`, `services/api.js`, `multi-step-loader-demo.tsx`, Express `routes/index.js`, `middleware/index.js`).
-- Remove `ALLOW_DEV_AUTH_BYPASS = 'true'` reliance in API integration test suites so automated tests exercise real RBAC, tenant scoping, and PostgreSQL persistence.
+- [x] Scope carousel Escape and scroll lock to an open dialog and revert only the component’s GSAP effects.
+- [x] Remove placeholder pricing and synthetic dashboard widgets. Keep links to published courses and workspace registration.
+- [x] Remove the broken docs link, align password guidance and direct storefront links, and remove developer email fixtures and unused legacy mocks.
+- [x] Run API integration tests with real JWTs, seeded roles, tenant scoping, and isolated PostgreSQL. Keep external storage and mail mocked in tests.
 
 ---
 

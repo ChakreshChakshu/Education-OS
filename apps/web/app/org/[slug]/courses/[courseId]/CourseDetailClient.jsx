@@ -28,7 +28,7 @@ export default function CourseDetailClient({ course, tenant }) {
       {/* Back button */}
       <div>
         <Link
-          href={`/`}
+          href={`/org/${tenant.slug}`}
           className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-400 hover:text-white transition-colors"
         >
           <ArrowLeft size={14} weight="bold" />

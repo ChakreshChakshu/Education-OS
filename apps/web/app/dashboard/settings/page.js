@@ -1007,26 +1007,6 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              {/* Documentation links */}
-              <div className="p-4 rounded-xl border border-border bg-card flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-bold text-foreground">Architecture Reference Documentation</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    Read complete Clean Architecture, DDD bounded contexts, and API reference guides.
-                  </p>
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  asChild
-                  className="font-bold text-xs gap-1.5 cursor-pointer shrink-0"
-                >
-                  <a href="/docs" target="_blank" rel="noreferrer">
-                    <span>Architecture Docs</span>
-                    <ArrowSquareOut size={14} />
-                  </a>
-                </Button>
-              </div>
             </CardContent>
           </Card>
         </TabsContent>

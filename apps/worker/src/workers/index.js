@@ -6,6 +6,8 @@ class WorkerPool {
     this.queues = options.queues || ['default', 'video', 'email', 'billing'];
     this.concurrency = options.concurrency || 3;
     this.pollIntervalMs = options.pollIntervalMs || 1000;
+    this.leaseSeconds = 120;
+    this.recoveryIntervalMs = 30_000;
     this.active = false;
     this.inFlightJobs = new Set();
     this.processedIdempotencyKeys = new Set(); // In-memory LRU/dedup set for duplicate rejection
@@ -28,7 +30,17 @@ class WorkerPool {
   }
 
   async poll() {
+    let recoverAt = 0;
     while (this.active) {
+      if (Date.now() >= recoverAt) {
+        recoverAt = Date.now() + this.recoveryIntervalMs;
+        try {
+          const recovered = await this.queue.reapStalled(this.leaseSeconds);
+          if (recovered) console.warn(`[WorkerPool] Recovered ${recovered} expired leases`);
+        } catch (error) {
+          console.error('[WorkerPool] Could not recover stalled jobs:', error.message);
+        }
+      }
       let foundJob = false;
 
       for (const queueName of this.queues) {
@@ -42,14 +54,17 @@ class WorkerPool {
           const availableSlots = this.concurrency - this.inFlightJobs.size;
           if (availableSlots <= 0) break;
 
-          const jobs = await this.queue.dequeue(queueName, availableSlots);
+          const jobs = await this.queue.dequeue(queueName, availableSlots, this.leaseSeconds);
           if (jobs && jobs.length > 0) {
             foundJob = true;
             for (const job of jobs) {
-              this.inFlightJobs.add(job.id);
+              const execution = `${job.id}:${job.attempts}`;
+              this.inFlightJobs.add(execution);
               // Run job without blocking polling loop
-              this.executeJob(job).finally(() => {
-                this.inFlightJobs.delete(job.id);
+              this.executeJob(job).catch((error) => {
+                console.error('[WorkerPool] Could not finish a job:', error.message);
+              }).finally(() => {
+                this.inFlightJobs.delete(execution);
               });
             }
           }
@@ -74,7 +89,7 @@ class WorkerPool {
     if (idempotencyKey) {
       if (this.processedIdempotencyKeys.has(idempotencyKey)) {
         console.warn(`[WorkerPool] Idempotent skip: Key '${idempotencyKey}' already processed. Acknowledging duplicate job ${id}.`);
-        await this.queue.ack(id);
+        await this.queue.ack(id, attempts);
         return;
       }
     }
@@ -83,13 +98,19 @@ class WorkerPool {
     if (!processor) {
       const errMsg = `No processor registered for job '${jobName}'`;
       console.error(`[WorkerPool] ${errMsg}`);
-      await this.queue.moveToDeadLetter(id, errMsg);
+      await this.queue.moveToDeadLetter(id, errMsg, attempts);
       return;
     }
 
+    const heartbeat = setInterval(() => {
+      this.queue.renewLease(id, attempts, this.leaseSeconds).then((renewed) => {
+        if (!renewed) clearInterval(heartbeat);
+      }).catch((err) => console.error('[WorkerPool] Could not renew job lease:', err.message));
+    }, this.recoveryIntervalMs);
+    heartbeat.unref();
     try {
       await processor(payload, job);
-      await this.queue.ack(id);
+      if (!(await this.queue.ack(id, attempts))) return;
 
       if (idempotencyKey) {
         this.processedIdempotencyKeys.add(idempotencyKey);
@@ -103,12 +124,15 @@ class WorkerPool {
       console.log(`[WorkerPool] Completed job '${jobName}' (${id}) successfully`);
     } catch (err) {
       console.error(`[WorkerPool] Failed job '${jobName}' (${id}):`, err.message);
-      const retryResult = await this.queue.retry(id, err);
-      if (retryResult && retryResult.status === 'DEAD_LETTER') {
+      const retryResult = await this.queue.retry(id, err, null, attempts);
+      if (!retryResult) return;
+      if (retryResult.status === 'DEAD_LETTER') {
         console.error(`[WorkerPool] 💀 Job '${jobName}' (${id}) EXHAUSTED max attempts (${maxAttempts}) -> Moved to DEAD_LETTER queue`);
       } else {
         console.warn(`[WorkerPool] Scheduled retry for job '${jobName}' (${id}) after backoff delay`);
       }
+    } finally {
+      clearInterval(heartbeat);
     }
   }
 }

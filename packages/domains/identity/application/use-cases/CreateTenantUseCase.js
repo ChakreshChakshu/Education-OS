@@ -22,6 +22,8 @@ class CreateTenantUseCase {
       return Result.fail(slugVoResult.error);
     }
     const slugVo = slugVoResult.getValue();
+    if (slugVo.value.length > 63) return Result.fail('Workspace subdomain must be at most 63 characters.');
+
 
     const existingTenant = await this.tenantRepository.findBySlug(slugVo.value);
     if (existingTenant) {

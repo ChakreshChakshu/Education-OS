@@ -1,3 +1,4 @@
+const { refreshEnrollmentProgress } = require('./DrizzleEnrollmentRepository');
 const { randomUUID } = require('node:crypto');
 const { BaseRepository } = require('./BaseRepository');
 const { quizSubmissionsTable } = require('../schema/learning.schema');
@@ -121,6 +122,7 @@ class DrizzleQuizSubmissionRepository extends BaseRepository {
          SELECT id FROM completed`,
         [id, studentUserId, lessonModuleId, JSON.stringify(receipt), score, passed, batchId || null, randomUUID()]
       );
+      if (rows.length > 0 && passed) await refreshEnrollmentProgress(client, studentUserId, lessonModuleId);
       return rows.length > 0;
     });
   }

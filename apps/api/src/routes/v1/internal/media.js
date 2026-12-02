@@ -1,67 +1,85 @@
 const { hlsUrl, uploadUrl } = require('../../mediaAccess');
 const crypto = require('crypto');
+const { mediaDomain } = require('../../../bootstrap/domain-bridge');
+const { MimeType } = mediaDomain.domain;
+const MEDIA_BODY_LIMIT = 100 * 1024 * 1024;
 const { authorize } = require('../../../middleware/authorize');
 const { requireTenant, isUuid, getUserId, isDevAuthBypassEnabled } = require('../../../middleware/tenantScope');
 
 async function mediaRoutes(fastify, options) {
   const container = options.container;
 
-  fastify.post('/upload', { bodyLimit: 100 * 1024 * 1024, preHandler: authorize('media.upload') }, async (request, reply) => {
+  fastify.post('/upload', { bodyLimit: MEDIA_BODY_LIMIT, preHandler: authorize('media.upload') }, async (request, reply) => {
     if (!requireTenant(request, reply)) {
       return;
     }
     const { filename, fileData, mimeType } = request.body || {};
 
-    if (!filename || !fileData) {
-      return reply.status(400).send({ success: false, error: 'Missing filename or fileData payload' });
+    if (typeof filename !== 'string' || !filename.trim() || filename.length > 200 || typeof fileData !== 'string') {
+      return reply.code(400).send({ success: false, error: 'A valid filename and file payload are required.' });
     }
 
-    const safeFilename = `${Date.now()}_${filename.replace(/[^a-zA-Z0-9.-]/g, '_')}`;
-
-    const base64Data = fileData.replace(/^data:.*;base64,/, '');
-    const buffer = Buffer.from(base64Data, 'base64');
-
-    const isVideo = (mimeType && mimeType.startsWith('video/')) || /\.(mp4|mov|avi|mkv|webm)$/i.test(filename);
+    const base64Data = fileData.replace(/^data:[^;,]*;base64,/, '');
+    if (!base64Data.length || base64Data.length % 4 !== 0 || !/^[a-zA-Z0-9+/]+={0,2}$/.test(base64Data)) {
+      return reply.code(400).send({ success: false, error: 'Invalid media payload.' });
+    }
+    const mime = MimeType.create(mimeType);
+    if (mime.isFailure) return reply.code(415).send({ success: false, error: 'Unsupported media type.' });
+    const { isVideo, value: effectiveMimeType } = mime.getValue();
     const mediaAssetId = crypto.randomUUID();
-    const effectiveMimeType = mimeType || (isVideo ? 'video/mp4' : 'application/octet-stream');
+    const safeFilename = `${Date.now()}_${filename.replace(/[^a-zA-Z0-9.-]/g, '_')}`;
+    const buffer = Buffer.from(base64Data, 'base64');
 
     const storageKey = `private/${mediaAssetId}/${safeFilename}`;
     const storageProvider = container.resolve('PrivateStorageProvider');
     await storageProvider.upload(storageKey, buffer, effectiveMimeType);
     const fileUrl = uploadUrl(storageKey);
 
-    const tenantId = request.tenantId || crypto.randomUUID();
+    const tenantId = request.tenantId;
 
     const dbClient = container.resolve('DatabaseClient');
-    await dbClient.query(`
-      INSERT INTO media_assets (id, tenant_id, filename, mime_type, size_bytes, storage_key, storage_url, status, created_at, updated_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
-      ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, storage_url = EXCLUDED.storage_url, updated_at = NOW()
-    `, [
-      mediaAssetId,
-      tenantId,
-      safeFilename,
-      effectiveMimeType,
-      buffer.length,
-      storageKey,
-      fileUrl,
-      isVideo ? 'ENCODING' : 'READY'
-    ]);
-
-    if (isVideo) {
-      const outboxRepo = container.resolve('OutboxRepository');
-      await outboxRepo.create({
-        eventName: 'MediaUploaded',
-        aggregateType: 'MediaAsset',
-        aggregateId: mediaAssetId,
-        payload: {
+    try {
+      await dbClient.transaction(async (client) => {
+        await client.query(`
+          INSERT INTO media_assets (id, tenant_id, filename, mime_type, size_bytes, storage_key, storage_url, status, created_at, updated_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
+          ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, storage_url = EXCLUDED.storage_url, updated_at = NOW()
+        `, [
           mediaAssetId,
-          filename: safeFilename,
+          tenantId,
+          safeFilename,
+          effectiveMimeType,
+          buffer.length,
           storageKey,
-          tenantId
+          fileUrl,
+          isVideo ? 'ENCODING' : 'READY'
+        ]);
+
+        if (isVideo) {
+          const outboxRepo = container.resolve('OutboxRepository');
+          await outboxRepo.create({
+            eventName: 'MediaUploaded',
+            aggregateType: 'MediaAsset',
+            aggregateId: mediaAssetId,
+            payload: {
+              mediaAssetId,
+              filename: safeFilename,
+              storageKey,
+              tenantId
+            }
+          });
+          request.log.info(`[MediaUpload] Created mediaAsset ${mediaAssetId} and published MediaUploaded outbox event`);
         }
       });
-      request.log.info(`[MediaUpload] Created mediaAsset ${mediaAssetId} and published MediaUploaded outbox event`);
+    } catch (error) {
+      request.log.error({ err: error }, 'Could not save uploaded media');
+      try {
+        const { rows } = await dbClient.query('SELECT id FROM media_assets WHERE id = $1', [mediaAssetId]);
+        if (!rows.length) await storageProvider.delete(storageKey);
+      } catch (cleanupError) {
+        request.log.error({ err: cleanupError, mediaAssetId }, 'Could not reconcile uploaded media');
+      }
+      return reply.code(503).send({ success: false, error: 'Could not save the media upload.' });
     }
 
     return reply.status(201).send({
@@ -72,7 +90,7 @@ async function mediaRoutes(fastify, options) {
         url: fileUrl,
         hlsUrl: isVideo ? hlsUrl(mediaAssetId) : null,
         status: isVideo ? 'ENCODING' : 'READY',
-        mimeType: mimeType || 'application/octet-stream'
+        mimeType: effectiveMimeType
       }
     });
   });
@@ -121,9 +139,9 @@ async function mediaRoutes(fastify, options) {
           required: ['filename', 'mimeType', 'sizeBytes'],
           properties: {
             tenantId: { type: 'string' },
-            filename: { type: 'string', minLength: 1 },
+            filename: { type: 'string', minLength: 1, maxLength: 200 },
             mimeType: { type: 'string', minLength: 3 },
-            sizeBytes: { type: 'number', minimum: 1 }
+            sizeBytes: { type: 'integer', minimum: 1, maximum: 500 * 1024 * 1024 }
           }
         }
       }
@@ -161,36 +179,33 @@ async function mediaRoutes(fastify, options) {
     if (!isUuid(mediaAssetId) || (moduleId != null && !isUuid(moduleId))) {
       return reply.status(400).send({ success: false, error: 'Invalid media asset or module ID' });
     }
-    const useCase = container.resolve('ConfirmMediaUploadUseCase');
-    const result = await useCase.execute({ mediaAssetId, tenantId: request.tenantId });
-
-    if (result.isFailure) {
-      return reply.status(400).send({
-        success: false,
-        error: result.error
-      });
-    }
-
-    const media = result.getValue();
-    if (media.status === 'ENCODING') {
-      const outboxRepo = container.resolve('OutboxRepository');
-      await outboxRepo.create({
-        eventName: 'MediaUploaded',
-        aggregateType: 'MediaAsset',
-        aggregateId: media.id,
-        payload: {
-          mediaAssetId: media.id,
-          filename: media.filename,
-          storageKey: media.storageKey,
-          tenantId: media.tenantId,
-          moduleId: moduleId || null
-        }
-      });
-    }
+    const db = container.resolve('DatabaseClient');
+    const result = await db.transaction(async (client) => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [mediaAssetId]);
+      const confirmation = await container.resolve('ConfirmMediaUploadUseCase').execute({ mediaAssetId, tenantId: request.tenantId });
+      if (confirmation.isFailure) return confirmation;
+      const media = confirmation.getValue();
+      if (media.status === 'ENCODING' && media.newlyConfirmed) {
+        await container.resolve('OutboxRepository').create({
+          eventName: 'MediaUploaded',
+          aggregateType: 'MediaAsset',
+          aggregateId: media.id,
+          payload: {
+            mediaAssetId: media.id,
+            filename: media.filename,
+            storageKey: media.storageKey,
+            tenantId: media.tenantId,
+            moduleId: moduleId || null
+          }
+        });
+      }
+      return confirmation;
+    });
+    if (result.isFailure) return reply.code(400).send({ success: false, error: result.error });
 
     return reply.status(200).send({
       success: true,
-      data: media
+      data: result.getValue()
     });
   });
 }

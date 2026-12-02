@@ -1,3 +1,4 @@
+const { refreshEnrollmentProgress } = require('./repositories/DrizzleEnrollmentRepository');
 const { DatabaseClient } = require('./client');
 const schema = require('./schema');
 const { runMigrations } = require('./migrations');
@@ -37,6 +38,7 @@ class DatabaseProvider {
 }
 
 module.exports = {
+  refreshEnrollmentProgress,
   DatabaseProvider,
   DatabaseClient,
   schema,

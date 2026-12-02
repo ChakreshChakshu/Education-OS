@@ -169,7 +169,8 @@ class DrizzleCourseRepository extends BaseRepository {
     };
   }
 
-  async findPublicByCodeOrSlug(key) {
+  async findPublicByCodeOrSlug(key, tenantId = null) {
+    const { Course } = require('../domain-academics-bridge');
     const { rows } = await this.db.query(
       `SELECT c.*,
          (SELECT '/uploads/' || m.storage_key FROM media_assets m
@@ -177,9 +178,11 @@ class DrizzleCourseRepository extends BaseRepository {
        FROM courses c
        JOIN tenants t ON t.id = c.tenant_id AND t.status = 'ACTIVE' AND t.deleted_at IS NULL
        WHERE c.deleted_at IS NULL AND c.visibility = 'PUBLIC' AND c.status IN ('PUBLISHED', 'ACTIVE')
-         AND (c.slug = $1 OR upper(c.code) = upper($1))
+         AND ($2::uuid IS NULL OR c.tenant_id = $2)
+         AND (lower(c.slug) = lower($1) OR upper(c.code) = upper($1)
+           OR trim(both '-' from regexp_replace(lower(COALESCE(c.slug, c.title)), '[^a-z0-9]+', '-', 'g')) = $3)
        ORDER BY c.created_at DESC, c.id ASC LIMIT 1`,
-      [key]
+      [key, tenantId, Course.slugify(key)]
     );
     return DrizzleCourseRepository.toDomain(rows[0]);
   }

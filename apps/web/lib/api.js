@@ -1,5 +1,6 @@
-const configuredApi = process.env.API_ORIGIN || process.env.NEXT_PUBLIC_API_URL;
-const apiOrigin = configuredApi?.startsWith('http') ? new URL(configuredApi).origin : 'http://localhost:3001';
+import { resolveApiOrigin } from './api-origin.mjs';
+
+const apiOrigin = resolveApiOrigin(process.env.API_ORIGIN, process.env.NEXT_PUBLIC_API_URL);
 const API_BASE_URL = typeof window === 'undefined' ? `${apiOrigin}/api/v1` : '/api/v1';
 
 // Reads the non-httpOnly csrf_token cookie the API sets on login/refresh. It's
@@ -13,10 +14,7 @@ function readCsrfCookie() {
 
 class ApiClient {
   static getHeaders(extraHeaders = {}, { mutating = false } = {}) {
-    const headers = {
-      'Content-Type': 'application/json',
-      ...extraHeaders
-    };
+    const headers = { ...extraHeaders };
     if (typeof window !== 'undefined') {
       if (!Object.hasOwn(headers, 'x-tenant-id')) {
         const tenantId = localStorage.getItem('eos_tenant_id');
@@ -39,10 +37,9 @@ class ApiClient {
 
   static _tryRefreshAccessToken() {
     if (!this._refreshInFlight) {
-      this._refreshInFlight = fetch(`${API_BASE_URL}/public/auth/refresh`, {
+      this._refreshInFlight = this._authorizedFetch(`${API_BASE_URL}/public/auth/refresh`, {
         method: 'POST',
-        credentials: 'include',
-        headers: this.getHeaders({}, { mutating: true }),
+        retryOnUnauthorized: false,
         body: JSON.stringify({})
       }).then((response) => response.ok, () => false).finally(() => {
         this._refreshInFlight = null;
@@ -53,9 +50,13 @@ class ApiClient {
 
   // Shared fetch wrapper for authenticated internal routes: sends cookies, attaches
   // the CSRF header on mutations, and retries once after a silent refresh on a 401.
-  static async _authorizedFetch(url, { tenantId, ...options } = {}) {
-    const mutating = Boolean(options.method) && options.method !== 'GET';
-    const extraHeaders = tenantId ? { ...options.headers, 'x-tenant-id': tenantId } : options.headers;
+  static async _authorizedFetch(url, { tenantId, retryOnUnauthorized = true, ...options } = {}) {
+    const mutating = !['GET', 'HEAD', 'OPTIONS'].includes((options.method || 'GET').toUpperCase());
+    const extraHeaders = {
+      ...(typeof options.body === 'string' ? { 'Content-Type': 'application/json' } : {}),
+      ...options.headers,
+      ...(tenantId ? { 'x-tenant-id': tenantId } : {})
+    };
     const build = () => ({
       ...options,
       credentials: 'include',
@@ -64,7 +65,7 @@ class ApiClient {
 
     let res = await fetch(url, build());
 
-    if (res.status === 401) {
+    if (retryOnUnauthorized && res.status === 401) {
       const refreshed = await this._tryRefreshAccessToken();
       if (refreshed) {
         res = await fetch(url, build());
@@ -98,10 +99,9 @@ class ApiClient {
 
   static async registerUser(payload) {
     try {
-      const res = await fetch(`${API_BASE_URL}/public/auth/register`, {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/public/auth/register`, {
         method: 'POST',
-        credentials: 'include',
-        headers: this.getHeaders(),
+        retryOnUnauthorized: false,
         body: JSON.stringify(payload)
       });
       const data = await res.json();
@@ -115,10 +115,9 @@ class ApiClient {
 
   static async loginUser(payload) {
     try {
-      const res = await fetch(`${API_BASE_URL}/public/auth/login`, {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/public/auth/login`, {
         method: 'POST',
-        credentials: 'include',
-        headers: this.getHeaders(),
+        retryOnUnauthorized: false,
         body: JSON.stringify(payload)
       });
       const data = await res.json();
@@ -144,10 +143,9 @@ class ApiClient {
 
   static async logout() {
     try {
-      const res = await fetch(`${API_BASE_URL}/public/auth/logout`, {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/public/auth/logout`, {
         method: 'POST',
-        credentials: 'include',
-        headers: this.getHeaders({}, { mutating: true }),
+        retryOnUnauthorized: false,
         body: JSON.stringify({})
       });
       return await res.json();
@@ -296,6 +294,18 @@ class ApiClient {
     }
   }
 
+  static async reorderCourseModules(courseId, moduleIds) {
+    try {
+      const response = await this._authorizedFetch(`${API_BASE_URL}/internal/academics/courses/${courseId}/modules/order`, {
+        method: 'PATCH',
+        body: JSON.stringify({ moduleIds })
+      });
+      return await response.json();
+    } catch {
+      return { success: false, error: 'Could not save the lesson order.' };
+    }
+  }
+
   static async deleteCourseModule(courseId, moduleId) {
     try {
       const res = await this._authorizedFetch(`${API_BASE_URL}/internal/academics/courses/${courseId}/modules/${moduleId}`, {
@@ -387,6 +397,39 @@ class ApiClient {
       return await res.json();
     } catch {
       return { success: false, error: 'Could not reach the quiz server. Try again.' };
+    }
+  }
+
+  static getAssignmentSubmission(moduleId) {
+    return this._assignmentRequest(`/${encodeURIComponent(moduleId)}/submission`);
+  }
+
+  static uploadAssignment(moduleId, file) {
+    return this._assignmentRequest(`/${encodeURIComponent(moduleId)}/submission?filename=${encodeURIComponent(file.name)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/pdf' },
+      body: file
+    });
+  }
+
+  static getAssignmentSubmissions(courseId, moduleId) {
+    const query = moduleId ? `?moduleId=${encodeURIComponent(moduleId)}` : '';
+    return this._assignmentRequest(`/courses/${encodeURIComponent(courseId)}/submissions${query}`);
+  }
+
+  static gradeAssignment(submissionId, grade) {
+    return this._assignmentRequest(`/submissions/${encodeURIComponent(submissionId)}/grade`, {
+      method: 'PATCH',
+      body: JSON.stringify(grade)
+    });
+  }
+
+  static async _assignmentRequest(path, options) {
+    try {
+      const response = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/assignments${path}`, options);
+      return await response.json();
+    } catch {
+      return { success: false, error: 'Could not reach the assignment service. Try again.' };
     }
   }
 
@@ -667,10 +710,9 @@ class ApiClient {
 
   static async activateAccount({ token, password }) {
     try {
-      const res = await fetch(`${API_BASE_URL}/public/auth/activate`, {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/public/auth/activate`, {
         method: 'POST',
-        credentials: 'include',
-        headers: this.getHeaders({}, { mutating: true }),
+        retryOnUnauthorized: false,
         body: JSON.stringify({ token, password })
       });
       const data = await res.json();
@@ -683,9 +725,9 @@ class ApiClient {
 
   static async forgotPassword(email) {
     try {
-      const res = await fetch(`${API_BASE_URL}/public/auth/forgot-password`, {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/public/auth/forgot-password`, {
         method: 'POST',
-        headers: this.getHeaders({}, { mutating: true }),
+        retryOnUnauthorized: false,
         body: JSON.stringify({ email })
       });
       const data = await res.json();
@@ -698,9 +740,9 @@ class ApiClient {
 
   static async verifyResetToken(token) {
     try {
-      const res = await fetch(`${API_BASE_URL}/public/auth/verify-reset-token`, {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/public/auth/verify-reset-token`, {
         method: 'POST',
-        headers: this.getHeaders({}, { mutating: true }),
+        retryOnUnauthorized: false,
         body: JSON.stringify({ token })
       });
       const data = await res.json();
@@ -713,9 +755,9 @@ class ApiClient {
 
   static async resetPassword({ token, password }) {
     try {
-      const res = await fetch(`${API_BASE_URL}/public/auth/reset-password`, {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/public/auth/reset-password`, {
         method: 'POST',
-        headers: this.getHeaders({}, { mutating: true }),
+        retryOnUnauthorized: false,
         body: JSON.stringify({ token, password })
       });
       const data = await res.json();
@@ -768,9 +810,9 @@ class ApiClient {
 
   static async enrollStorefront(slug, { courseId, email, name }) {
     try {
-      const res = await fetch(`${API_BASE_URL}/public/storefront/${encodeURIComponent(slug)}/enroll`, {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/public/storefront/${encodeURIComponent(slug)}/enroll`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        retryOnUnauthorized: false,
         body: JSON.stringify({ courseId, email, name })
       });
       const data = await res.json();
