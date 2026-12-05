@@ -326,8 +326,14 @@ class ApiClient {
         method: 'POST',
         body: JSON.stringify({ filename, fileData, mimeType })
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Media upload failed');
+      const text = await res.text();
+      let data = {};
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        throw new Error(res.ok ? 'Invalid server response' : `Media upload failed (${res.status})`);
+      }
+      if (!res.ok) throw new Error(data.error || `Media upload failed (${res.status})`);
       return data;
     } catch (err) {
       console.error('API uploadMediaFile Error:', err.message);
@@ -632,7 +638,7 @@ class ApiClient {
         body: JSON.stringify(payload)
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to enroll student');
+      if (!res.ok) throw new Error((data.error && data.error !== 'Bad Request' ? data.error : data.message || data.error) || 'Failed to enroll student');
       return data;
     } catch (err) {
       console.error('API enrollStudent Error:', err.message);
@@ -647,7 +653,7 @@ class ApiClient {
         body: JSON.stringify(payload)
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to update enrollment');
+      if (!res.ok) throw new Error((data.error && data.error !== 'Bad Request' ? data.error : data.message || data.error) || 'Failed to update enrollment');
       return data;
     } catch (err) {
       console.error('API updateEnrollment Error:', err.message);
@@ -666,6 +672,20 @@ class ApiClient {
     } catch (err) {
       console.error('API deleteEnrollment Error:', err.message);
       return { success: false, error: err.message };
+    }
+  }
+
+  static async liveClasses(courseId, { tenantId, path = '', payload, ...options } = {}) {
+    try {
+      const res = await this._authorizedFetch(
+        `${API_BASE_URL}/internal/academics/courses/${encodeURIComponent(courseId)}/live-classes${path}`,
+        { tenantId, cache: 'no-store', ...options, body: payload && JSON.stringify(payload) }
+      );
+      const data = await res.json();
+      if (res.ok) return data;
+      return { success: false, error: data.error || 'Could not complete the live class request.' };
+    } catch {
+      return { success: false, error: 'Could not connect to live classes.' };
     }
   }
 

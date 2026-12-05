@@ -29,6 +29,20 @@
       "when": 1770000000003,
       "tag": "0003_worker_leases",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1770000000004,
+      "tag": "0004_live_classes",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1770000000005,
+      "tag": "0005_google_calendar",
+      "breakpoints": true
     }
   ]
 }

@@ -3,6 +3,7 @@ const { mediaUrlsForCourse } = require('../../mediaAccess');
 const { learningDomain } = require('../../../bootstrap/domain-bridge');
 const { studentQuiz } = learningDomain.application;
 const { requireActiveEnrollment } = require('../courseEnrollment');
+const liveClassRoutes = require('./liveClasses');
 const { queueEnrollmentInvitation, serializeEnrollment } = require('../enrollmentInvitation');
 const { randomUUID } = require('crypto');
 const { authorize } = require('../../../middleware/authorize');
@@ -16,6 +17,7 @@ const {
 
 async function academicsRoutes(fastify, options) {
   const container = options.container;
+  await fastify.register(liveClassRoutes, { prefix: '/courses/:courseId/live-classes', container });
 
   const assertSameTenant = (request, reply, resourceTenantId) => {
     if (isDevAuthBypassEnabled() || !request.tenantId) {
@@ -552,12 +554,12 @@ async function academicsRoutes(fastify, options) {
           type: 'object',
           required: ['courseId'],
           properties: {
-            tenantId: { type: 'string' },
-            studentUserId: { type: 'string', format: 'uuid' },
-            studentEmail: { type: 'string' },
-            studentName: { type: 'string' },
+            tenantId: { type: ['string', 'null'] },
+            studentUserId: { type: ['string', 'null'], format: 'uuid' },
+            studentEmail: { type: ['string', 'null'] },
+            studentName: { type: ['string', 'null'] },
             courseId: { type: 'string', format: 'uuid' },
-            batchId: { type: 'string', format: 'uuid' }
+            batchId: { type: ['string', 'null'], format: 'uuid' }
           }
         }
       }
@@ -638,7 +640,7 @@ async function academicsRoutes(fastify, options) {
           type: 'object',
           properties: {
             status: { type: 'string', enum: ['ACTIVE', 'COMPLETED', 'DROPPED', 'SUSPENDED'] },
-            batchId: { type: 'string', format: 'uuid' },
+            batchId: { type: ['string', 'null'], format: 'uuid' },
             progressPercentage: { type: 'number', minimum: 0, maximum: 100 }
           }
         }

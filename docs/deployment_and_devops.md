@@ -75,6 +75,16 @@ For a reverse proxy, set the request body limit for PDF submission routes to at 
 
 ---
 
+# Google Calendar for Live Classes
+
+Enable the Google Calendar API and Google Meet REST API in the EducationOS Google Cloud project. Create a Web application OAuth client and register the exact web redirect URI, such as `https://educationos.example/google-calendar/callback` or `http://localhost:3000/google-calendar/callback` for local development. Configure the Google consent screen and add pilot instructors as test users when using an external app in testing. [Google OAuth configuration](https://developers.google.com/workspace/guides/configure-oauth-consent)
+
+Set `GOOGLE_CALENDAR_CLIENT_ID`, `GOOGLE_CALENDAR_CLIENT_SECRET`, `GOOGLE_CALENDAR_REDIRECT_URI`, and `GOOGLE_CALENDAR_TOKEN_KEY` on the API. Generate the token key from 32 random bytes and store it as 64 hex characters. Use the same secret key across API instances and deployments so saved connections can be read. Run the versioned database migrations before enabling the integration.
+
+From **Curriculum Builder → Live Classes**, an institute admin enables Google Calendar. Each instructor then connects their own Google Workspace account from the configured web origin. EducationOS invites active batch members using their account email at scheduling time. Instructors can update the guest list in Calendar when the batch roster changes. Meet's Restricted mode requires uninvited callers to request admission. [Google Meet access controls](https://support.google.com/meet/answer/9302870)
+
+---
+
 # Reverse Proxy Configuration (Nginx)
 
 Nginx handles edge concerns, leaving Fastify to process pure application logic:

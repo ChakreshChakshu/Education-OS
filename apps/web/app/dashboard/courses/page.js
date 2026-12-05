@@ -517,14 +517,19 @@ function CoursesContent() {
                   {/* Actions: Classroom vs. 1-Click Enroll vs. Curriculum Builder */}
                   <div className="pt-1">
                     {isEnrolled ? (
-                      <Link href={`/dashboard/courses/${course.id}/lesson/${enrollment.firstLessonId || 'first'}`} className="block">
-                        <Button size="sm" className="w-full gap-2 font-bold text-xs h-9 rounded-xl justify-between shadow-2xs cursor-pointer">
-                          <span className="flex items-center gap-1.5">
-                            <PlayCircle size={16} weight="bold" /> Enter Classroom
-                          </span>
-                          <ArrowRight size={14} weight="bold" />
+                      <div className="space-y-2">
+                        <Button asChild size="sm" className="w-full gap-2 font-bold text-xs h-9 rounded-xl justify-between shadow-2xs cursor-pointer">
+                          <Link href={`/dashboard/courses/${course.id}/lesson/${enrollment.firstLessonId || 'first'}`}>
+                            <span className="flex items-center gap-1.5">
+                              <PlayCircle size={16} weight="bold" /> Enter Classroom
+                            </span>
+                            <ArrowRight size={14} weight="bold" />
+                          </Link>
                         </Button>
-                      </Link>
+                        <Button asChild variant="outline" size="sm" className="w-full">
+                          <Link href={`/dashboard/courses/${course.id}/live`}>Live Classes</Link>
+                        </Button>
+                      </div>
                     ) : portalMode === "STUDENT" ? (
                       <Button 
                         onClick={() => handleEnrollCourse(course.id)}

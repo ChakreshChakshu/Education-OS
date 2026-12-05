@@ -123,7 +123,7 @@ test('storefront sends student activation by email and consumes the link exactly
   const adminEnroll = await app.inject({
     method: 'POST', url: '/internal/academics/enrollments',
     headers: { authorization: `Bearer ${existingAccess}` },
-    payload: { courseId: course.id, studentEmail: 'admin-invited@example.test' }
+    payload: { courseId: course.id, studentEmail: 'admin-invited@example.test', batchId: null }
   });
   assert.equal(adminEnroll.statusCode, 201);
   assert.equal(adminEnroll.json().data.activationToken, undefined);

@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MediaUploader } from "@/components/ui/media-uploader";
+import { LiveClasses } from "@/components/dashboard/live-classes";
 import { resolveCourseThumbnail, handleCourseImageError } from "@/lib/course-media";
 import { McqQuizBuilderModal } from "@/components/assessments/mcq-quiz-builder-modal";
 import { AssignmentBuilderModal } from "@/components/assessments/assignment-builder-modal";
@@ -52,7 +53,7 @@ export default function CourseDetailPage({ params: paramsPromise }) {
   const [settingsError, setSettingsError] = useState("");
   const [modules, setModules] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState("curriculum"); // "curriculum" | "details" | "grading"
+  const [activeTab, setActiveTab] = useState("curriculum");
   const [gradingWorkbenchModuleId, setGradingWorkbenchModuleId] = useState(null);
 
   // Video / Reading Standard Modal State
@@ -397,7 +398,7 @@ export default function CourseDetailPage({ params: paramsPromise }) {
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-border text-base font-bold gap-6">
+      <div className="flex flex-wrap border-b border-border text-base font-bold gap-x-6">
         <button
           onClick={() => setActiveTab("curriculum")}
           className={`pb-3 transition-colors cursor-pointer border-b-2 ${
@@ -423,6 +424,12 @@ export default function CourseDetailPage({ params: paramsPromise }) {
           <span>Grading Workbench</span>
         </button>
         <button
+          onClick={() => setActiveTab("live")}
+          className={`pb-3 border-b-2 ${activeTab === "live" ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+        >
+          Live Classes
+        </button>
+        <button
           onClick={() => setActiveTab("details")}
           className={`pb-3 transition-colors cursor-pointer border-b-2 ${
             activeTab === "details"
@@ -433,6 +440,10 @@ export default function CourseDetailPage({ params: paramsPromise }) {
           Course Settings
         </button>
       </div>
+
+      {activeTab === "live" && activeTenant?.id && (
+        <LiveClasses key={`${activeTenant.id}/${courseId}`} courseId={courseId} tenantId={activeTenant.id} />
+      )}
 
       {/* TAB 1: CURRICULUM MODULES */}
       {activeTab === "curriculum" && (

@@ -142,7 +142,7 @@ function StudentsContent() {
         studentName: studentName.trim(),
         studentEmail: studentEmail.trim().toLowerCase(),
         courseId: selectedCourseId,
-        batchId: selectedBatchId || null
+        ...(selectedBatchId ? { batchId: selectedBatchId } : {})
       });
 
       if (res?.success) {
