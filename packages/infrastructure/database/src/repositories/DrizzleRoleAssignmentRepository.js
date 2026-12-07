@@ -98,6 +98,49 @@ class DrizzleRoleAssignmentRepository extends BaseRepository {
     );
     return res.rows.length > 0;
   }
+
+  /**
+   * Lists tenant-wide staff members (ADMIN, INSTRUCTOR) for a tenant.
+   */
+  async listTenantStaff(tenantId) {
+    const res = await this.db.query(
+      `SELECT u.id AS user_id, u.name, u.email, u.status, r.name AS role_name, ra.created_at AS assigned_at
+       FROM role_assignments ra
+       JOIN roles r ON r.id = ra.role_id
+       JOIN users u ON u.id = ra.user_id
+       WHERE ra.tenant_id = $1
+         AND ra.organization_id IS NULL
+         AND r.name IN ('ADMIN', 'INSTRUCTOR')
+         AND u.deleted_at IS NULL
+       ORDER BY CASE r.name WHEN 'ADMIN' THEN 1 WHEN 'INSTRUCTOR' THEN 2 ELSE 3 END, ra.created_at ASC`,
+      [tenantId]
+    );
+    return res.rows.map((row) => ({
+      userId: row.user_id,
+      name: row.name,
+      email: row.email,
+      status: row.status,
+      role: row.role_name,
+      assignedAt: row.assigned_at
+    }));
+  }
+
+  /**
+   * Removes a role assignment for a user in a tenant.
+   */
+  async removeRole({ userId, tenantId, organizationId = null, roleName }) {
+    const res = await this.db.query(
+      `DELETE FROM role_assignments ra
+       USING roles r
+       WHERE ra.role_id = r.id
+         AND ra.user_id = $1
+         AND ra.tenant_id = $2
+         AND (ra.organization_id = $3 OR (ra.organization_id IS NULL AND $3 IS NULL))
+         AND r.name = $4`,
+      [userId, tenantId, organizationId, roleName]
+    );
+    return res.rowCount > 0;
+  }
 }
 
 module.exports = { DrizzleRoleAssignmentRepository };

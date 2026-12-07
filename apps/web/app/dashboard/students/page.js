@@ -43,6 +43,7 @@ function StudentsContent() {
   const [enrollments, setEnrollments] = useState([]);
   const [courses, setCourses] = useState([]);
   const [batches, setBatches] = useState([]);
+  const [batchesByCourse, setBatchesByCourse] = useState({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -97,6 +98,13 @@ function StudentsContent() {
         if (courseRes.data.length > 0 && !selectedCourseId) {
           setSelectedCourseId(courseRes.data[0].id);
         }
+        const batchPairs = await Promise.all(
+          courseRes.data.map(async (c) => {
+            const bRes = await ApiClient.getBatches(c.id, { tenantId: activeTenant?.id });
+            return [c.id, bRes?.success && Array.isArray(bRes.data) ? bRes.data : []];
+          })
+        );
+        setBatchesByCourse(Object.fromEntries(batchPairs));
       }
 
     } catch (err) {
@@ -208,6 +216,25 @@ function StudentsContent() {
       await ApiClient.updateEnrollment(enrollmentId, { status: newStatus });
     } catch (err) {
       console.error("Status update failed:", err);
+      fetchData(true);
+    }
+  };
+
+  // Quick assign or change enrollment batch
+  const handleBatchChange = async (enrollmentId, courseId, newBatchId) => {
+    const courseBatches = batchesByCourse[courseId] || [];
+    const targetBatch = courseBatches.find((b) => b.id === newBatchId);
+    try {
+      setEnrollments((prev) =>
+        prev.map((e) =>
+          e.id === enrollmentId
+            ? { ...e, batchId: newBatchId || null, batchName: targetBatch?.name || "General Cohort" }
+            : e
+        )
+      );
+      await ApiClient.updateEnrollment(enrollmentId, { batchId: newBatchId || null });
+    } catch (err) {
+      console.error("Batch update failed:", err);
       fetchData(true);
     }
   };
@@ -790,9 +817,19 @@ function StudentsContent() {
                                     {single.courseCode}
                                   </span>
                                 )}
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-secondary text-secondary-foreground font-mono text-[10px] font-bold">
-                                  {single?.batchName || "General Cohort"}
-                                </span>
+                                <select
+                                  value={single?.batchId || ""}
+                                  onChange={(e) => handleBatchChange(single.id, single.courseId, e.target.value)}
+                                  aria-label="Assign cohort batch"
+                                  className="px-2 py-0.5 rounded-md bg-secondary text-secondary-foreground font-mono text-[10px] font-bold border border-border/60 cursor-pointer"
+                                >
+                                  <option value="">General Cohort</option>
+                                  {(batchesByCourse[single?.courseId] || []).map((b) => (
+                                    <option key={b.id} value={b.id}>
+                                      {b.name}
+                                    </option>
+                                  ))}
+                                </select>
                               </div>
                             </div>
                           ) : (
@@ -1021,9 +1058,19 @@ function StudentsContent() {
                                           )}
                                         </div>
                                         <div className="flex items-center gap-2 text-[10px] text-muted-foreground font-mono flex-wrap">
-                                          <span className="px-2 py-0.5 rounded bg-secondary text-secondary-foreground font-bold">
-                                            {en.batchName || "General Cohort"}
-                                          </span>
+                                          <select
+                                            value={en.batchId || ""}
+                                            onChange={(e) => handleBatchChange(en.id, en.courseId, e.target.value)}
+                                            aria-label="Assign cohort batch"
+                                            className="px-2 py-0.5 rounded bg-secondary text-secondary-foreground font-bold border border-border/60 cursor-pointer"
+                                          >
+                                            <option value="">General Cohort</option>
+                                            {(batchesByCourse[en.courseId] || []).map((b) => (
+                                              <option key={b.id} value={b.id}>
+                                                {b.name}
+                                              </option>
+                                            ))}
+                                          </select>
                                           {en.enrolledAt && (
                                             <span>
                                               Enrolled {new Date(en.enrolledAt).toLocaleDateString(undefined, {

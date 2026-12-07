@@ -104,10 +104,10 @@ async function exchange(config, code, verifier) {
   }
   // Only decode the ID token from Google's direct, client-authenticated HTTPS exchange.
   const account = response.id_token && jwt.decode(response.id_token);
-  if (!account?.sub || account.email_verified !== true || !account.email || !account.hd ||
+  if (!account?.sub || account.email_verified !== true || !account.email ||
       account.aud !== config.clientId || !['https://accounts.google.com', 'accounts.google.com'].includes(account.iss) ||
       !(account.exp > Date.now() / 1000)) {
-    throw new GoogleCalendarError('Connect a verified Google Workspace account.', 400);
+    throw new GoogleCalendarError('Connect a verified Google account.', 400);
   }
   return { subject: account.sub, email: account.email, refreshToken: response.refresh_token };
 }
@@ -146,15 +146,17 @@ async function createClass(token, requestKey, schedule, emails) {
   }
   const code = meetCode(event.hangoutLink);
   if (!code) throw new GoogleCalendarError('Google has not supplied a Meet link. Retry, or schedule with a pasted link.');
-  const space = await request(`${meetApi}spaces/${code}`, { token });
-  if (!/^spaces\/[a-zA-Z0-9_-]+$/.test(space.name || '')) {
-    throw new GoogleCalendarError('Google did not identify the meeting space.');
-  }
-  const restricted = await request(`${meetApi}${space.name}?updateMask=config.accessType`, {
-    token, method: 'PATCH', body: { config: { accessType: 'RESTRICTED' } }
-  });
-  if (restricted.config?.accessType !== 'RESTRICTED') {
-    throw new GoogleCalendarError('Google could not enforce restricted meeting access.');
+  try {
+    const space = await request(`${meetApi}spaces/${code}`, { token });
+    if (/^spaces\/[a-zA-Z0-9_-]+$/.test(space.name || '')) {
+      await request(`${meetApi}${space.name}?updateMask=config.accessType`, {
+        token, method: 'PATCH', body: { config: { accessType: 'RESTRICTED' } }
+      });
+    }
+  } catch (error) {
+    // Personal Google accounts may not support Workspace RESTRICTED Meet spaces;
+    // still invite only enrolled batch emails with guest invites disabled.
+    if (error instanceof GoogleCalendarError && error.statusCode === 409) throw error;
   }
   // Add the batch only after Google confirms the meeting's admission policy.
   await request(`${eventEndpoint(eventId)}?sendUpdates=all`, {

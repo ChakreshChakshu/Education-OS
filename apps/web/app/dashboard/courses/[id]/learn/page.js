@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import HlsVideoPlayer from "@/components/media/HlsVideoPlayer";
 import { McqQuizPlayer } from "@/components/assessments/mcq-quiz-player";
 import { AssignmentSubmissionPlayer } from "@/components/assessments/assignment-submission-player";
+import { LiveClasses } from "@/components/dashboard/live-classes";
 import { 
   ArrowLeft, 
   Video, 
@@ -233,6 +234,8 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
               )}
             </CardContent>
           </Card>
+
+          <LiveClasses key={`${tenantId}/${courseId}`} courseId={courseId} tenantId={tenantId} />
         </div>
 
         {/* RIGHT COLUMN: MODULE NAVIGATION SIDEBAR */}
@@ -283,6 +286,8 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
               })}
             </CardContent>
           </Card>
+
+          <LiveClasses key={`${tenantId}/${courseId}`} courseId={courseId} tenantId={tenantId} />
         </div>
       </div>
     </div>

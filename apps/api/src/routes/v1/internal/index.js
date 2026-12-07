@@ -3,6 +3,7 @@ const academicsRoutes = require('./academics');
 const learningRoutes = require('./learning');
 const mediaRoutes = require('./media');
 const usersRoutes = require('./users');
+const teamRoutes = require('./team');
 const { authenticateJWT } = require('../../../middleware/auth');
 const { authorize } = require('../../../middleware/authorize');
 const {
@@ -27,6 +28,7 @@ async function internalRoutes(fastify, options) {
   await fastify.register(learningRoutes, { prefix: '/learning', container });
   await fastify.register(mediaRoutes, { prefix: '/media', container });
   await fastify.register(usersRoutes, { prefix: '/users', container });
+  await fastify.register(teamRoutes, { prefix: '/team', container });
 
   fastify.get('/health', async (request, reply) => {
     const healthService = container.resolve('HealthService');

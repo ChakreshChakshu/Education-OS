@@ -136,7 +136,7 @@ export function LiveClasses({ courseId, tenantId }) {
             </p>
             {google.enabled && (
               <Button size="sm" variant="outline" disabled={pending} onClick={() => request({ method: "POST", path: "/google/connect" })}>
-                {google.email ? "Reconnect Google" : "Connect Google Workspace"}
+                {google.email ? "Reconnect Google" : "Connect Google Account"}
               </Button>
             )}
             {google.email && (

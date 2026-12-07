@@ -377,6 +377,9 @@ class ApiClient {
       const resolvedUserId = studentUserId || activeUser.id || activeUser.userId;
       if (!resolvedUserId) return { success: false, data: { completedLessonIds: [], progressPercent: 0 } };
       const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/courses/${courseId}/progress?studentUserId=${resolvedUserId}`, { tenantId });
+      if (res.status === 403) {
+        return { success: false, data: { completedLessonIds: [], progressPercent: 0 } };
+      }
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to fetch course progress');
       return data;
@@ -837,6 +840,46 @@ class ApiClient {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to enroll');
+      return data;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async getTeamMembers({ tenantId } = {}) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/team`, { tenantId });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load team members');
+      return data;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async inviteTeamMember({ tenantId, name, email, role = 'INSTRUCTOR' }) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/team`, {
+        method: 'POST',
+        tenantId,
+        body: JSON.stringify({ name, email, role })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error((data.error && data.error !== 'Bad Request' ? data.error : data.message || data.error) || 'Failed to add team member');
+      return data;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async removeTeamMember(userId, { tenantId } = {}) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/team/${encodeURIComponent(userId)}`, {
+        method: 'DELETE',
+        tenantId
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to remove team member');
       return data;
     } catch (err) {
       return { success: false, error: err.message };

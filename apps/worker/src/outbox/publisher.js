@@ -73,6 +73,21 @@ class OutboxPublisher {
           }
         };
 
+      case 'TeamMemberInvited':
+        return {
+          jobName: JOBS.EMAIL_SEND,
+          queueName: 'email',
+          payload: {
+            to: payload.email,
+            subject: `Team Invitation: Join ${payload.tenantName || 'EducationOS'}`,
+            template: 'team_invitation',
+            name: payload.name || 'Instructor',
+            tenantName: payload.tenantName || 'EducationOS',
+            role: payload.role || 'INSTRUCTOR',
+            activationUrl: payload.activationUrl || null
+          }
+        };
+
       case 'TenantCreated':
         return {
           jobName: JOBS.BILLING_RECURRING,

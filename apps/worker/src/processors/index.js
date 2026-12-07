@@ -221,6 +221,35 @@ const PROCESSORS = {
         </div>
       `;
       text = `Hello ${payload.name || 'Student'},\n\nYou have been enrolled in ${payload.courseTitle || 'your course'}.\n\n${action}: ${activationLink}`;
+    } else if (template === 'team_invitation') {
+      subject = subject || `Team Invitation: Join ${payload.tenantName || 'EducationOS'}`;
+      const activationLink = payload.activationUrl
+        ? new URL(payload.activationUrl, appUrl).href
+        : new URL('/login', appUrl).href;
+      const action = payload.activationUrl ? 'Activate your account' : 'Sign in';
+      const roleLabel = payload.role === 'ADMIN' ? 'Administrator' : 'Instructor';
+
+      html = `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 32px 24px; background-color: #ffffff; color: #1e293b; border-radius: 12px; border: 1px solid #e2e8f0;">
+          <div style="margin-bottom: 24px; text-align: center;">
+            <div style="display: inline-block; background-color: #0f172a; color: #ffffff; padding: 8px 16px; border-radius: 8px; font-weight: 800; font-size: 14px; letter-spacing: 0.5px;">EDUCATION OS</div>
+          </div>
+          <h2 style="font-size: 22px; font-weight: 800; color: #0f172a; margin-bottom: 12px; text-align: center;">You've been invited as ${escapeHtml(roleLabel)}</h2>
+          <p style="font-size: 15px; line-height: 1.6; color: #475569; margin-bottom: 20px;">
+            Hello <strong>${escapeHtml(payload.name || 'Instructor')}</strong>,<br/>
+            You have been added as <strong>${escapeHtml(roleLabel)}</strong> at <strong>${escapeHtml(payload.tenantName || 'EducationOS')}</strong>.
+          </p>
+          <div style="text-align: center; margin-bottom: 28px;">
+            <a href="${escapeHtml(activationLink)}" style="display: inline-block; background-color: #2563eb; color: #ffffff; font-weight: 700; font-size: 15px; padding: 14px 28px; text-decoration: none; border-radius: 8px;">
+              ${action}
+            </a>
+          </div>
+          <p style="font-size: 12px; line-height: 1.5; color: #94a3b8; text-align: center; margin-bottom: 0;">
+            ${payload.activationUrl ? "This activation link is valid for 7 days." : ""} If you did not expect this invitation, you can safely ignore this email.
+          </p>
+        </div>
+      `;
+      text = `Hello ${payload.name || 'Instructor'},\n\nYou have been added as ${roleLabel} at ${payload.tenantName || 'EducationOS'}.\n\n${action}: ${activationLink}`;
     } else if (template === 'password_reset') {
       subject = subject || 'Reset Your EducationOS Password';
       let token = payload.resetToken || payload.token;
