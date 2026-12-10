@@ -39,7 +39,10 @@ import {
   Globe,
   Check,
   MagnifyingGlass,
-  LockSimple
+  LockSimple,
+  ChartLineUp,
+  VideoCamera,
+  FilmStrip
 } from "@phosphor-icons/react";
 
 export default function DashboardLayout({ children }) {
@@ -145,7 +148,10 @@ export default function DashboardLayout({ children }) {
     { name: "Settings & Profile", href: "/dashboard/settings", icon: Gear }
   ] : [
     { name: "Overview", href: "/dashboard", icon: SquaresFour },
+    ...(canManageTenant ? [{ name: "Analytics", href: "/dashboard/analytics", icon: ChartLineUp }] : []),
     { name: "Course Manager", href: "/dashboard/courses", icon: BookOpen },
+    { name: "Live Schedule", href: "/dashboard/live", icon: VideoCamera },
+    { name: "Media Library", href: "/dashboard/media", icon: FilmStrip },
     ...(canManageTenant ? [{ name: "Institutions & Branches", href: "/dashboard/tenants", icon: Buildings }] : []),
     { name: "Students & Cohorts", href: "/dashboard/students", icon: Users },
     { name: canManageTenant ? "Settings & Config" : "Settings & Profile", href: "/dashboard/settings", icon: Gear }

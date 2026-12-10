@@ -885,6 +885,181 @@ class ApiClient {
       return { success: false, error: err.message };
     }
   }
+
+  static async getInstituteAnalytics({ tenantId } = {}) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/academics/analytics`, { tenantId });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load analytics');
+      return data;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async getAllLiveClasses({ tenantId } = {}) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/academics/live-classes`, { tenantId });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load live schedule');
+      return data;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async getMediaLibrary({ tenantId } = {}) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/media`, { tenantId });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load media library');
+      return data;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async retryMediaTranscode(mediaId, { tenantId } = {}) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/media/${encodeURIComponent(mediaId)}/retry`, {
+        method: 'POST',
+        tenantId,
+        body: JSON.stringify({})
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to retry transcode');
+      return data;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async deleteMediaAsset(mediaId, { tenantId } = {}) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/media/${encodeURIComponent(mediaId)}`, {
+        method: 'DELETE',
+        tenantId
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to delete media asset');
+      return data;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async updateMemberStatus(userId, status, { tenantId } = {}) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/team/${encodeURIComponent(userId)}/status`, {
+        method: 'PATCH',
+        tenantId,
+        body: JSON.stringify({ status })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update status');
+      return data;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async getTenantActivity({ tenantId } = {}) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/tenants/current/activity`, { tenantId });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load activity');
+      return data;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async getPlatformOverview() {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/admin/overview`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load platform overview');
+      return data;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async getPlatformTenants() {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/admin/tenants`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load tenants');
+      return data;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async updatePlatformTenantStatus(tenantId, status) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/admin/tenants/${encodeURIComponent(tenantId)}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update tenant status');
+      return data;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async getPlatformUsers(query = '') {
+    try {
+      const qs = query ? `?q=${encodeURIComponent(query)}` : '';
+      const res = await this._authorizedFetch(`${API_BASE_URL}/admin/users${qs}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load users');
+      return data;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async revokeUserSessions(userId) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/admin/users/${encodeURIComponent(userId)}/revoke-sessions`, {
+        method: 'POST',
+        body: JSON.stringify({})
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to revoke sessions');
+      return data;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async getPlatformJobs() {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/admin/jobs`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load jobs');
+      return data;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async retryPlatformJob(id, kind = 'outbox') {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/admin/jobs/${encodeURIComponent(id)}/retry`, {
+        method: 'POST',
+        body: JSON.stringify({ kind })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to retry job');
+      return data;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
 }
 
 export { ApiClient };

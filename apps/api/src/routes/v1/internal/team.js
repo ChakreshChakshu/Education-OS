@@ -156,6 +156,65 @@ async function teamRoutes(fastify, options) {
       return { success: true };
     }
   );
+
+  fastify.patch(
+    '/:userId/status',
+    {
+      preHandler: authorize('user.suspend'),
+      schema: {
+        params: {
+          type: 'object',
+          required: ['userId'],
+          properties: { userId: { type: 'string', format: 'uuid' } }
+        },
+        body: {
+          type: 'object',
+          required: ['status'],
+          properties: { status: { type: 'string', enum: ['ACTIVE', 'SUSPENDED'] } }
+        }
+      }
+    },
+    async (request, reply) => {
+      if (!requireTenant(request, reply)) return;
+      const callerUserId = getUserId(request);
+      const targetUserId = request.params.userId;
+      const nextStatus = request.body.status;
+
+      if (targetUserId === callerUserId && nextStatus === 'SUSPENDED') {
+        return reply.code(400).send({ success: false, error: 'You cannot suspend your own account.' });
+      }
+
+      const db = container.resolve('DatabaseClient');
+      const membership = await db.query(
+        `SELECT 1 FROM role_assignments WHERE tenant_id = $1 AND user_id = $2 LIMIT 1`,
+        [request.tenantId, targetUserId]
+      );
+      if (!membership.rows.length) {
+        return reply.code(404).send({ success: false, error: 'User does not belong to this institute.' });
+      }
+
+      if (nextStatus === 'SUSPENDED') {
+        const staff = await container.resolve('RoleAssignmentRepository').listTenantStaff(request.tenantId);
+        const isTargetAdmin = staff.some((m) => m.userId === targetUserId && m.role === 'ADMIN');
+        const activeAdmins = staff.filter((m) => m.role === 'ADMIN' && m.status === 'ACTIVE').length;
+        if (isTargetAdmin && activeAdmins <= 1) {
+          return reply.code(400).send({ success: false, error: 'Cannot suspend the last active institute admin.' });
+        }
+      }
+
+      await db.query('UPDATE users SET status = $2, updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL', [
+        targetUserId,
+        nextStatus
+      ]);
+      if (nextStatus === 'SUSPENDED') {
+        await db.query('UPDATE user_sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL', [
+          targetUserId
+        ]);
+      }
+
+      return { success: true, data: { userId: targetUserId, status: nextStatus } };
+    }
+  );
 }
 
 module.exports = teamRoutes;

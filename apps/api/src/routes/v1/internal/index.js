@@ -44,9 +44,19 @@ async function internalRoutes(fastify, options) {
     if (user?.status !== 'ACTIVE') {
       return reply.code(401).send({ success: false, error: 'An active account is required.' });
     }
+    let isPlatformAdmin = false;
+    try {
+      const db = container.resolve('DatabaseClient');
+      if (db?.query) {
+        const { rows } = await db.query('SELECT is_platform_admin FROM users WHERE id = $1 LIMIT 1', [userId]);
+        isPlatformAdmin = Boolean(rows[0]?.is_platform_admin);
+      }
+    } catch {
+      isPlatformAdmin = false;
+    }
     return {
       success: true,
-      user: { id: user.id, userId: user.id, email: user.email.value || user.email, name: user.name, status: user.status },
+      user: { id: user.id, userId: user.id, email: user.email.value || user.email, name: user.name, status: user.status, isPlatformAdmin },
       tenants
     };
   });
@@ -121,6 +131,33 @@ async function internalRoutes(fastify, options) {
         data: result.getValue()
       });
     }
+  });
+
+  fastify.get('/tenants/current/activity', { preHandler: authorize('tenant.manage') }, async (request, reply) => {
+    if (!requireTenant(request, reply)) return;
+    const db = container.resolve('DatabaseClient');
+    const { rows } = await db.query(
+      `SELECT id, event_name, aggregate_type, aggregate_id, status, retry_count, last_error, created_at, processed_at
+       FROM outbox_events
+       WHERE payload->>'tenantId' = $1
+       ORDER BY created_at DESC
+       LIMIT 50`,
+      [request.tenantId]
+    );
+    return {
+      success: true,
+      data: rows.map((r) => ({
+        id: r.id,
+        eventName: r.event_name,
+        aggregateType: r.aggregate_type,
+        aggregateId: r.aggregate_id,
+        status: r.status,
+        retryCount: r.retry_count || 0,
+        lastError: r.last_error || null,
+        createdAt: r.created_at,
+        processedAt: r.processed_at
+      }))
+    };
   });
 
   fastify.post(

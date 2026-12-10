@@ -1,0 +1,80 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { ApiClient } from "@/lib/api";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+
+export default function PlatformUsersPage() {
+  const [users, setUsers] = useState([]);
+  const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState("");
+
+  const load = async (q = query) => {
+    setLoading(true);
+    const res = await ApiClient.getPlatformUsers(q);
+    if (res?.success) setUsers(res.data);
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    load("");
+  }, []);
+
+  const handleRevoke = async (userId) => {
+    const res = await ApiClient.revokeUserSessions(userId);
+    if (res?.success) setMessage(`Revoked ${res.revokedCount} active session(s).`);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight">Global Users</h1>
+          <p className="text-sm text-muted-foreground">Search users across all tenants and revoke active sessions.</p>
+        </div>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            load(query);
+          }}
+          className="flex gap-2"
+        >
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name or email..." className="w-64 h-9" />
+          <Button type="submit" size="sm" className="cursor-pointer">Search</Button>
+        </form>
+      </div>
+
+      {message && <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 text-xs font-semibold">{message}</div>}
+
+      <Card className="rounded-2xl overflow-hidden">
+        <CardContent className="p-0">
+          {loading ? (
+            <div className="p-6 space-y-3"><Skeleton className="h-14 rounded-xl" /></div>
+          ) : (
+            <div className="divide-y divide-border/70">
+              {users.map((u) => (
+                <div key={u.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-bold text-sm">{u.name} {u.isPlatformAdmin && <Badge className="ml-1 text-[10px]">PLATFORM ADMIN</Badge>}</p>
+                    <p className="text-xs font-mono text-muted-foreground">{u.email} · {u.tenantCount} workspace(s)</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge variant={u.status === "ACTIVE" ? "default" : "secondary"}>{u.status}</Badge>
+                    <Button size="sm" variant="outline" onClick={() => handleRevoke(u.id)} className="text-xs cursor-pointer">
+                      Revoke Sessions
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

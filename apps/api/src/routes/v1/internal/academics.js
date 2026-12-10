@@ -708,6 +708,135 @@ async function academicsRoutes(fastify, options) {
       return reply.send({ success: true, message: 'Enrollment deleted successfully' });
     }
   );
+
+  fastify.get('/analytics', { preHandler: authorize('tenant.manage') }, async (request, reply) => {
+    if (!requireTenant(request, reply)) return;
+    const db = container.resolve('DatabaseClient');
+    const tenantId = request.tenantId;
+
+    const [courseStats, quizStats, assignmentStats, liveStats, breakdown] = await Promise.all([
+      db.query(
+        `SELECT
+           COUNT(DISTINCT c.id)::int AS total_courses,
+           COUNT(DISTINCT c.id) FILTER (WHERE c.status IN ('PUBLISHED', 'ACTIVE'))::int AS published_courses,
+           COUNT(e.id) FILTER (WHERE e.status = 'ACTIVE')::int AS active_enrollments,
+           COUNT(e.id) FILTER (WHERE e.status = 'COMPLETED')::int AS completed_enrollments,
+           COALESCE(ROUND(AVG(e.progress_percentage) FILTER (WHERE e.status IN ('ACTIVE', 'COMPLETED'))), 0)::int AS avg_progress
+         FROM courses c
+         LEFT JOIN enrollments e ON e.course_id = c.id
+         WHERE c.tenant_id = $1 AND c.deleted_at IS NULL`,
+        [tenantId]
+      ),
+      db.query(
+        `SELECT
+           COUNT(*)::int AS total_submissions,
+           COUNT(*) FILTER (WHERE qs.passed)::int AS passed_submissions
+         FROM quiz_submissions qs
+         JOIN lesson_modules lm ON lm.id = qs.lesson_module_id AND lm.deleted_at IS NULL
+         JOIN courses c ON c.id = lm.course_id AND c.deleted_at IS NULL
+         WHERE c.tenant_id = $1`,
+        [tenantId]
+      ),
+      db.query(
+        `SELECT COUNT(*)::int AS pending_grading
+         FROM assignment_submissions s
+         JOIN lesson_modules lm ON lm.id = s.lesson_module_id AND lm.deleted_at IS NULL
+         JOIN courses c ON c.id = lm.course_id AND c.deleted_at IS NULL
+         WHERE c.tenant_id = $1 AND s.status = 'PENDING_REVIEW'`,
+        [tenantId]
+      ),
+      db.query(
+        `SELECT COUNT(*)::int AS upcoming_live_classes
+         FROM live_classes lc
+         JOIN batches b ON b.id = lc.batch_id AND b.deleted_at IS NULL AND b.status = 'ACTIVE'
+         JOIN courses c ON c.id = b.course_id AND c.deleted_at IS NULL
+         WHERE c.tenant_id = $1 AND lc.cancelled_at IS NULL AND lc.ends_at > NOW()`,
+        [tenantId]
+      ),
+      db.query(
+        `SELECT
+           c.id, c.title, c.code, c.status, c.visibility,
+           COUNT(e.id) FILTER (WHERE e.status = 'ACTIVE')::int AS active_count,
+           COUNT(e.id) FILTER (WHERE e.status = 'COMPLETED')::int AS completed_count,
+           COALESCE(ROUND(AVG(e.progress_percentage) FILTER (WHERE e.status IN ('ACTIVE', 'COMPLETED'))), 0)::int AS avg_progress,
+           (SELECT COUNT(*)::int
+            FROM assignment_submissions s
+            JOIN lesson_modules lm ON lm.id = s.lesson_module_id AND lm.deleted_at IS NULL
+            WHERE lm.course_id = c.id AND s.status = 'PENDING_REVIEW') AS pending_grading
+         FROM courses c
+         LEFT JOIN enrollments e ON e.course_id = c.id
+         WHERE c.tenant_id = $1 AND c.deleted_at IS NULL
+         GROUP BY c.id
+         ORDER BY active_count DESC, c.created_at DESC`,
+        [tenantId]
+      )
+    ]);
+
+    const summaryRow = courseStats.rows[0] || {};
+    const quizRow = quizStats.rows[0] || { total_submissions: 0, passed_submissions: 0 };
+    const quizPassRate = quizRow.total_submissions > 0
+      ? Math.round((quizRow.passed_submissions / quizRow.total_submissions) * 100)
+      : 0;
+
+    return {
+      success: true,
+      data: {
+        summary: {
+          totalCourses: summaryRow.total_courses || 0,
+          publishedCourses: summaryRow.published_courses || 0,
+          activeEnrollments: summaryRow.active_enrollments || 0,
+          completedEnrollments: summaryRow.completed_enrollments || 0,
+          avgProgress: summaryRow.avg_progress || 0,
+          quizPassRate,
+          quizSubmissions: quizRow.total_submissions || 0,
+          pendingGrading: assignmentStats.rows[0]?.pending_grading || 0,
+          upcomingLiveClasses: liveStats.rows[0]?.upcoming_live_classes || 0
+        },
+        courseBreakdown: breakdown.rows.map((r) => ({
+          id: r.id,
+          title: r.title,
+          code: r.code,
+          status: r.status,
+          visibility: r.visibility,
+          activeCount: r.active_count,
+          completedCount: r.completed_count,
+          avgProgress: r.avg_progress,
+          pendingGrading: r.pending_grading
+        }))
+      }
+    };
+  });
+
+  fastify.get('/live-classes', { preHandler: authorize('lesson.publish') }, async (request, reply) => {
+    if (!requireTenant(request, reply)) return;
+    const db = container.resolve('DatabaseClient');
+    const { rows } = await db.query(
+      `SELECT lc.id, lc.title, lc.meet_url, lc.starts_at, lc.ends_at,
+              b.id AS batch_id, b.name AS batch_name,
+              c.id AS course_id, c.title AS course_title, c.code AS course_code
+       FROM live_classes lc
+       JOIN batches b ON b.id = lc.batch_id AND b.deleted_at IS NULL AND b.status = 'ACTIVE'
+       JOIN courses c ON c.id = b.course_id AND c.deleted_at IS NULL
+       WHERE c.tenant_id = $1 AND lc.cancelled_at IS NULL AND lc.ends_at > NOW()
+       ORDER BY lc.starts_at ASC`,
+      [request.tenantId]
+    );
+    return {
+      success: true,
+      data: rows.map((r) => ({
+        id: r.id,
+        title: r.title,
+        meetUrl: r.meet_url,
+        startsAt: r.starts_at,
+        endsAt: r.ends_at,
+        batchId: r.batch_id,
+        batchName: r.batch_name,
+        courseId: r.course_id,
+        courseTitle: r.course_title,
+        courseCode: r.course_code
+      }))
+    };
+  });
 }
 
 module.exports = academicsRoutes;

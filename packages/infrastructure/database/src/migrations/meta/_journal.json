@@ -43,6 +43,13 @@
       "when": 1770000000005,
       "tag": "0005_google_calendar",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1770000000006,
+      "tag": "0006_platform_admin",
+      "breakpoints": true
     }
   ]
 }

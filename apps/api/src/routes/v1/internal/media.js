@@ -208,6 +208,93 @@ async function mediaRoutes(fastify, options) {
       data: result.getValue()
     });
   });
+
+  fastify.get('/', { preHandler: authorize('media.upload') }, async (request, reply) => {
+    if (!requireTenant(request, reply)) return;
+    const db = container.resolve('DatabaseClient');
+    const { rows } = await db.query(
+      `SELECT m.id, m.filename, m.mime_type, m.size_bytes, m.storage_key, m.storage_url, m.hls_url, m.status, m.created_at,
+              (SELECT COUNT(*)::int FROM lesson_modules lm
+               WHERE lm.deleted_at IS NULL AND (lm.content_url = m.storage_url OR lm.hls_url = m.hls_url)) AS lesson_count
+       FROM media_assets m
+       WHERE m.tenant_id = $1 AND m.deleted_at IS NULL
+       ORDER BY m.created_at DESC
+       LIMIT 100`,
+      [request.tenantId]
+    );
+    return {
+      success: true,
+      data: rows.map((r) => ({
+        id: r.id,
+        filename: r.filename,
+        mimeType: r.mime_type,
+        sizeBytes: Number(r.size_bytes || 0),
+        storageUrl: r.storage_url,
+        hlsUrl: r.hls_url,
+        status: r.status,
+        lessonCount: r.lesson_count || 0,
+        createdAt: r.created_at
+      }))
+    };
+  });
+
+  fastify.post('/:id/retry', { preHandler: authorize('tenant.manage') }, async (request, reply) => {
+    if (!requireTenant(request, reply)) return;
+    if (!isUuid(request.params.id)) return reply.code(400).send({ success: false, error: 'Invalid media ID.' });
+    const db = container.resolve('DatabaseClient');
+    const { rows } = await db.query(
+      `UPDATE media_assets SET status = 'ENCODING', updated_at = NOW()
+       WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL AND status = 'FAILED'
+       RETURNING id, filename, storage_key, tenant_id`,
+      [request.params.id, request.tenantId]
+    );
+    if (!rows.length) {
+      return reply.code(400).send({ success: false, error: 'Only failed media assets can be retried.' });
+    }
+    const asset = rows[0];
+    await container.resolve('OutboxRepository').create({
+      eventName: 'MediaUploaded',
+      aggregateType: 'MediaAsset',
+      aggregateId: asset.id,
+      payload: {
+        mediaAssetId: asset.id,
+        filename: asset.filename,
+        storageKey: asset.storage_key,
+        tenantId: asset.tenant_id
+      }
+    });
+    return { success: true };
+  });
+
+  fastify.delete('/:id', { preHandler: authorize('tenant.manage') }, async (request, reply) => {
+    if (!requireTenant(request, reply)) return;
+    if (!isUuid(request.params.id)) return reply.code(400).send({ success: false, error: 'Invalid media ID.' });
+    const db = container.resolve('DatabaseClient');
+    const { rows } = await db.query(
+      `SELECT id, storage_key, storage_url, hls_url FROM media_assets
+       WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
+      [request.params.id, request.tenantId]
+    );
+    if (!rows.length) return reply.code(404).send({ success: false, error: 'Media asset not found.' });
+    const asset = rows[0];
+    const refs = await db.query(
+      `SELECT 1 FROM lesson_modules WHERE deleted_at IS NULL AND (content_url = $1 OR hls_url = $2) LIMIT 1`,
+      [asset.storage_url, asset.hls_url]
+    );
+    if (refs.rows.length > 0) {
+      return reply.code(409).send({ success: false, error: 'Remove this media from lessons before deleting it.' });
+    }
+    await db.query('UPDATE media_assets SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1 AND tenant_id = $2', [
+      asset.id,
+      request.tenantId
+    ]);
+    try {
+      await container.resolve('PrivateStorageProvider').delete(asset.storage_key);
+    } catch (err) {
+      request.log.warn({ err, mediaAssetId: asset.id }, 'Could not delete storage object');
+    }
+    return { success: true };
+  });
 }
 
 module.exports = mediaRoutes;

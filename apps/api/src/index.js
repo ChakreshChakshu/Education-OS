@@ -10,6 +10,7 @@ const { registerProviders } = require('./bootstrap/providers');
 const { registerServices } = require('./bootstrap/services');
 const internalV1Routes = require('./routes/v1/internal');
 const publicV1Routes = require('./routes/v1/public');
+const adminV1Routes = require('./routes/v1/admin');
 const { verifyCsrf } = require('./middleware/csrf');
 const { requestLogDetails } = require('./bootstrap/requestLogging');
 
@@ -56,6 +57,7 @@ async function start() {
   // Register versioned route handlers
   await fastify.register(internalV1Routes, { prefix: '/api/v1/internal', container });
   await fastify.register(publicV1Routes, { prefix: '/api/v1/public', container });
+  await fastify.register(adminV1Routes, { prefix: '/api/v1/admin', container });
 
   const PORT = process.env.PORT || 3001;
   try {

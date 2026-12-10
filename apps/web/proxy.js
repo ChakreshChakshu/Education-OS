@@ -11,10 +11,12 @@ export function proxy(req) {
     return new NextResponse('Invalid request host', { status: 400 });
   }
 
-  if (pathname === '/dashboard' || pathname.startsWith('/dashboard/')) {
+  if (pathname === '/dashboard' || pathname.startsWith('/dashboard/') || pathname === '/admin' || pathname.startsWith('/admin/')) {
     if (!req.cookies.has('access_token') && !req.cookies.has('refresh_token')) {
-      const search = new URLSearchParams({ redirect: pathname + url.search });
-      return new NextResponse(null, { status: 307, headers: { location: `/login?${search}` } });
+      const redirectUrl = url.clone();
+      redirectUrl.pathname = '/login';
+      redirectUrl.search = new URLSearchParams({ redirect: pathname + url.search }).toString();
+      return NextResponse.redirect(redirectUrl);
     }
   }
 
