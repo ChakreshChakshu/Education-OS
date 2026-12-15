@@ -117,7 +117,7 @@ export const Carousel = ({ items, initialScroll = 0 }: CarouselProps) => {
                   },
                 }}
                 key={"card" + index}
-                className="rounded-3xl last:pr-[5%] md:last:pr-[33%]"
+                className="rounded-2xl last:pr-[5%] md:last:pr-[33%]"
               >
                 {item}
               </motion.div>
@@ -203,7 +203,7 @@ export const Card = ({
               exit={{ opacity: 0 }}
               ref={containerRef}
               layoutId={layout ? `card-${card.title}` : undefined}
-              className="relative z-[60] mx-auto my-10 h-fit max-w-4xl rounded-3xl bg-card border border-border p-6 font-sans md:p-10 shadow-2xl"
+              className="relative z-[60] mx-auto my-10 h-fit max-w-4xl rounded-2xl bg-card border border-border p-6 font-sans md:p-10 shadow-2xl"
             >
               <button
                 className="sticky top-4 right-0 ml-auto flex h-9 w-9 items-center justify-center rounded-full bg-foreground text-background cursor-pointer shadow-md hover:opacity-90"
@@ -232,7 +232,7 @@ export const Card = ({
       <motion.button
         layoutId={layout ? `card-${card.title}` : undefined}
         onClick={handleOpen}
-        className="relative z-10 flex h-88 w-64 flex-col items-start justify-start overflow-hidden rounded-3xl bg-muted md:h-[30rem] md:w-96 text-left cursor-pointer group shadow-sm hover:shadow-xl transition-shadow border border-border/80"
+        className="relative z-10 flex h-88 w-64 flex-col items-start justify-start overflow-hidden rounded-2xl bg-muted md:h-[30rem] md:w-96 text-left cursor-pointer group shadow-sm hover:shadow-xl transition-shadow border border-border/80"
       >
         <div className="pointer-events-none absolute inset-0 z-20 bg-gradient-to-t from-black/80 via-black/30 to-black/60" />
         <div className="relative z-30 p-6 md:p-8 flex flex-col justify-between h-full w-full">

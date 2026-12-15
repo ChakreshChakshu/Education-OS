@@ -286,7 +286,7 @@ export default function CourseDetailPage({ params }) {
 
             {/* Quick Status / Hero Badge */}
             <div className="shrink-0 hidden lg:block">
-              <div className="p-5 rounded-3xl bg-card/80 backdrop-blur-sm border border-border shadow-lg space-y-3 w-72 text-center">
+              <div className="p-5 rounded-2xl bg-card/80 backdrop-blur-sm border border-border shadow-lg space-y-3 w-72 text-center">
                 <div className="h-14 w-14 rounded-2xl bg-primary/10 text-primary mx-auto flex items-center justify-center font-bold">
                   <BookOpen size={28} weight="duotone" />
                 </div>
@@ -311,7 +311,7 @@ export default function CourseDetailPage({ params }) {
           {/* LEFT COLUMN: SYLLABUS, DETAILS & FACULTY (7 cols) */}
           <div className="lg:col-span-7 space-y-10">
             {/* 1. Offering Institution Banner */}
-            <div className="p-6 rounded-3xl bg-card border border-border shadow-xs space-y-4">
+            <div className="p-6 rounded-2xl bg-card border border-border shadow-xs space-y-4">
               <div className="flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
                   <div className="h-12 w-12 rounded-2xl bg-primary/10 text-primary flex items-center justify-center font-extrabold shadow-2xs">
@@ -442,7 +442,7 @@ export default function CourseDetailPage({ params }) {
             </div>
 
             {/* 4. Instructor / Faculty Lead Profile */}
-            <div className="p-6 rounded-3xl bg-card border border-border shadow-xs space-y-4">
+            <div className="p-6 rounded-2xl bg-card border border-border shadow-xs space-y-4">
               <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground font-bold block">
                 Lead Course Faculty & Instructor
               </span>
@@ -502,7 +502,7 @@ export default function CourseDetailPage({ params }) {
 
           {/* RIGHT COLUMN: STICKY PURCHASE & ONBOARDING CARD (5 cols) */}
           <div className="lg:col-span-5 sticky top-24 space-y-6">
-            <Card className="rounded-3xl border-border bg-card shadow-xl overflow-hidden">
+            <Card className="rounded-2xl border-border bg-card shadow-xl overflow-hidden">
               
               {/* Card Banner Preview */}
               <div className="relative h-44 bg-gradient-to-br from-primary/20 via-background to-secondary/50 border-b border-border flex items-center justify-center p-6 text-center overflow-hidden">

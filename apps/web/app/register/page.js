@@ -245,7 +245,7 @@ export default function RegisterOnboardingPage() {
       {/* Main Container */}
       <main className="flex-1 max-w-4xl mx-auto px-6 py-10 w-full flex flex-col justify-center">
         {provisionedTenant ? (
-          <Card className="border-border shadow-xl rounded-3xl bg-card overflow-hidden animate-in fade-in p-6 sm:p-10 space-y-6 text-center max-w-2xl mx-auto w-full">
+          <Card className="border-border shadow-xl rounded-2xl bg-card overflow-hidden animate-in fade-in p-6 sm:p-10 space-y-6 text-center max-w-2xl mx-auto w-full">
             <div
               className="h-16 w-16 mx-auto rounded-2xl flex items-center justify-center text-white font-black text-2xl shadow-lg"
               style={{ backgroundColor: provisionedTenant.primaryColor }}

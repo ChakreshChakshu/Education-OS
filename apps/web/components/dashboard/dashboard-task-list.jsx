@@ -63,7 +63,7 @@ export function DashboardTaskList({ enrolledCourses = [] }) {
   const completedCount = tasks.filter(t => t.completed).length;
 
   return (
-    <div className="bg-card border border-border/70 rounded-3xl p-6 sm:p-7 shadow-xs space-y-4">
+    <div className="bg-card border border-border/70 rounded-2xl p-6 sm:p-7 shadow-xs space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2.5">

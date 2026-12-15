@@ -295,7 +295,7 @@ function CoursesCatalogContent() {
         {/* INTERACTIVE CONTROLS & CATALOG */}
         <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-10">
           {/* SEARCH & FILTERS CONTAINER */}
-          <div className="p-4 sm:p-6 rounded-3xl bg-card border border-border shadow-sm mb-10 space-y-5">
+          <div className="p-4 sm:p-6 rounded-2xl bg-card border border-border shadow-sm mb-10 space-y-5">
             {/* Top Search & Level Bar */}
             <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
               {/* Search Input */}
@@ -429,7 +429,7 @@ function CoursesCatalogContent() {
           {loading ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 py-12">
               {[1, 2, 3, 4, 5, 6].map((i) => (
-                <div key={i} className="h-96 rounded-3xl bg-card border border-border animate-pulse p-6 space-y-4">
+                <div key={i} className="h-96 rounded-2xl bg-card border border-border animate-pulse p-6 space-y-4">
                   <div className="h-44 bg-muted rounded-2xl w-full" />
                   <div className="h-4 bg-muted rounded w-3/4" />
                   <div className="h-3 bg-muted rounded w-1/2" />
@@ -438,7 +438,7 @@ function CoursesCatalogContent() {
               ))}
             </div>
           ) : filteredCourses.length === 0 ? (
-            <div className="text-center py-20 bg-card rounded-3xl border border-border space-y-4 max-w-2xl mx-auto">
+            <div className="text-center py-20 bg-card rounded-2xl border border-border space-y-4 max-w-2xl mx-auto">
               <div className="h-16 w-16 mx-auto rounded-2xl bg-muted flex items-center justify-center text-muted-foreground">
                 <BookOpen size={32} />
               </div>
@@ -469,7 +469,7 @@ function CoursesCatalogContent() {
                 return (
                   <Card
                     key={course.id}
-                    className="overflow-hidden flex flex-col justify-between rounded-3xl border-border hover:border-primary/50 hover:shadow-xl transition-all duration-300 group bg-card hover:-translate-y-1"
+                    className="overflow-hidden flex flex-col justify-between rounded-2xl border-border hover:border-primary/50 hover:shadow-xl transition-all duration-300 group bg-card hover:-translate-y-1"
                   >
                     <div>
                       {/* COURSE CARD BANNER / THUMBNAIL (Links to Detail Page) */}
@@ -635,7 +635,7 @@ function CoursesCatalogContent() {
       {/* SYLLABUS & COURSE DETAILS MODAL */}
       {selectedCourseForDetail && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-md animate-in fade-in">
-          <div className="relative w-full max-w-2xl bg-card border border-border rounded-3xl shadow-2xl overflow-hidden p-6 sm:p-8 space-y-6 max-h-[90vh] overflow-y-auto">
+          <div className="relative w-full max-w-2xl bg-card border border-border rounded-2xl shadow-2xl overflow-hidden p-6 sm:p-8 space-y-6 max-h-[90vh] overflow-y-auto">
             <button
               onClick={() => setSelectedCourseForDetail(null)}
               className="absolute top-5 right-5 h-8 w-8 rounded-full bg-muted flex items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer transition-colors"

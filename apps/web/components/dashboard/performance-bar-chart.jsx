@@ -38,7 +38,7 @@ export function PerformanceBarChart({ stats, courses = [] }) {
     : 137;
 
   return (
-    <div className="bg-card border border-border/70 rounded-3xl p-6 sm:p-7 shadow-xs">
+    <div className="bg-card border border-border/70 rounded-2xl p-6 sm:p-7 shadow-xs">
       {/* Card Header */}
       <div className="flex items-center justify-between mb-6">
         <div>

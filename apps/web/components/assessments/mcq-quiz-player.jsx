@@ -213,7 +213,7 @@ export function McqQuizPlayer({
             : "border-amber-500/30 bg-amber-500/5 text-foreground"
         }`}>
           <div className="flex justify-center">
-            <div className={`h-20 w-20 rounded-3xl flex items-center justify-center shadow-xs ${
+            <div className={`h-20 w-20 rounded-2xl flex items-center justify-center shadow-xs ${
               isPass 
                 ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20" 
                 : "bg-amber-500/10 text-amber-500 border border-amber-500/20"
