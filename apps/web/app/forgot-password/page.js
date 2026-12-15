@@ -187,7 +187,7 @@ function ForgotPasswordContent() {
                 Reset your password
               </h2>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Enter your work or institution email address and we'll send you a secure link to set a new password.
+                Enter your work or institution email address and we&apos;ll send you a secure link to set a new password.
               </p>
             </div>
 
@@ -214,7 +214,7 @@ function ForgotPasswordContent() {
                     autoFocus
                   />
                   <p className="text-[11px] text-muted-foreground">
-                    We'll never share your email with anyone else.
+                    We&apos;ll never share your email with anyone else.
                   </p>
                 </div>
 

@@ -95,6 +95,7 @@ function AssignmentBuilderForm({
   });
 
   const [passingScore, setPassingScore] = useState(initialAssignment?.passingScore || 70);
+  const [localError, setLocalError] = useState("");
 
   const totalPoints = rubricCriteria.reduce((sum, c) => sum + (Number(c.maxPoints) || 0), 0);
 
@@ -112,9 +113,10 @@ function AssignmentBuilderForm({
 
   const handleRemoveCriterion = (idx) => {
     if (rubricCriteria.length <= 1) {
-      alert("An assignment must have at least one rubric criterion.");
+      setLocalError("An assignment must have at least one rubric criterion.");
       return;
     }
+    setLocalError("");
     setRubricCriteria(rubricCriteria.filter((_, i) => i !== idx));
   };
 
@@ -130,9 +132,10 @@ function AssignmentBuilderForm({
   const handleSave = (e) => {
     e.preventDefault();
     if (!title.trim()) {
-      alert("Please provide an assignment title.");
+      setLocalError("Please provide an assignment title.");
       return;
     }
+    setLocalError("");
 
     const payload = {
       title,
@@ -179,7 +182,7 @@ function AssignmentBuilderForm({
             <X size={20} />
           </button>
         </CardHeader>
-        {error && <p role="alert" className="px-6 pt-4 text-sm text-destructive">{error}</p>}
+        {(localError || error) && <p role="alert" className="px-6 pt-4 text-sm text-destructive">{localError || error}</p>}
 
         {/* Tab Switcher */}
         <div className="flex border-b border-border bg-muted/20 px-5 text-sm font-bold gap-6 shrink-0">

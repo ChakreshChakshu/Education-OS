@@ -15,6 +15,7 @@ export default function InstituteLiveSchedulePage() {
   const [sessions, setSessions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [now] = useState(() => Date.now());
 
   const canManage = dashboardAccess.canManageCourses && dashboardAccess.portalMode !== "STUDENT";
 
@@ -49,7 +50,6 @@ export default function InstituteLiveSchedulePage() {
     );
   }
 
-  const now = Date.now();
   const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
   return (

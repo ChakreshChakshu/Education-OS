@@ -50,6 +50,7 @@ function CoursesContent() {
   const [search, setSearch] = useState("");
   const [highlightCourseId, setHighlightCourseId] = useState(null);
   const [enrollmentBanner, setEnrollmentBanner] = useState(false);
+  const [actionError, setActionError] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [dataLoading, setDataLoading] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -160,10 +161,10 @@ function CoursesContent() {
         const firstLessonId = modRes.data?.[0]?.id || "first";
         router.push(`/dashboard/courses/${courseId}/lesson/${firstLessonId}`);
       } else {
-        alert(res.error || "Failed to enroll in course");
+        setActionError(res.error || "Failed to enroll in course");
       }
     } catch (err) {
-      alert(err.message || "Failed to enroll in course");
+      setActionError(err.message || "Failed to enroll in course");
     } finally {
       setEnrollingId(null);
     }
@@ -183,7 +184,7 @@ function CoursesContent() {
   const handleFileUpload = async (file) => {
     if (!file) return;
     if (!file.type.startsWith("image/")) {
-      alert("Please upload a valid image file (PNG, JPG, WebP)");
+      setActionError("Please upload a valid image file (PNG, JPG, WebP)");
       return;
     }
 
@@ -258,7 +259,7 @@ function CoursesContent() {
     const res = await ApiClient.createCourse(payload);
 
     if (!res.success || !res.data) {
-      alert(res.error || "Failed to create course. Please verify your inputs.");
+      setActionError(res.error || "Failed to create course. Please verify your inputs.");
       setLoading(false);
       return;
     }
@@ -298,6 +299,12 @@ function CoursesContent() {
 
   return (
     <div className="space-y-6">
+      {actionError && (
+        <div role="alert" className="p-3 rounded-xl border border-destructive/30 bg-destructive/10 text-destructive text-xs font-semibold flex items-center justify-between gap-2">
+          <span>{actionError}</span>
+          <button type="button" onClick={() => setActionError("")} className="underline cursor-pointer">Dismiss</button>
+        </div>
+      )}
       {/* Header Bar */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-6 md:p-8 rounded-2xl border border-border/80 shadow-xs">
         <div>

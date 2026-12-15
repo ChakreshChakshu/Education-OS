@@ -46,6 +46,7 @@ function StudentsContent() {
   const [batchesByCourse, setBatchesByCourse] = useState({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState(null);
 
   // Filters
   const [search, setSearch] = useState("");
@@ -240,40 +241,43 @@ function StudentsContent() {
   };
 
   // Remove single enrollment from cohort
-  const handleDeleteEnrollment = async (enrollmentId, studentName, courseTitle = "") => {
+  const handleDeleteEnrollment = (enrollmentId, studentName, courseTitle = "") => {
     const courseText = courseTitle ? ` from "${courseTitle}"` : " from the course cohort";
-    if (!confirm(`Are you sure you want to remove ${studentName || "this student"}${courseText}?`)) {
-      return;
-    }
-    try {
-      setEnrollments((prev) => prev.filter((e) => e.id !== enrollmentId));
-      await ApiClient.deleteEnrollment(enrollmentId);
-    } catch (err) {
-      console.error("Failed to delete enrollment:", err);
-      fetchData(true);
-    }
+    setPendingConfirm({
+      message: `Remove ${studentName || "this student"}${courseText}?`,
+      onConfirm: async () => {
+        try {
+          setEnrollments((prev) => prev.filter((e) => e.id !== enrollmentId));
+          await ApiClient.deleteEnrollment(enrollmentId);
+        } catch (err) {
+          console.error("Failed to delete enrollment:", err);
+          fetchData(true);
+        }
+      }
+    });
   };
 
   // Remove all enrollments for a student
-  const handleDeleteAllStudentEnrollments = async (student) => {
+  const handleDeleteAllStudentEnrollments = (student) => {
     const count = student.enrollments.length;
     const confirmMsg =
       count > 1
-        ? `Are you sure you want to remove ${student.studentName || "this student"} from ALL ${count} courses?\n\nThis will unenroll the student from all current course cohorts.`
-        : `Are you sure you want to remove ${student.studentName || "this student"} from the course cohort?`;
+        ? `Remove ${student.studentName || "this student"} from ALL ${count} courses?`
+        : `Remove ${student.studentName || "this student"} from the course cohort?`;
 
-    if (!confirm(confirmMsg)) {
-      return;
-    }
-
-    try {
-      const ids = student.enrollments.map((en) => en.id);
-      setEnrollments((prev) => prev.filter((e) => !ids.includes(e.id)));
-      await Promise.all(ids.map((id) => ApiClient.deleteEnrollment(id)));
-    } catch (err) {
-      console.error("Failed to delete student enrollments:", err);
-      fetchData(true);
-    }
+    setPendingConfirm({
+      message: confirmMsg,
+      onConfirm: async () => {
+        try {
+          const ids = student.enrollments.map((en) => en.id);
+          setEnrollments((prev) => prev.filter((e) => !ids.includes(e.id)));
+          await Promise.all(ids.map((id) => ApiClient.deleteEnrollment(id)));
+        } catch (err) {
+          console.error("Failed to delete student enrollments:", err);
+          fetchData(true);
+        }
+      }
+    });
   };
 
   // Filtered roster
@@ -403,6 +407,29 @@ function StudentsContent() {
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto">
+      {pendingConfirm && (
+        <div role="alertdialog" className="p-3.5 rounded-xl border border-destructive/30 bg-destructive/10 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="font-semibold text-foreground">{pendingConfirm.message}</span>
+          <div className="flex items-center gap-2">
+            <Button type="button" size="sm" variant="outline" onClick={() => setPendingConfirm(null)} className="h-7 text-xs cursor-pointer">
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              onClick={async () => {
+                const fn = pendingConfirm.onConfirm;
+                setPendingConfirm(null);
+                await fn();
+              }}
+              className="h-7 text-xs cursor-pointer"
+            >
+              Confirm Remove
+            </Button>
+          </div>
+        </div>
+      )}
       {/* Top Header Bar */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-6 md:p-8 rounded-2xl border border-border/80 shadow-xs">
         <div className="space-y-1">

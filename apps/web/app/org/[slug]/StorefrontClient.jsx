@@ -273,7 +273,7 @@ export default function StorefrontClient({ tenant, initialCourses }) {
                     <Star key={idx} size={16} weight="fill" />
                   ))}
                 </div>
-                <p className="text-sm text-zinc-300 italic">"{item.quote}"</p>
+                <p className="text-sm text-zinc-300 italic">&ldquo;{item.quote}&rdquo;</p>
               </div>
               <div className="border-t border-zinc-800 pt-3">
                 <span className="text-xs font-semibold text-white block">{item.author}</span>

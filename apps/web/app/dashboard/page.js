@@ -69,6 +69,7 @@ function DashboardOverview() {
   const [allCatalogCourses, setAllCatalogCourses] = useState([]);
   const [activeCourse, setActiveCourse] = useState(null);
   const [enrollingCourseId, setEnrollingCourseId] = useState(null);
+  const [enrollError, setEnrollError] = useState("");
   const [loading, setLoading] = useState(Boolean(tenantId));
 
   useEffect(() => {
@@ -166,10 +167,10 @@ function DashboardOverview() {
         const firstLessonId = modRes.data?.[0]?.id || "first";
         router.push(`/dashboard/courses/${course.id}/lesson/${firstLessonId}`);
       } else {
-        alert(res.error || "Failed to enroll in course");
+        setEnrollError(res.error || "Failed to enroll in course");
       }
     } catch (err) {
-      alert(err.message || "Failed to enroll in course");
+      setEnrollError(err.message || "Failed to enroll in course");
     } finally {
       setEnrollingCourseId(null);
     }
@@ -352,6 +353,12 @@ function DashboardOverview() {
       <div className="flex flex-col xl:flex-row gap-6 items-start animate-in fade-in duration-200">
         {/* Main Content (Center 2-Column Stage) */}
         <div className="flex-1 min-w-0 space-y-6 w-full">
+          {enrollError && (
+            <div role="alert" className="p-3 rounded-xl border border-destructive/30 bg-destructive/10 text-destructive text-xs font-semibold flex items-center justify-between gap-2">
+              <span>{enrollError}</span>
+              <button type="button" onClick={() => setEnrollError("")} className="underline cursor-pointer">Dismiss</button>
+            </div>
+          )}
           {/* Greeting Header */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>

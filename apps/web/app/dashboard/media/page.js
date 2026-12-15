@@ -59,7 +59,6 @@ export default function MediaLibraryPage() {
   };
 
   const handleDelete = async (id) => {
-    if (!confirm("Delete this media asset permanently?")) return;
     setBusyId(id);
     setMessage(null);
     const res = await ApiClient.deleteMediaAsset(id, { tenantId: activeTenant.id });

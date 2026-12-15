@@ -172,7 +172,7 @@ function ActivateContent() {
                 Set Your Password
               </h2>
               <p className="text-xs text-muted-foreground">
-                You've been invited to join <span className="font-semibold text-foreground">{tokenData?.tenantName}</span>. Choose a secure password to access your student dashboard.
+                You&apos;ve been invited to join <span className="font-semibold text-foreground">{tokenData?.tenantName}</span>. Choose a secure password to access your student dashboard.
               </p>
             </div>
 

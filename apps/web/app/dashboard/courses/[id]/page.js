@@ -181,7 +181,6 @@ export default function CourseDetailPage({ params: paramsPromise }) {
   };
 
   const handleDeleteModule = async (moduleId) => {
-    if (!confirm("Are you sure you want to delete this module?")) return;
     setIsDeleting(moduleId);
     try {
       const res = await ApiClient.deleteCourseModule(courseId, moduleId);
