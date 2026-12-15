@@ -60,7 +60,10 @@ export default function PlatformUsersPage() {
               {users.map((u) => (
                 <div key={u.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="font-bold text-sm">{u.name} {u.isPlatformAdmin && <Badge className="ml-1 text-[10px]">PLATFORM ADMIN</Badge>}</p>
+                    <div className="font-bold text-sm flex items-center gap-1.5">
+                      <span>{u.name}</span>
+                      {u.isPlatformAdmin && <Badge className="text-[10px]">PLATFORM ADMIN</Badge>}
+                    </div>
                     <p className="text-xs font-mono text-muted-foreground">{u.email} · {u.tenantCount} workspace(s)</p>
                   </div>
                   <div className="flex items-center gap-2">

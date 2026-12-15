@@ -1,5 +1,6 @@
 const { authenticateJWT } = require('../../../middleware/auth');
 const { isUuid, getUserId } = require('../../../middleware/tenantScope');
+const { setAuthCookies, generateCsrfToken } = require('../../../middleware/authCookies');
 
 async function adminRoutes(fastify, options) {
   const container = options.container;
@@ -8,27 +9,73 @@ async function adminRoutes(fastify, options) {
     request.container = container;
   });
 
-  fastify.addHook('onRequest', authenticateJWT);
-
-  fastify.addHook('preHandler', async (request, reply) => {
-    const userId = getUserId(request);
-    if (!isUuid(userId)) {
-      return reply.code(403).send({ success: false, error: 'Platform administrator access required.' });
+  // Dedicated Platform Operator Login (completely separate from student/institute /login)
+  fastify.post(
+    '/login',
+    {
+      config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+      schema: {
+        body: {
+          type: 'object',
+          required: ['email', 'password'],
+          properties: {
+            email: { type: 'string', format: 'email' },
+            password: { type: 'string', minLength: 1 }
+          }
+        }
+      }
+    },
+    async (request, reply) => {
+      const useCase = container.resolve('LoginUserUseCase');
+      const result = await useCase.execute({
+        ...request.body,
+        userAgent: request.headers['user-agent'],
+        ipAddress: request.ip
+      });
+      if (result.isFailure) {
+        return reply.status(401).send({ success: false, error: result.error });
+      }
+      const data = result.getValue();
+      const db = container.resolve('DatabaseClient');
+      const { rows } = await db.query(
+        `SELECT is_platform_admin, status FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
+        [data.user.id]
+      );
+      if (!rows[0] || rows[0].status !== 'ACTIVE' || rows[0].is_platform_admin !== true) {
+        return reply.status(403).send({ success: false, error: 'Platform operator access required.' });
+      }
+      const csrfToken = generateCsrfToken();
+      setAuthCookies(reply, { accessToken: data.accessToken, refreshToken: data.refreshToken, csrfToken });
+      return reply.status(200).send({
+        success: true,
+        user: { ...data.user, isPlatformAdmin: true },
+        csrfToken
+      });
     }
-    const db = container.resolve('DatabaseClient');
-    const { rows } = await db.query(
-      `SELECT is_platform_admin, status FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
-      [userId]
-    );
-    const caller = rows[0];
-    if (!caller || caller.status !== 'ACTIVE' || caller.is_platform_admin !== true) {
-      return reply.code(403).send({ success: false, error: 'Platform administrator access required.' });
-    }
-  });
+  );
 
-  fastify.get('/overview', async () => {
+  await fastify.register(async function protectedAdminRoutes(scoped) {
+    scoped.addHook('onRequest', authenticateJWT);
+
+    scoped.addHook('preHandler', async (request, reply) => {
+      const userId = getUserId(request);
+      if (!isUuid(userId)) {
+        return reply.code(403).send({ success: false, error: 'Platform administrator access required.' });
+      }
+      const db = container.resolve('DatabaseClient');
+      const { rows } = await db.query(
+        `SELECT is_platform_admin, status FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
+        [userId]
+      );
+      const caller = rows[0];
+      if (!caller || caller.status !== 'ACTIVE' || caller.is_platform_admin !== true) {
+        return reply.code(403).send({ success: false, error: 'Platform administrator access required.' });
+      }
+    });
+
+    scoped.get('/overview', async () => {
     const db = container.resolve('DatabaseClient');
-    const [tenants, users, courses, media, outbox, jobs] = await Promise.all([
+    const [tenants, users, courses, media, outbox, jobs, growthTrend, topTenants, queueCounts] = await Promise.all([
       db.query(
         `SELECT COUNT(*)::int AS total,
                 COUNT(*) FILTER (WHERE status = 'ACTIVE')::int AS active,
@@ -53,7 +100,34 @@ async function adminRoutes(fastify, options) {
          FROM media_assets WHERE deleted_at IS NULL`
       ),
       db.query(`SELECT COUNT(*)::int AS failed_outbox FROM outbox_events WHERE status = 'FAILED'`),
-      db.query(`SELECT COUNT(*)::int AS failed_jobs FROM jobs WHERE status = 'FAILED'`)
+      db.query(`SELECT COUNT(*)::int AS failed_jobs FROM jobs WHERE status = 'FAILED'`),
+      db.query(
+        `WITH days AS (
+           SELECT generate_series(CURRENT_DATE - INTERVAL '13 days', CURRENT_DATE, INTERVAL '1 day')::date AS day
+         )
+         SELECT to_char(d.day, 'Mon DD') AS label,
+                (SELECT COUNT(*)::int FROM users u WHERE u.deleted_at IS NULL AND u.created_at::date = d.day) AS users,
+                (SELECT COUNT(*)::int FROM tenants t WHERE t.deleted_at IS NULL AND t.created_at::date = d.day) AS tenants
+         FROM days d
+         ORDER BY d.day ASC`
+      ),
+      db.query(
+        `SELECT t.name, t.slug,
+                (SELECT COUNT(*)::int FROM courses c WHERE c.tenant_id = t.id AND c.deleted_at IS NULL) AS courses,
+                (SELECT COUNT(DISTINCT e.student_user_id)::int FROM enrollments e WHERE e.tenant_id = t.id AND e.status = 'ACTIVE') AS students
+         FROM tenants t
+         WHERE t.deleted_at IS NULL
+         ORDER BY students DESC, courses DESC
+         LIMIT 6`
+      ),
+      db.query(
+        `SELECT status, COUNT(*)::int AS count FROM (
+           SELECT status FROM outbox_events
+           UNION ALL
+           SELECT status FROM jobs
+         ) q
+         GROUP BY status`
+      )
     ]);
 
     return {
@@ -71,6 +145,20 @@ async function adminRoutes(fastify, options) {
           failedOutbox: outbox.rows[0]?.failed_outbox || 0,
           failedJobs: jobs.rows[0]?.failed_jobs || 0
         },
+        growthTrend: growthTrend.rows.map((r) => ({
+          label: r.label,
+          users: r.users || 0,
+          tenants: r.tenants || 0
+        })),
+        topTenants: topTenants.rows.map((r) => ({
+          name: r.slug || r.name,
+          Courses: r.courses || 0,
+          Students: r.students || 0
+        })),
+        queueBreakdown: queueCounts.rows.map((r) => ({
+          status: r.status,
+          count: r.count || 0
+        })),
         integrations: {
           r2Configured: Boolean(process.env.R2_ACCOUNT_ID && process.env.R2_PRIVATE_BUCKET_NAME),
           resendConfigured: Boolean(process.env.RESEND_API_KEY),
@@ -80,7 +168,7 @@ async function adminRoutes(fastify, options) {
     };
   });
 
-  fastify.get('/tenants', async () => {
+  scoped.get('/tenants', async () => {
     const db = container.resolve('DatabaseClient');
     const { rows } = await db.query(
       `SELECT t.id, t.name, t.slug, t.status, t.created_at,
@@ -109,7 +197,7 @@ async function adminRoutes(fastify, options) {
     };
   });
 
-  fastify.patch(
+  scoped.patch(
     '/tenants/:id/status',
     {
       schema: {
@@ -130,7 +218,7 @@ async function adminRoutes(fastify, options) {
     }
   );
 
-  fastify.get('/users', async (request) => {
+  scoped.get('/users', async (request) => {
     const db = container.resolve('DatabaseClient');
     const q = typeof request.query?.q === 'string' ? request.query.q.trim().toLowerCase() : '';
     const { rows } = await db.query(
@@ -157,7 +245,7 @@ async function adminRoutes(fastify, options) {
     };
   });
 
-  fastify.post(
+  scoped.post(
     '/users/:id/revoke-sessions',
     {
       schema: {
@@ -174,7 +262,7 @@ async function adminRoutes(fastify, options) {
     }
   );
 
-  fastify.get('/jobs', async () => {
+  scoped.get('/jobs', async () => {
     const db = container.resolve('DatabaseClient');
     const [outbox, jobs] = await Promise.all([
       db.query(
@@ -219,7 +307,7 @@ async function adminRoutes(fastify, options) {
     };
   });
 
-  fastify.post(
+  scoped.post(
     '/jobs/:id/retry',
     {
       schema: {
@@ -248,6 +336,7 @@ async function adminRoutes(fastify, options) {
       return { success: true };
     }
   );
+  });
 }
 
 module.exports = adminRoutes;

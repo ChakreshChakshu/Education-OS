@@ -67,6 +67,22 @@ async function publicRoutes(fastify, options) {
 
       const data = result.getValue();
 
+      // Platform operators have their own dedicated /admin/login and cannot enter student/institute portals.
+      try {
+        const db = container.resolve('DatabaseClient');
+        if (db?.query) {
+          const { rows } = await db.query('SELECT is_platform_admin FROM users WHERE id = $1 LIMIT 1', [data.user.id]);
+          if (rows[0]?.is_platform_admin === true) {
+            return reply.status(403).send({
+              success: false,
+              error: 'Platform operators must sign in at /admin/login.'
+            });
+          }
+        }
+      } catch {
+        // Ignore when DatabaseClient is not registered in isolated unit tests.
+      }
+
       // Web clients: httpOnly cookies (see docs/auth_and_authorization.md). Mobile/API
       // clients that ignore Set-Cookie still get the tokens in the body below.
       const csrfToken = generateCsrfToken();

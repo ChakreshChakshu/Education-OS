@@ -42,7 +42,8 @@ import {
   LockSimple,
   ChartLineUp,
   VideoCamera,
-  FilmStrip
+  FilmStrip,
+  ShieldCheck
 } from "@phosphor-icons/react";
 
 export default function DashboardLayout({ children }) {
@@ -73,12 +74,14 @@ export default function DashboardLayout({ children }) {
     if (!loading && !user) {
       const redirectUrl = pathname ? `/login?redirect=${encodeURIComponent(pathname)}` : "/login";
       router.replace(redirectUrl);
+    } else if (!loading && user?.isPlatformAdmin) {
+      router.replace("/admin");
     } else if (!loading && !notEnrolledInSubdomain && !routeAllowed) {
       router.replace("/dashboard/courses");
     }
   }, [loading, user, notEnrolledInSubdomain, routeAllowed, pathname, router]);
 
-  if (loading || !user) {
+  if (loading || !user || user.isPlatformAdmin) {
     return (
       <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6">
         <div className="flex flex-col items-center gap-3">
@@ -145,7 +148,8 @@ export default function DashboardLayout({ children }) {
   const navItems = portalMode === "STUDENT" ? [
     { name: "My Learning", href: "/dashboard", icon: GraduationCap },
     { name: "Course Catalog", href: "/dashboard/courses", icon: BookOpen },
-    { name: "Settings & Profile", href: "/dashboard/settings", icon: Gear }
+    { name: "Settings & Profile", href: "/dashboard/settings", icon: Gear },
+    ...(user?.isPlatformAdmin ? [{ name: "Platform Admin", href: "/admin", icon: ShieldCheck }] : [])
   ] : [
     { name: "Overview", href: "/dashboard", icon: SquaresFour },
     ...(canManageTenant ? [{ name: "Analytics", href: "/dashboard/analytics", icon: ChartLineUp }] : []),
@@ -154,7 +158,8 @@ export default function DashboardLayout({ children }) {
     { name: "Media Library", href: "/dashboard/media", icon: FilmStrip },
     ...(canManageTenant ? [{ name: "Institutions & Branches", href: "/dashboard/tenants", icon: Buildings }] : []),
     { name: "Students & Cohorts", href: "/dashboard/students", icon: Users },
-    { name: canManageTenant ? "Settings & Config" : "Settings & Profile", href: "/dashboard/settings", icon: Gear }
+    { name: canManageTenant ? "Settings & Config" : "Settings & Profile", href: "/dashboard/settings", icon: Gear },
+    ...(user?.isPlatformAdmin ? [{ name: "Platform Admin", href: "/admin", icon: ShieldCheck }] : [])
   ];
 
   const handleLogout = () => {

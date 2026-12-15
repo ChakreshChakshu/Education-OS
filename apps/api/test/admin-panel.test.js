@@ -131,3 +131,57 @@ test('institute analytics and live-classes routes enforce tenant permissions', a
   assert.equal(res.json().data.summary.quizPassRate, 50);
   assert.equal(res.json().data.summary.pendingGrading, 3);
 });
+
+test('POST /api/v1/admin/login admits only active platform admins', async (t) => {
+  const operatorId = randomUUID();
+  const regularId = randomUUID();
+
+  const services = {
+    TokenService: { verifyToken: () => null },
+    LoginUserUseCase: {
+      execute: async ({ email }) => ({
+        isFailure: false,
+        getValue: () => ({
+          accessToken: `acc-${email}`,
+          refreshToken: `ref-${email}`,
+          user: { id: email === 'op@example.test' ? operatorId : regularId, email }
+        })
+      })
+    },
+    DatabaseClient: {
+      query: async (sql, params) => {
+        if (sql.includes('SELECT is_platform_admin, status FROM users')) {
+          return {
+            rows: [{ is_platform_admin: params[0] === operatorId, status: 'ACTIVE' }]
+          };
+        }
+        return { rows: [] };
+      }
+    }
+  };
+
+  const app = Fastify();
+  t.after(() => app.close());
+  await app.register(require('@fastify/cookie'));
+  await app.register(adminRoutes, {
+    prefix: '/api/v1/admin',
+    container: { resolve: (name) => services[name] }
+  });
+
+  const denied = await app.inject({
+    method: 'POST',
+    url: '/api/v1/admin/login',
+    payload: { email: 'user@example.test', password: 'secret' }
+  });
+  assert.equal(denied.statusCode, 403);
+  assert.equal(denied.headers['set-cookie'], undefined);
+
+  const allowed = await app.inject({
+    method: 'POST',
+    url: '/api/v1/admin/login',
+    payload: { email: 'op@example.test', password: 'secret' }
+  });
+  assert.equal(allowed.statusCode, 200);
+  assert.equal(allowed.json().user.isPlatformAdmin, true);
+  assert.ok(allowed.headers['set-cookie']);
+});

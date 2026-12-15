@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TenantLogo } from "@/components/ui/tenant-logo";
 import { StudentClassCard } from "@/components/dashboard/student-class-card";
+import { AnalyticsHub } from "@/components/dashboard/analytics-hub";
 import { resolveCourseThumbnail, handleCourseImageError } from "@/lib/course-media";
 import { 
   Users, 
@@ -43,7 +44,8 @@ import {
   Globe,
   CalendarCheck,
   ArrowUpRight,
-  Gear
+  Gear,
+  VideoCamera
 } from "@phosphor-icons/react";
 
 export default function DashboardOverviewPage() {
@@ -62,6 +64,8 @@ function DashboardOverview() {
   const [adminCourses, setAdminCourses] = useState([]);
   const [adminEnrollments, setAdminEnrollments] = useState([]);
   const [adminBatches, setAdminBatches] = useState([]);
+  const [adminAnalytics, setAdminAnalytics] = useState(null);
+  const [upcomingLive, setUpcomingLive] = useState([]);
   const [courseSearch, setCourseSearch] = useState("");
 
   // Student portal data
@@ -86,6 +90,13 @@ function DashboardOverview() {
           setAdminCourses(courseRes?.success && Array.isArray(courseRes.data) ? courseRes.data : []);
           setAdminEnrollments(enrollRes?.success && Array.isArray(enrollRes.data) ? enrollRes.data : []);
           setAdminBatches(batchRes?.success && Array.isArray(batchRes.data) ? batchRes.data : []);
+          const [analyticsRes, liveRes] = await Promise.all([
+            canManageTenant ? ApiClient.getInstituteAnalytics({ tenantId }) : Promise.resolve(null),
+            ApiClient.getAllLiveClasses({ tenantId })
+          ]);
+          if (!currentRequest) return;
+          setAdminAnalytics(analyticsRes?.success ? analyticsRes.data : null);
+          setUpcomingLive(liveRes?.success && Array.isArray(liveRes.data) ? liveRes.data : []);
           return;
         }
 
@@ -551,6 +562,15 @@ function DashboardOverview() {
             </Button>
           </Link>
 
+          {canManageTenant && (
+            <Link href="/dashboard/analytics">
+              <Button variant="outline" size="sm" className="gap-1.5 font-bold text-xs h-9.5 rounded-xl border-border/80 hover:bg-muted cursor-pointer">
+                <ChartLineUp size={16} weight="bold" className="text-primary" />
+                <span>Analytics</span>
+              </Button>
+            </Link>
+          )}
+
           <Link href="/dashboard/courses">
             <Button size="sm" className="gap-1.5 font-bold text-xs h-9.5 rounded-xl shadow-xs cursor-pointer">
               <Plus size={16} weight="bold" />
@@ -572,8 +592,12 @@ function DashboardOverview() {
           <div className="mt-3">
             <span className="text-2xl sm:text-3xl font-extrabold text-foreground">{adminMetrics.totalCourses}</span>
             <div className="flex items-center gap-2 mt-1">
-              <Badge variant="secondary" className="text-[10px] font-bold py-0 px-1.5">Published</Badge>
-              <span className="text-xs text-muted-foreground font-medium">Active curriculums</span>
+              <Badge variant="secondary" className="text-[10px] font-bold py-0 px-1.5">
+                {adminCourses.filter((c) => c.status === "PUBLISHED").length} published
+              </Badge>
+              <span className="text-xs text-muted-foreground font-medium">
+                {adminCourses.filter((c) => c.status !== "PUBLISHED").length} draft
+              </span>
             </div>
           </div>
         </Card>
@@ -588,8 +612,12 @@ function DashboardOverview() {
           <div className="mt-3">
             <span className="text-2xl sm:text-3xl font-extrabold text-foreground">{adminMetrics.totalStudents}</span>
             <div className="flex items-center gap-2 mt-1">
-              <Badge variant="success" className="text-[10px] font-bold py-0 px-1.5">+18% growth</Badge>
-              <span className="text-xs text-muted-foreground font-medium">Active learners</span>
+              <Badge variant="secondary" className="text-[10px] font-bold py-0 px-1.5">
+                {adminEnrollments.filter((e) => e.status === "COMPLETED").length} completed
+              </Badge>
+              <span className="text-xs text-muted-foreground font-medium">
+                {adminAnalytics?.summary?.pendingGrading ?? 0} pending grading
+              </span>
             </div>
           </div>
         </Card>
@@ -632,6 +660,13 @@ function DashboardOverview() {
           </div>
         </Card>
       </div>
+
+      {/* Interactive Enrollment & Mastery Analytics Hub */}
+      <AnalyticsHub
+        enrollments={adminEnrollments}
+        enrollmentTrend={adminAnalytics?.enrollmentTrend || []}
+        primaryColor={activeTenant?.settings?.branding?.primaryColor || activeTenant?.settings?.primaryColor || "#5b12ed"}
+      />
 
       {/* 2-Column Section: Active Courses & Campus Live Feed */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -764,6 +799,45 @@ function DashboardOverview() {
                 </Link>
               </div>
             )}
+          </Card>
+
+          {/* Upcoming Live Classes Card */}
+          <Card className="shadow-xs border border-border/80 bg-card rounded-2xl overflow-hidden">
+            <CardHeader className="p-5 pb-3 border-b border-border flex flex-row items-center justify-between">
+              <div>
+                <CardTitle className="text-sm font-bold text-foreground flex items-center gap-1.5">
+                  <VideoCamera size={15} className="text-primary" weight="bold" />
+                  <span>Upcoming Live Classes</span>
+                </CardTitle>
+                <CardDescription className="text-[11px] text-muted-foreground">
+                  Across all active cohorts
+                </CardDescription>
+              </div>
+              <Link href="/dashboard/live" className="text-xs font-bold text-primary hover:underline flex items-center gap-1">
+                Schedule <ArrowRight size={13} weight="bold" />
+              </Link>
+            </CardHeader>
+            <CardContent className="p-3 sm:p-4 space-y-2">
+              {upcomingLive.length > 0 ? (
+                upcomingLive.slice(0, 3).map((session) => (
+                  <div key={session.id} className="p-2.5 rounded-xl bg-muted/30 border border-border/60 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-bold text-foreground truncate">{session.title}</p>
+                      <p className="text-[11px] text-muted-foreground truncate">
+                        {session.courseTitle} · {session.batchName}
+                      </p>
+                    </div>
+                    {session.meetUrl && (
+                      <Button asChild size="sm" variant="outline" className="h-7 px-2.5 text-[11px] shrink-0">
+                        <a href={session.meetUrl} target="_blank" rel="noopener noreferrer">Join</a>
+                      </Button>
+                    )}
+                  </div>
+                ))
+              ) : (
+                <p className="p-4 text-center text-xs text-muted-foreground">No upcoming live sessions scheduled.</p>
+              )}
+            </CardContent>
           </Card>
 
           {/* Recent Student Enrollments Live Stream */}

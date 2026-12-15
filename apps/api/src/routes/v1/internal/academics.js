@@ -714,13 +714,15 @@ async function academicsRoutes(fastify, options) {
     const db = container.resolve('DatabaseClient');
     const tenantId = request.tenantId;
 
-    const [courseStats, quizStats, assignmentStats, liveStats, breakdown] = await Promise.all([
+    const [courseStats, quizStats, assignmentStats, liveStats, breakdown, trend] = await Promise.all([
       db.query(
         `SELECT
            COUNT(DISTINCT c.id)::int AS total_courses,
            COUNT(DISTINCT c.id) FILTER (WHERE c.status IN ('PUBLISHED', 'ACTIVE'))::int AS published_courses,
            COUNT(e.id) FILTER (WHERE e.status = 'ACTIVE')::int AS active_enrollments,
            COUNT(e.id) FILTER (WHERE e.status = 'COMPLETED')::int AS completed_enrollments,
+           COUNT(e.id) FILTER (WHERE e.status = 'DROPPED')::int AS dropped_enrollments,
+           COUNT(e.id) FILTER (WHERE e.status = 'SUSPENDED')::int AS suspended_enrollments,
            COALESCE(ROUND(AVG(e.progress_percentage) FILTER (WHERE e.status IN ('ACTIVE', 'COMPLETED'))), 0)::int AS avg_progress
          FROM courses c
          LEFT JOIN enrollments e ON e.course_id = c.id
@@ -769,6 +771,21 @@ async function academicsRoutes(fastify, options) {
          GROUP BY c.id
          ORDER BY active_count DESC, c.created_at DESC`,
         [tenantId]
+      ),
+      db.query(
+        `WITH days AS (
+           SELECT generate_series(CURRENT_DATE - INTERVAL '13 days', CURRENT_DATE, INTERVAL '1 day')::date AS day
+         )
+         SELECT to_char(d.day, 'Mon DD') AS label,
+                d.day::text AS date,
+                COUNT(e.id)::int AS count
+         FROM days d
+         LEFT JOIN enrollments e
+           ON e.tenant_id = $1
+          AND e.enrolled_at::date = d.day
+         GROUP BY d.day
+         ORDER BY d.day ASC`,
+        [tenantId]
       )
     ]);
 
@@ -786,12 +803,19 @@ async function academicsRoutes(fastify, options) {
           publishedCourses: summaryRow.published_courses || 0,
           activeEnrollments: summaryRow.active_enrollments || 0,
           completedEnrollments: summaryRow.completed_enrollments || 0,
+          droppedEnrollments: summaryRow.dropped_enrollments || 0,
+          suspendedEnrollments: summaryRow.suspended_enrollments || 0,
           avgProgress: summaryRow.avg_progress || 0,
           quizPassRate,
           quizSubmissions: quizRow.total_submissions || 0,
           pendingGrading: assignmentStats.rows[0]?.pending_grading || 0,
           upcomingLiveClasses: liveStats.rows[0]?.upcoming_live_classes || 0
         },
+        enrollmentTrend: trend.rows.map((r) => ({
+          label: r.label,
+          date: r.date,
+          count: r.count || 0
+        })),
         courseBreakdown: breakdown.rows.map((r) => ({
           id: r.id,
           title: r.title,

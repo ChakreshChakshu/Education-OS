@@ -11,7 +11,7 @@ import {
   Users,
   Queue,
   SquaresFour,
-  ArrowLeft
+  SignOut
 } from "@phosphor-icons/react";
 
 const ADMIN_NAV = [
@@ -22,30 +22,39 @@ const ADMIN_NAV = [
 ];
 
 export default function PlatformAdminLayout({ children }) {
-  const { user, loading } = useAuth();
+  const { user, loading, logout } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
 
+  const isLoginPage = pathname === "/admin/login";
   const isPlatformAdmin = Boolean(user?.isPlatformAdmin);
 
   useEffect(() => {
-    if (!loading && !user) {
-      router.replace(`/login?redirect=${encodeURIComponent(pathname || "/admin")}`);
-    } else if (!loading && user && !isPlatformAdmin) {
-      router.replace("/dashboard");
+    if (isLoginPage || loading) return;
+    if (!user || !isPlatformAdmin) {
+      router.replace("/admin/login");
     }
-  }, [loading, user, isPlatformAdmin, pathname, router]);
+  }, [isLoginPage, loading, user, isPlatformAdmin, router]);
+
+  if (isLoginPage) {
+    return <>{children}</>;
+  }
 
   if (loading || !user || !isPlatformAdmin) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background text-sm text-muted-foreground">
+      <div className="min-h-[100dvh] flex items-center justify-center bg-background text-sm text-muted-foreground">
         Verifying platform operator access...
       </div>
     );
   }
 
+  const handleSignOut = () => {
+    logout();
+    router.replace("/admin/login");
+  };
+
   return (
-    <div className="min-h-screen flex bg-background text-foreground">
+    <div className="min-h-[100dvh] flex bg-background text-foreground">
       <aside className="w-64 border-r border-border bg-card flex flex-col justify-between p-4 shrink-0">
         <div className="space-y-6">
           <div className="flex items-center gap-2.5 px-2">
@@ -78,12 +87,13 @@ export default function PlatformAdminLayout({ children }) {
           </nav>
         </div>
 
-        <Button asChild variant="outline" size="sm" className="w-full justify-start gap-2 text-xs">
-          <Link href="/dashboard">
-            <ArrowLeft size={14} />
-            <span>Back to Dashboard</span>
-          </Link>
-        </Button>
+        <div className="space-y-2 border-t border-border/70 pt-3">
+          <p className="text-[11px] font-mono text-muted-foreground truncate px-1">{user.email}</p>
+          <Button type="button" variant="outline" size="sm" onClick={handleSignOut} className="w-full justify-start gap-2 text-xs cursor-pointer">
+            <SignOut size={14} />
+            <span>Sign Out</span>
+          </Button>
+        </div>
       </aside>
 
       <main className="flex-1 p-6 sm:p-8 overflow-y-auto max-w-7xl">{children}</main>

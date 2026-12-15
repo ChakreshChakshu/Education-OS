@@ -1060,6 +1060,22 @@ class ApiClient {
       return { success: false, error: err.message };
     }
   }
+
+  static async adminLogin(email, password) {
+    try {
+      const res = await fetch(`${API_BASE_URL}/admin/login`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Operator sign-in failed');
+      return data;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
 }
 
 export { ApiClient };
