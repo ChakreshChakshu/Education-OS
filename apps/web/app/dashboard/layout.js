@@ -163,7 +163,7 @@ export default function DashboardLayout({ children }) {
   };
 
   return (
-    <div className="flex h-screen bg-background overflow-hidden font-sans text-foreground">
+    <div className="flex h-[100dvh] bg-background overflow-hidden font-sans text-foreground">
       {/* Sidebar */}
       <aside
         className={`${

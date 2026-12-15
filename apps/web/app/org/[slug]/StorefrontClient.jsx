@@ -161,10 +161,10 @@ export default function StorefrontClient({ tenant, initialCourses }) {
 
                   {/* Card Body */}
                   <div className="p-5 space-y-3">
-                    <h3 className="text-xl font-bold text-white group-hover:text-indigo-300 transition-colors line-clamp-1">
+                    <h3 className="text-xl font-bold text-foreground group-hover:text-primary transition-colors line-clamp-1">
                       {course.title}
                     </h3>
-                    <p className="text-sm text-zinc-400 line-clamp-2 leading-relaxed">
+                    <p className="text-sm text-muted-foreground line-clamp-2 leading-relaxed">
                       {course.shortDescription || "Comprehensive module syllabus covering fundamental theory and hands-on laboratory application."}
                     </p>
                   </div>

@@ -3,14 +3,14 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import {
-  Sparkles,
+  Sparkle as Sparkles,
   SlidersHorizontal,
   Command,
   ShieldCheck,
-  Building2,
-  Video,
-  CheckCircle2,
-} from "lucide-react";
+  Buildings as Building2,
+  VideoCamera as Video,
+  CheckCircle as CheckCircle2,
+} from "@phosphor-icons/react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 
 export default function InteractiveSpotlightBento() {

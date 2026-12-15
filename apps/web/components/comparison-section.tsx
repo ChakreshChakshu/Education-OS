@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { AlertCircle, CheckCircle2, ArrowRight, Check } from "lucide-react";
+import { WarningCircle, CheckCircle, ArrowRight, Check } from "@phosphor-icons/react";
 
 export default function ComparisonSection() {
   return (
@@ -28,7 +28,7 @@ export default function ComparisonSection() {
             <div className="space-y-6 md:pr-6">
               {/* Column Header */}
               <div className="flex items-center gap-2.5 text-muted-foreground">
-                <AlertCircle className="w-4 h-4 shrink-0 text-muted-foreground" />
+                <WarningCircle className="w-4 h-4 shrink-0 text-muted-foreground" />
                 <span className="text-xs font-mono font-semibold tracking-[0.18em] uppercase">
                   Running Legacy Monoliths
                 </span>
@@ -67,7 +67,7 @@ export default function ComparisonSection() {
             <div className="space-y-6 md:pl-6 pt-6 md:pt-0 border-t md:border-t-0 border-border">
               {/* Column Header */}
               <div className="flex items-center gap-2.5 text-primary">
-                <CheckCircle2 className="w-4 h-4 shrink-0 text-primary" />
+                <CheckCircle className="w-4 h-4 shrink-0 text-primary" />
                 <span className="text-xs font-mono font-semibold tracking-[0.18em] uppercase text-primary">
                   Switching to EducationOS
                 </span>

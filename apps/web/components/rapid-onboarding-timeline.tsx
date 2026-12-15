@@ -2,7 +2,7 @@
 
 import React from "react";
 import { motion } from "framer-motion";
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle } from "@phosphor-icons/react";
 
 interface TimelineStep {
   step: number;
@@ -110,7 +110,7 @@ export default function RapidOnboardingTimeline() {
                     className="flex-1 rounded-2xl border border-border bg-card/80 backdrop-blur-md p-5 sm:p-6 shadow-xs hover:border-primary/50 hover:shadow-md transition-all duration-200"
                   >
                     <div className="flex items-center gap-2.5">
-                      <CheckCircle2 className="w-5 h-5 text-primary shrink-0" />
+                      <CheckCircle className="w-5 h-5 text-primary shrink-0" />
                       <h3 className="text-lg sm:text-xl font-bold text-foreground tracking-tight">
                         {item.title}
                       </h3>

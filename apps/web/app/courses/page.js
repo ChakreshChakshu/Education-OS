@@ -260,7 +260,7 @@ function CoursesCatalogContent() {
 
             <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight text-foreground max-w-4xl mx-auto leading-tight">
               One Unified Marketplace. <br />
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary via-indigo-600 to-sky-600 dark:via-indigo-400 dark:to-sky-400">
+              <span className="text-primary">
                 Courses Offered Across All Institutions.
               </span>
             </h1>

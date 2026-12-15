@@ -123,7 +123,7 @@ function ResetPasswordContent() {
               <GraduationCap size={24} weight="fill" className="text-primary-foreground" />
             </div>
             <div className="flex flex-col">
-              <span className="font-black text-xl tracking-tight bg-gradient-to-r from-foreground to-foreground/80 bg-clip-text text-transparent">
+              <span className="font-black text-xl tracking-tight text-foreground">
                 EducationOS
               </span>
               <span className="text-[10px] uppercase font-bold tracking-widest text-primary">

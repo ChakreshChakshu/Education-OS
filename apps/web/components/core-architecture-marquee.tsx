@@ -12,15 +12,15 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import {
-  Building2,
-  Video,
-  FileCheck2,
+  Buildings as Building2,
+  VideoCamera as Video,
+  ClipboardText as FileCheck2,
   ShieldCheck,
-  CheckCircle2,
+  CheckCircle as CheckCircle2,
   ArrowRight,
-  Sparkles,
-  ExternalLink,
-} from "lucide-react";
+  Sparkle as Sparkles,
+  ArrowSquareOut as ExternalLink,
+} from "@phosphor-icons/react";
 
 export interface ArchitectureItem {
   id: string;
