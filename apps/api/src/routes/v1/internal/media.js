@@ -213,9 +213,9 @@ async function mediaRoutes(fastify, options) {
     if (!requireTenant(request, reply)) return;
     const db = container.resolve('DatabaseClient');
     const { rows } = await db.query(
-      `SELECT m.id, m.filename, m.mime_type, m.size_bytes, m.storage_key, m.storage_url, m.hls_url, m.status, m.created_at,
+      `SELECT m.id, m.filename, m.mime_type, m.size_bytes, m.storage_key, m.storage_url, m.hls_manifest_url, m.status, m.created_at,
               (SELECT COUNT(*)::int FROM lesson_modules lm
-               WHERE lm.deleted_at IS NULL AND (lm.content_url = m.storage_url OR lm.hls_url = m.hls_url)) AS lesson_count
+               WHERE lm.deleted_at IS NULL AND (lm.content_url = m.storage_url OR (m.hls_manifest_url IS NOT NULL AND lm.hls_url = m.hls_manifest_url))) AS lesson_count
        FROM media_assets m
        WHERE m.tenant_id = $1 AND m.deleted_at IS NULL
        ORDER BY m.created_at DESC
@@ -230,7 +230,7 @@ async function mediaRoutes(fastify, options) {
         mimeType: r.mime_type,
         sizeBytes: Number(r.size_bytes || 0),
         storageUrl: r.storage_url,
-        hlsUrl: r.hls_url,
+        hlsUrl: r.hls_manifest_url,
         status: r.status,
         lessonCount: r.lesson_count || 0,
         createdAt: r.created_at
@@ -271,15 +271,15 @@ async function mediaRoutes(fastify, options) {
     if (!isUuid(request.params.id)) return reply.code(400).send({ success: false, error: 'Invalid media ID.' });
     const db = container.resolve('DatabaseClient');
     const { rows } = await db.query(
-      `SELECT id, storage_key, storage_url, hls_url FROM media_assets
+      `SELECT id, storage_key, storage_url, hls_manifest_url FROM media_assets
        WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
       [request.params.id, request.tenantId]
     );
     if (!rows.length) return reply.code(404).send({ success: false, error: 'Media asset not found.' });
     const asset = rows[0];
     const refs = await db.query(
-      `SELECT 1 FROM lesson_modules WHERE deleted_at IS NULL AND (content_url = $1 OR hls_url = $2) LIMIT 1`,
-      [asset.storage_url, asset.hls_url]
+      `SELECT 1 FROM lesson_modules WHERE deleted_at IS NULL AND (content_url = $1 OR ($2::text IS NOT NULL AND hls_url = $2)) LIMIT 1`,
+      [asset.storage_url, asset.hls_manifest_url]
     );
     if (refs.rows.length > 0) {
       return reply.code(409).send({ success: false, error: 'Remove this media from lessons before deleting it.' });
