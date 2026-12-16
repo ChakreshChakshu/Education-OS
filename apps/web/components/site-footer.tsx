@@ -75,33 +75,38 @@ export default function SiteFooter() {
             </h4>
             <ul className="space-y-2 text-xs sm:text-sm text-muted-foreground">
               <li>
-                <Link href="/" className="hover:text-primary transition-colors">
-                  Home
+                <Link href="/features" className="hover:text-primary transition-colors">
+                  Platform Features
                 </Link>
               </li>
               <li>
-                <a href="#overview" className="hover:text-primary transition-colors">
-                  Product Features
-                </a>
+                <Link href="/solutions" className="hover:text-primary transition-colors">
+                  Institute Solutions
+                </Link>
               </li>
               <li>
-                <a href="#features" className="hover:text-primary transition-colors">
-                  Core Architecture
-                </a>
+                <Link href="/pricing" className="hover:text-primary transition-colors">
+                  Pricing & Plans
+                </Link>
               </li>
               <li>
                 <Link href="/courses" className="hover:text-primary transition-colors">
-                  Course Catalog
+                  For Students (Catalog)
                 </Link>
               </li>
               <li>
-                <Link href="/dashboard" className="hover:text-primary transition-colors">
-                  Live Campus Demo
+                <Link href="/contact" className="hover:text-primary transition-colors">
+                  Contact & Demo
+                </Link>
+              </li>
+              <li>
+                <Link href="/login" className="hover:text-primary transition-colors">
+                  Sign In
                 </Link>
               </li>
               <li>
                 <Link href="/register" className="hover:text-primary transition-colors">
-                  Register Institution
+                  Start Your Institute
                 </Link>
               </li>
             </ul>

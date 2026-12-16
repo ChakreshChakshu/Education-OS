@@ -22,10 +22,10 @@ export default function InteractiveSpotlightBento() {
       {/* Header matching user reference */}
       <div className="text-center max-w-2xl mx-auto mb-12 sm:mb-16 space-y-3">
         <h2 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-foreground">
-          Product Features
+          Everything you need to run classes
         </h2>
         <p className="text-sm sm:text-base text-muted-foreground leading-relaxed">
-          Organize, prioritize, and govern your campus nodes with operational precision in our trusted platform.
+          Manage branches, track student progress, and deliver live or recorded lessons from one simple dashboard.
         </p>
       </div>
 
@@ -41,10 +41,10 @@ export default function InteractiveSpotlightBento() {
 
             <div className="space-y-2">
               <h3 className="text-xl font-bold text-foreground tracking-tight">
-                Campus Isolation
+                Private Campus Spaces
               </h3>
               <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-                Unlock autonomous governance. Connect your branches, enforce tenant isolation, streamline departmental workflows, and supercharge accreditation reporting with ease.
+                Keep each institute or branch completely separate. Manage your own teachers, courses, and student lists without mixing data.
               </p>
             </div>
           </div>
