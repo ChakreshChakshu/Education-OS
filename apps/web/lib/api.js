@@ -383,6 +383,127 @@ class ApiClient {
     }
   }
 
+  static async getQuizAssessment(moduleId) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/quizzes/${moduleId}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load quiz assessment');
+      return data;
+    } catch (err) {
+      console.error('API getQuizAssessment Error:', err.message);
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async submitQuizAttempt(moduleId, { answers, batchId } = {}) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/quizzes/${moduleId}/attempts`, {
+        method: 'POST',
+        body: JSON.stringify({ answers: answers || {}, batchId: batchId || null })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to submit quiz attempt');
+      return data;
+    } catch (err) {
+      console.error('API submitQuizAttempt Error:', err.message);
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async getCourseGradebook(courseId) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/courses/${courseId}/gradebook`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to fetch course gradebook');
+      return data;
+    } catch (err) {
+      console.error('API getCourseGradebook Error:', err.message);
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async overrideScoreResult(scoreResultId, { marksEarned, feedback }) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/score-results/${scoreResultId}/override`, {
+        method: 'POST',
+        body: JSON.stringify({ marksEarned, feedback })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to override score');
+      return data;
+    } catch (err) {
+      console.error('API overrideScoreResult Error:', err.message);
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async recordManualScore(gradeItemId, { studentUserId, marksEarned, feedback }) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/grade-items/${gradeItemId}/manual-score`, {
+        method: 'POST',
+        body: JSON.stringify({ studentUserId, marksEarned, feedback })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to record manual score');
+      return data;
+    } catch (err) {
+      console.error('API recordManualScore Error:', err.message);
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async updateScoreResultStatus(scoreResultId, { status, feedback }) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/score-results/${scoreResultId}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status, feedback })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update score status');
+      return data;
+    } catch (err) {
+      console.error('API updateScoreResultStatus Error:', err.message);
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async getCourseMyScores(courseId, studentUserId = null) {
+    try {
+      const qs = studentUserId ? `?studentUserId=${encodeURIComponent(studentUserId)}` : '';
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/courses/${courseId}/my-scores${qs}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to fetch course scores');
+      return data;
+    } catch (err) {
+      console.error('API getCourseMyScores Error:', err.message);
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async getMyScoreSummary() {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/scores/my-summary`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to fetch score summary');
+      return data;
+    } catch (err) {
+      console.error('API getMyScoreSummary Error:', err.message);
+      return { success: false, error: err.message };
+    }
+  }
+
+  static async getTenantScoreSummary() {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/scores/tenant-summary`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to fetch tenant score summary');
+      return data;
+    } catch (err) {
+      console.error('API getTenantScoreSummary Error:', err.message);
+      return { success: false, error: err.message };
+    }
+  }
+
   static async getLessonNotes(lessonId) {
     try {
       const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/lessons/${lessonId}/notes`);

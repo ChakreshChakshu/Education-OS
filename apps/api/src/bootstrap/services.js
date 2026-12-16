@@ -52,6 +52,8 @@ const {
   DrizzleUserSessionRepository,
   DrizzleRoleAssignmentRepository,
   DrizzleOutboxRepository,
+  DrizzleGradeItemRepository,
+  DrizzleScoreResultRepository,
   DatabaseClient,
   seedRbacDefaults
 } = infraDatabase;
@@ -153,6 +155,8 @@ function registerServices(container) {
   container.register('LessonNoteRepository', () => new DrizzleLessonNoteRepository(dbClient));
   container.register('LessonBookmarkRepository', () => new DrizzleLessonBookmarkRepository(dbClient));
   container.register('EnrollmentRepository', () => new DrizzleEnrollmentRepository(dbClient));
+  container.register('GradeItemRepository', () => new DrizzleGradeItemRepository(dbClient));
+  container.register('ScoreResultRepository', () => new DrizzleScoreResultRepository(dbClient));
 
   // Media Repositories
   container.register('MediaAssetRepository', () => new DrizzleMediaAssetRepository(dbClient));

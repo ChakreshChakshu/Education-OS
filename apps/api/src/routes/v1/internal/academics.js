@@ -7,6 +7,8 @@ const {
   getUserId,
   isDevAuthBypassEnabled
 } = require('../../../middleware/tenantScope');
+const { learningDomain } = require('../../../bootstrap/domain-bridge');
+const { ScoringService } = learningDomain.application;
 
 async function academicsRoutes(fastify, options) {
   const container = options.container;
@@ -170,7 +172,18 @@ async function academicsRoutes(fastify, options) {
       return;
     }
     const moduleRepo = container.resolve('LessonModuleRepository');
-    const modules = await moduleRepo.findByCourseId(request.params.id);
+    const gradeItemRepo = container.resolve('GradeItemRepository');
+    const canEditModules = isDevAuthBypassEnabled() || (await checkPermission(request, 'lesson.publish'));
+    const [modules, gradeItems] = await Promise.all([
+      moduleRepo.findByCourseId(request.params.id),
+      gradeItemRepo.findByCourseId(request.params.id, { includeInactive: true })
+    ]);
+    const gradeItemByModuleId = new Map(
+      gradeItems
+        .filter((gi) => gi.sourceRefType === 'lesson_module')
+        .map((gi) => [gi.sourceRefId, gi])
+    );
+
     return reply.send({
       success: true,
       data: modules.map((m) => {
@@ -181,6 +194,11 @@ async function academicsRoutes(fastify, options) {
             hlsUrl = `http://localhost:3001/uploads/hls/${match[1]}/master.m3u8`;
           }
         }
+        const rawQuiz = m.quiz || null;
+        const safeQuiz =
+          m.contentType === 'QUIZ' && rawQuiz && !canEditModules
+            ? ScoringService.stripQuizForStudent(rawQuiz)
+            : rawQuiz;
         return {
           id: m.id,
           courseId: m.courseId,
@@ -190,7 +208,8 @@ async function academicsRoutes(fastify, options) {
           hlsUrl,
           order: m.order,
           status: m.status,
-          quiz: m.quiz || null
+          quiz: safeQuiz,
+          gradeItem: gradeItemByModuleId.get(m.id) || null
         };
       })
     });
@@ -199,6 +218,7 @@ async function academicsRoutes(fastify, options) {
   fastify.post('/courses/:id/modules', { preHandler: authorize('lesson.publish') }, async (request, reply) => {
     const moduleRepo = container.resolve('LessonModuleRepository');
     const courseRepo = container.resolve('CourseRepository');
+    const gradeItemRepo = container.resolve('GradeItemRepository');
     const { title, contentType, contentUrl, hlsUrl, order, quiz } = request.body || {};
 
     const course = await courseRepo.findById(request.params.id);
@@ -225,11 +245,26 @@ async function academicsRoutes(fastify, options) {
 
     await moduleRepo.save(newModule);
 
+    let gradeItem = null;
+    if (newModule.contentType === 'QUIZ') {
+      const giConfig = ScoringService.extractGradeItemConfigFromQuiz(newModule.title, newModule.quiz || {});
+      gradeItem = await gradeItemRepo.upsertFromSource({
+        tenantId: course.tenantId,
+        organizationId: course.organizationId || null,
+        courseId: course.id,
+        itemType: 'quiz',
+        sourceRefType: 'lesson_module',
+        sourceRefId: moduleId,
+        ...giConfig
+      });
+    }
+
     return reply.status(201).send({
       success: true,
       data: {
         ...newModule,
-        hlsUrl: hlsUrl || null
+        hlsUrl: hlsUrl || null,
+        gradeItem
       }
     });
   });
@@ -237,6 +272,7 @@ async function academicsRoutes(fastify, options) {
   fastify.put('/courses/:id/modules/:moduleId', { preHandler: authorize('lesson.publish') }, async (request, reply) => {
     const moduleRepo = container.resolve('LessonModuleRepository');
     const courseRepo = container.resolve('CourseRepository');
+    const gradeItemRepo = container.resolve('GradeItemRepository');
     const { moduleId, id: courseId } = request.params;
     const { title, contentType, contentUrl, hlsUrl, order, quiz, status } = request.body || {};
 
@@ -268,15 +304,36 @@ async function academicsRoutes(fastify, options) {
 
     await moduleRepo.save(updatedModule);
 
+    let gradeItem = null;
+    if (updatedModule.contentType === 'QUIZ') {
+      const giConfig = ScoringService.extractGradeItemConfigFromQuiz(
+        updatedModule.title,
+        updatedModule.quiz || {}
+      );
+      gradeItem = await gradeItemRepo.upsertFromSource({
+        tenantId: course.tenantId,
+        organizationId: course.organizationId || null,
+        courseId: course.id,
+        itemType: 'quiz',
+        sourceRefType: 'lesson_module',
+        sourceRefId: moduleId,
+        ...giConfig
+      });
+    }
+
     return reply.send({
       success: true,
-      data: updatedModule
+      data: {
+        ...updatedModule,
+        gradeItem
+      }
     });
   });
 
   fastify.delete('/courses/:id/modules/:moduleId', { preHandler: authorize('lesson.publish') }, async (request, reply) => {
     const moduleRepo = container.resolve('LessonModuleRepository');
     const courseRepo = container.resolve('CourseRepository');
+    const gradeItemRepo = container.resolve('GradeItemRepository');
     const { moduleId, id: courseId } = request.params;
 
     const existing = await moduleRepo.findById(moduleId);
@@ -290,6 +347,9 @@ async function academicsRoutes(fastify, options) {
     }
 
     await moduleRepo.delete(moduleId);
+    if (existing.contentType === 'QUIZ') {
+      await gradeItemRepo.setActiveBySource('lesson_module', moduleId, false);
+    }
 
     return reply.send({
       success: true,

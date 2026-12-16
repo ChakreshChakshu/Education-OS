@@ -32,8 +32,10 @@ try {
     integer: (name) => chainable(),
     jsonb: (name) => chainable(),
     boolean: (name) => chainable(),
+    numeric: (name) => chainable(),
     real: (name) => chainable(),
     doublePrecision: (name) => chainable(),
+    pgEnum: (name, values) => (colName) => chainable(),
     uniqueIndex: (name) => ({
       on: (...cols) => ({ name, type: 'unique', cols })
     }),

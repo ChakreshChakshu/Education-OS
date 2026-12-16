@@ -46,7 +46,19 @@ export function McqQuizBuilderModal({
   const [timeLimitMinutes, setTimeLimitMinutes] = useState(
     initialQuiz?.timeLimitMinutes !== undefined ? initialQuiz.timeLimitMinutes : (initialQuiz?.timeLimit || 15)
   );
-  const [passingScore, setPassingScore] = useState(initialQuiz?.passingScore || 70);
+  const [passingType, setPassingType] = useState(
+    initialQuiz?.passingType === "marks" ? "marks" : "percentage"
+  );
+  const [passingValue, setPassingValue] = useState(
+    initialQuiz?.passingValue !== undefined
+      ? initialQuiz.passingValue
+      : (initialQuiz?.passingScore || 70)
+  );
+  const [scoringPolicy, setScoringPolicy] = useState(initialQuiz?.scoringPolicy || "highest");
+  const [completionRule, setCompletionRule] = useState(initialQuiz?.completionRule || "pass");
+  const [isActive, setIsActive] = useState(
+    initialQuiz?.isActive !== undefined ? Boolean(initialQuiz.isActive) : true
+  );
   const [maxAttempts, setMaxAttempts] = useState(
     initialQuiz?.maxAttempts !== undefined ? initialQuiz.maxAttempts : 3
   );
@@ -238,11 +250,36 @@ export function McqQuizBuilderModal({
       }
     }
 
+    const numericPassVal = Number(passingValue);
+    if (Number.isNaN(numericPassVal) || numericPassVal < 0) {
+      alert("Passing threshold cannot be negative.");
+      setActiveTab("settings");
+      return;
+    }
+    if (passingType === "percentage" && numericPassVal > 100) {
+      alert("Passing percentage must be between 0 and 100.");
+      setActiveTab("settings");
+      return;
+    }
+    if (passingType === "marks" && numericPassVal > totalPoints) {
+      alert(`Passing marks (${numericPassVal}) cannot exceed total quiz marks (${totalPoints}).`);
+      setActiveTab("settings");
+      return;
+    }
+
     const payload = {
       title,
       description,
       timeLimitMinutes: Number(timeLimitMinutes) || 0,
-      passingScore: Number(passingScore) || 70,
+      passingType,
+      passingValue: numericPassVal,
+      passingScore:
+        passingType === "marks" && totalPoints > 0
+          ? Math.round((numericPassVal / totalPoints) * 100)
+          : numericPassVal,
+      scoringPolicy,
+      completionRule,
+      isActive,
       maxAttempts: Number(maxAttempts) || 0,
       shuffleQuestions,
       shuffleOptions,
@@ -611,19 +648,53 @@ export function McqQuizBuilderModal({
                 </div>
 
                 <div className="space-y-1.5 p-4 rounded-xl border border-border bg-card">
-                  <label className="text-xs font-bold text-muted-foreground uppercase flex items-center gap-1.5">
-                    <CheckCircle size={15} className="text-emerald-500" weight="bold" />
-                    <span>Passing Score (%)</span>
+                  <label className="text-xs font-bold text-muted-foreground uppercase flex items-center justify-between gap-1.5">
+                    <span className="flex items-center gap-1.5">
+                      <CheckCircle size={15} className="text-emerald-500" weight="bold" />
+                      <span>Passing Threshold</span>
+                    </span>
+                    <div className="flex items-center bg-muted rounded-lg p-0.5 text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPassingType("percentage");
+                          setPassingValue((prev) => Math.min(100, Number(prev) || 70));
+                        }}
+                        className={`px-1.5 py-0.5 rounded font-bold cursor-pointer ${
+                          passingType === "percentage" ? "bg-card text-foreground shadow-2xs" : "text-muted-foreground"
+                        }`}
+                      >
+                        %
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPassingType("marks");
+                          setPassingValue((prev) =>
+                            Math.min(totalPoints, Math.round(((Number(prev) || 70) / 100) * totalPoints))
+                          );
+                        }}
+                        className={`px-1.5 py-0.5 rounded font-bold cursor-pointer ${
+                          passingType === "marks" ? "bg-card text-foreground shadow-2xs" : "text-muted-foreground"
+                        }`}
+                      >
+                        Marks
+                      </button>
+                    </div>
                   </label>
                   <Input
                     type="number"
-                    min="1"
-                    max="100"
+                    min="0"
+                    max={passingType === "percentage" ? 100 : totalPoints}
                     className="h-10 text-base font-bold font-mono"
-                    value={passingScore}
-                    onChange={(e) => setPassingScore(parseInt(e.target.value) || 70)}
+                    value={passingValue}
+                    onChange={(e) => setPassingValue(parseFloat(e.target.value) || 0)}
                   />
-                  <p className="text-[11px] text-muted-foreground">Threshold to mark module complete.</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {passingType === "marks"
+                      ? `Minimum marks out of ${totalPoints} to pass.`
+                      : "Minimum percentage (0-100%) to pass."}
+                  </p>
                 </div>
 
                 <div className="space-y-1.5 p-4 rounded-xl border border-border bg-card">
@@ -643,6 +714,55 @@ export function McqQuizBuilderModal({
                   </select>
                   <p className="text-[11px] text-muted-foreground">Enforces student retake ceiling.</p>
                 </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5 p-4 rounded-xl border border-border bg-card">
+                  <label className="text-xs font-bold text-muted-foreground uppercase">
+                    Multi-Attempt Scoring Policy
+                  </label>
+                  <select
+                    value={scoringPolicy}
+                    onChange={(e) => setScoringPolicy(e.target.value)}
+                    className="w-full h-10 rounded-xl border border-input bg-background px-3 text-sm font-bold text-foreground"
+                  >
+                    <option value="highest">Highest Score Counts (Recommended)</option>
+                    <option value="latest">Latest Attempt Counts</option>
+                    <option value="average">Average Across Attempts</option>
+                  </select>
+                  <p className="text-[11px] text-muted-foreground">Controls which attempt populates the course gradebook.</p>
+                </div>
+
+                <div className="space-y-1.5 p-4 rounded-xl border border-border bg-card">
+                  <label className="text-xs font-bold text-muted-foreground uppercase">
+                    Lesson Progress Completion Rule
+                  </label>
+                  <select
+                    value={completionRule}
+                    onChange={(e) => setCompletionRule(e.target.value)}
+                    className="w-full h-10 rounded-xl border border-input bg-background px-3 text-sm font-bold text-foreground"
+                  >
+                    <option value="pass">Auto-complete Lesson on Pass</option>
+                    <option value="submit">Auto-complete Lesson on Any Submit</option>
+                    <option value="none">Keep Progress Manual (Decoupled)</option>
+                  </select>
+                  <p className="text-[11px] text-muted-foreground">Keeps curriculum progress separate from raw scores.</p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between p-4 rounded-xl border border-border bg-card">
+                <div className="space-y-0.5">
+                  <p className="text-sm font-bold text-foreground">Active in Course Gradebook</p>
+                  <p className="text-xs text-muted-foreground">
+                    Disable to soft-hide this quiz from active gradebook totals without deleting historical scores.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={isActive}
+                  onChange={(e) => setIsActive(e.target.checked)}
+                  className="h-5 w-5 rounded border-border text-primary cursor-pointer"
+                />
               </div>
 
               {/* Shuffling & Integrity Toggles */}
@@ -762,7 +882,8 @@ export function McqQuizBuilderModal({
         {/* Modal Bottom Actions */}
         <div className="flex items-center justify-between p-4 px-6 border-t border-border bg-muted/20 shrink-0">
           <div className="text-xs text-muted-foreground font-medium hidden sm:inline">
-            {questions.length} questions configured · {totalPoints} total points · Passing threshold: {passingScore}%
+            {questions.length} questions configured · {totalPoints} total marks · Pass:{" "}
+            {passingType === "marks" ? `${passingValue}/${totalPoints} marks` : `${passingValue}%`}
           </div>
           <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
             <Button type="button" variant="outline" size="md" onClick={onClose} className="font-semibold cursor-pointer">

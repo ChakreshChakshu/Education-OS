@@ -13,15 +13,25 @@ class DrizzleLessonModuleRepository extends BaseRepository {
     if (!row) return null;
     const { LessonModule } = require('../domain-learning-bridge');
 
+    let rawQuiz = row.quizJson !== undefined ? row.quizJson : (row.quiz_json !== undefined ? row.quiz_json : row.quiz);
+    if (typeof rawQuiz === 'string') {
+      try {
+        rawQuiz = JSON.parse(rawQuiz);
+      } catch (e) {
+        rawQuiz = null;
+      }
+    }
+
     const res = LessonModule.create(
       {
         courseId: row.courseId || row.course_id,
         title: row.title,
         contentType: row.contentType || row.content_type,
         contentUrl: row.contentUrl || row.content_url,
+        hlsUrl: row.hlsUrl || row.hls_url || null,
         order: row.order || row.order_index || 1,
         status: row.status,
-        quiz: row.quizJson || row.quiz_json || row.quiz || null,
+        quiz: rawQuiz || null,
         createdAt: row.createdAt || row.created_at,
         updatedAt: row.updatedAt || row.updated_at,
         deletedAt: row.deletedAt || row.deleted_at,

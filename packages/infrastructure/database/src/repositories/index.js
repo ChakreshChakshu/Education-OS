@@ -14,6 +14,8 @@ const { DrizzleOutboxRepository } = require('./DrizzleOutboxRepository');
 const { DrizzleLessonNoteRepository } = require('./DrizzleLessonNoteRepository');
 const { DrizzleLessonBookmarkRepository } = require('./DrizzleLessonBookmarkRepository');
 const { DrizzleEnrollmentRepository } = require('./DrizzleEnrollmentRepository');
+const { DrizzleGradeItemRepository } = require('./DrizzleGradeItemRepository');
+const { DrizzleScoreResultRepository } = require('./DrizzleScoreResultRepository');
 
 module.exports = {
   BaseRepository,
@@ -31,6 +33,8 @@ module.exports = {
   DrizzleOutboxRepository,
   DrizzleLessonNoteRepository,
   DrizzleLessonBookmarkRepository,
-  DrizzleEnrollmentRepository
+  DrizzleEnrollmentRepository,
+  DrizzleGradeItemRepository,
+  DrizzleScoreResultRepository
 };
 

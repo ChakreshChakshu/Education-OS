@@ -39,6 +39,7 @@ export default function StudentsPage() {
   const [enrollments, setEnrollments] = useState([]);
   const [courses, setCourses] = useState([]);
   const [batches, setBatches] = useState([]);
+  const [tenantScoreMap, setTenantScoreMap] = useState({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -74,13 +75,17 @@ export default function StudentsPage() {
     else setRefreshing(true);
 
     try {
-      const [enrollRes, courseRes] = await Promise.all([
+      const [enrollRes, courseRes, scoreSummaryRes] = await Promise.all([
         ApiClient.getEnrollments(),
-        ApiClient.getCourses()
+        ApiClient.getCourses(),
+        ApiClient.getTenantScoreSummary().catch(() => ({ success: false }))
       ]);
 
       if (enrollRes?.success && Array.isArray(enrollRes.data)) {
         setEnrollments(enrollRes.data);
+      }
+      if (scoreSummaryRes?.success && scoreSummaryRes.data?.byEnrollmentKey) {
+        setTenantScoreMap(scoreSummaryRes.data.byEnrollmentKey);
       }
 
       if (courseRes?.success && Array.isArray(courseRes.data)) {
@@ -596,8 +601,9 @@ export default function StudentsPage() {
               <thead className="bg-muted/40 border-b border-border uppercase font-bold text-muted-foreground text-[11px] tracking-wider">
                 <tr>
                   <th className="py-3 px-3 sm:px-4 sm:pl-6">Student</th>
-                  <th className="py-3 px-3 sm:px-4 hidden sm:table-cell">Course & Cohort</th>
+                  <th className="py-3 px-3 sm:px-4 hidden sm:table-cell">Course &amp; Cohort</th>
                   <th className="py-3 px-3 sm:px-4 hidden md:table-cell">Curriculum Progress</th>
+                  <th className="py-3 px-3 sm:px-4 hidden lg:table-cell">Quiz Score</th>
                   <th className="py-3 px-3 sm:px-4">Status</th>
                   <th className="py-3 px-3 sm:px-4 hidden xl:table-cell">Enrolled Date</th>
                   <th className="py-3 px-3 sm:px-4 text-right pr-3 sm:pr-6">Actions</th>
@@ -629,6 +635,9 @@ export default function StudentsPage() {
                         </div>
                         <Skeleton className="h-1.5 w-full rounded-full" />
                       </div>
+                    </td>
+                    <td className="py-3.5 px-3 sm:px-4 hidden lg:table-cell">
+                      <Skeleton className="h-4 w-14 rounded" />
                     </td>
                     <td className="py-3.5 px-3 sm:px-4">
                       <Skeleton className="h-5 w-16 rounded-full" />
@@ -686,8 +695,9 @@ export default function StudentsPage() {
               <thead className="bg-muted/40 border-b border-border uppercase font-bold text-muted-foreground text-[11px] tracking-wider">
                 <tr>
                   <th className="py-3 px-3 sm:px-4 sm:pl-6">Student</th>
-                  <th className="py-3 px-3 sm:px-4 hidden sm:table-cell">Course & Cohort</th>
+                  <th className="py-3 px-3 sm:px-4 hidden sm:table-cell">Course &amp; Cohort</th>
                   <th className="py-3 px-3 sm:px-4 hidden md:table-cell">Curriculum Progress</th>
+                  <th className="py-3 px-3 sm:px-4 hidden lg:table-cell">Quiz Score</th>
                   <th className="py-3 px-3 sm:px-4">Status</th>
                   <th className="py-3 px-3 sm:px-4 hidden xl:table-cell">Enrolled Date</th>
                   <th className="py-3 px-3 sm:px-4 text-right pr-3 sm:pr-6">Actions</th>
@@ -850,6 +860,31 @@ export default function StudentsPage() {
                           </div>
                         </td>
 
+                        {/* Quiz / Assessment Score (Separate from Progress) */}
+                        <td className="py-3 px-3 sm:px-4 hidden lg:table-cell">
+                          {(() => {
+                            const scoreEntries = student.enrollments
+                              .map((en) => tenantScoreMap[`${en.studentUserId}:${en.courseId}`])
+                              .filter((s) => s && s.averagePercentage !== null && s.averagePercentage !== undefined);
+                            if (scoreEntries.length === 0) {
+                              return <span className="text-[11px] font-mono text-muted-foreground">—</span>;
+                            }
+                            const avgScore = Math.round(
+                              (scoreEntries.reduce((sum, s) => sum + Number(s.averagePercentage), 0) / scoreEntries.length) * 10
+                            ) / 10;
+                            const totalPassed = scoreEntries.reduce((sum, s) => sum + (s.passedCount || 0), 0);
+                            const totalItems = scoreEntries.reduce((sum, s) => sum + (s.totalItems || 0), 0);
+                            return (
+                              <div className="space-y-0.5">
+                                <span className="font-mono font-bold text-xs text-emerald-500">{avgScore}%</span>
+                                <span className="block text-[10px] font-mono text-muted-foreground">
+                                  {totalPassed}/{totalItems} passed
+                                </span>
+                              </div>
+                            );
+                          })()}
+                        </td>
+
                         {/* Status */}
                         <td className="py-3 px-3 sm:px-4">
                           {!hasMultiple ? (
@@ -983,7 +1018,7 @@ export default function StudentsPage() {
                       {/* Expanded Course Breakdown Sub-Panel (100% Fluid, Zero Horizontal Scroll) */}
                       {hasMultiple && isExpanded && (
                         <tr className="bg-muted/15 border-b border-border/80">
-                          <td colSpan={6} className="p-0">
+                          <td colSpan={7} className="p-0">
                             <div className="p-3 sm:p-4 sm:pl-10 pr-3 sm:pr-6 space-y-3 bg-muted/20 border-y border-border/60">
                               <div className="flex items-center justify-between flex-wrap gap-2">
                                 <div className="flex items-center gap-2">
@@ -1055,6 +1090,22 @@ export default function StudentsPage() {
                                           {enPct}%
                                         </span>
                                       </div>
+
+                                      {/* Separate Course Quiz Score */}
+                                      {(() => {
+                                        const enScore = tenantScoreMap[`${en.studentUserId}:${en.courseId}`];
+                                        return (
+                                          <div className="min-w-[85px] text-right font-mono text-[11px]">
+                                            {enScore && enScore.averagePercentage !== null ? (
+                                              <span className="font-bold text-emerald-500">
+                                                Score {enScore.averagePercentage}%
+                                              </span>
+                                            ) : (
+                                              <span className="text-muted-foreground">Score —</span>
+                                            )}
+                                          </div>
+                                        );
+                                      })()}
 
                                       {/* Status & Actions */}
                                       <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">

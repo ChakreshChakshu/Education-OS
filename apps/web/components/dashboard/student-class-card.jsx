@@ -62,12 +62,16 @@ export function StudentClassCard({ course }) {
 
           <div className="flex items-center gap-2">
             <GraduationCap size={15} weight="bold" className="text-muted-foreground/70" />
-            <span>{credits} Credits</span>
+            <span>
+              {course.scoreSummary?.averagePercentage !== null && course.scoreSummary?.averagePercentage !== undefined
+                ? `Score: ${course.scoreSummary.averagePercentage}%`
+                : `${credits} Credits`}
+            </span>
           </div>
 
           <div className="flex items-center gap-2">
             <Users size={15} weight="bold" className="text-muted-foreground/70" />
-            <span>{studentsCount} Students</span>
+            <span>{course.progressPercent !== undefined ? `${course.progressPercent}% Done` : `${studentsCount} Students`}</span>
           </div>
 
           <div className="flex items-center gap-2">

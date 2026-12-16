@@ -33,7 +33,23 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
   const [modules, setModules] = useState([]);
   const [activeModuleIndex, setActiveModuleIndex] = useState(0);
   const [completedModuleIds, setCompletedModuleIds] = useState(new Set());
+  const [courseScores, setCourseScores] = useState({ items: [], summary: null });
   const [loading, setLoading] = useState(true);
+
+  const refreshScoresAndProgress = async () => {
+    try {
+      const [progRes, scoresRes] = await Promise.all([
+        ApiClient.getCourseProgress(courseId, user?.id || user?.userId),
+        ApiClient.getCourseMyScores(courseId)
+      ]);
+      if (progRes?.success && progRes?.data?.completedLessonIds) {
+        setCompletedModuleIds(new Set(progRes.data.completedLessonIds));
+      }
+      if (scoresRes?.success && scoresRes?.data) {
+        setCourseScores(scoresRes.data);
+      }
+    } catch (e) {}
+  };
 
   useEffect(() => {
     async function loadData() {
@@ -132,6 +148,7 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
           }
         ]);
       }
+      await refreshScoresAndProgress();
       setLoading(false);
     }
 
@@ -194,8 +211,18 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
           </div>
         </div>
 
-        {/* Progress Badge */}
+        {/* Progress & Score Badges (kept separate) */}
         <div className="flex items-center gap-4 shrink-0">
+          {courseScores?.summary && courseScores.summary.totalItems > 0 && (
+            <div className="text-right pr-3 border-r border-border">
+              <p className="text-xs font-bold text-muted-foreground uppercase">Assessment Score</p>
+              <p className="text-lg font-extrabold text-emerald-500 font-mono">
+                {courseScores.summary.averagePercentage !== null
+                  ? `${courseScores.summary.averagePercentage}% (${courseScores.summary.gradedCount}/${courseScores.summary.totalItems})`
+                  : `0/${courseScores.summary.totalItems} Graded`}
+              </p>
+            </div>
+          )}
           <div className="text-right">
             <p className="text-xs font-bold text-muted-foreground uppercase">Course Completion</p>
             <p className="text-lg font-extrabold text-primary">{progressPercent}% ({completedModuleIds.size}/{modules.length})</p>
@@ -298,7 +325,9 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
                 <McqQuizPlayer
                   quizConfig={activeModule.quiz || activeModule}
                   moduleId={activeModule.id}
+                  batchId={course?.batchId}
                   studentUser={user}
+                  onAttemptRecorded={refreshScoresAndProgress}
                   onCompleted={handleAssessmentCompleted}
                 />
               )}

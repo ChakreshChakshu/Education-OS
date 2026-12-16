@@ -8,6 +8,7 @@ const { DeleteLessonBookmarkUseCase } = require('./use-cases/DeleteLessonBookmar
 const { EnrollStudentUseCase } = require('./use-cases/EnrollStudentUseCase');
 const { GetTenantEnrollmentsUseCase } = require('./use-cases/GetTenantEnrollmentsUseCase');
 const { UpdateEnrollmentStatusUseCase } = require('./use-cases/UpdateEnrollmentStatusUseCase');
+const ScoringService = require('./services/ScoringService');
 
 module.exports = {
   MarkLessonCompleteUseCase,
@@ -19,6 +20,7 @@ module.exports = {
   DeleteLessonBookmarkUseCase,
   EnrollStudentUseCase,
   GetTenantEnrollmentsUseCase,
-  UpdateEnrollmentStatusUseCase
+  UpdateEnrollmentStatusUseCase,
+  ScoringService
 };
 

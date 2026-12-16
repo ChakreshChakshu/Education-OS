@@ -52,6 +52,7 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
   const [rightDrawerTab, setRightDrawerTab] = useState("timeline"); // 'timeline' | 'curriculum'
   const [currentPlaybackTime, setCurrentPlaybackTime] = useState(0);
   const [completedLessons, setCompletedLessons] = useState(new Set());
+  const [courseScores, setCourseScores] = useState({ items: [], summary: null });
   const [studentNotes, setStudentNotes] = useState("");
   const [notesSyncStatus, setNotesSyncStatus] = useState("synced"); // 'synced' | 'saving' | 'typing' | 'offline' | 'idle'
   const [bookmarks, setBookmarks] = useState([]);
@@ -220,12 +221,18 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
           }
         }
 
-        // Fetch real student progress from Neon DB
+        // Fetch real student progress & assessment scores from Neon DB (kept separate)
         try {
           const resolvedUserId = user?.id || user?.userId;
-          const progressRes = await ApiClient.getCourseProgress(courseId, resolvedUserId);
+          const [progressRes, scoresRes] = await Promise.all([
+            ApiClient.getCourseProgress(courseId, resolvedUserId),
+            ApiClient.getCourseMyScores(courseId)
+          ]);
           if (progressRes?.success && progressRes?.data?.completedLessonIds && isMounted) {
             setCompletedLessons(new Set(progressRes.data.completedLessonIds));
+          }
+          if (scoresRes?.success && scoresRes?.data && isMounted) {
+            setCourseScores(scoresRes.data);
           }
         } catch (e) {
           console.warn("Could not fetch initial progress:", e.message);
@@ -483,7 +490,21 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
     });
   };
 
+  const refreshCourseScores = async () => {
+    try {
+      const scoresRes = await ApiClient.getCourseMyScores(courseId);
+      if (scoresRes?.success && scoresRes?.data) {
+        setCourseScores(scoresRes.data);
+      }
+    } catch (e) {}
+  };
+
   const progressPercent = Math.round((completedLessons.size / allLessons.length) * 100);
+  const scoreByModuleId = new Map(
+    (courseScores?.items || [])
+      .filter((it) => it.gradeItem?.sourceRefType === "lesson_module" && it.effectiveScore)
+      .map((it) => [it.gradeItem.sourceRefId, it.effectiveScore])
+  );
 
   // Chronologically interleaved chapters and student bookmarks
   const timelineItems = [
@@ -696,7 +717,9 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
             <McqQuizPlayer
               quizConfig={currentLesson.quiz || resolvedQuiz}
               moduleId={currentLesson.id}
+              batchId={course?.batchId}
               studentUser={user}
+              onAttemptRecorded={refreshCourseScores}
               onCompleted={() => markLessonComplete(currentLesson.id)}
             />
           ) : currentLesson.contentType === "ASSIGNMENT" ? (
@@ -1032,7 +1055,9 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
                 <McqQuizPlayer
                   quizConfig={currentLesson.quiz || resolvedQuiz}
                   moduleId={currentLesson.id}
+                  batchId={course?.batchId}
                   studentUser={user}
+                  onAttemptRecorded={refreshCourseScores}
                   onCompleted={() => markLessonComplete(currentLesson.id)}
                 />
               )
@@ -1201,17 +1226,29 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
             {/* TAB 2: COURSE CURRICULUM SYLLABUS */}
             {rightDrawerTab === "curriculum" && (
               <CardContent className="p-3 space-y-4 animate-in fade-in duration-150">
-                <div className="p-3 border border-border/80 bg-muted/20 rounded-xl mb-1 space-y-2">
-                  <div className="flex items-center justify-between text-xs font-bold">
-                    <span className="text-muted-foreground">Course Completion</span>
-                    <span className="text-primary font-mono font-extrabold">{progressPercent}%</span>
+                <div className="p-3 border border-border/80 bg-muted/20 rounded-xl mb-1 space-y-2.5">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs font-bold">
+                      <span className="text-muted-foreground">Course Completion</span>
+                      <span className="text-primary font-mono font-extrabold">{progressPercent}%</span>
+                    </div>
+                    <div className="w-full bg-secondary h-2 rounded-full overflow-hidden">
+                      <div
+                        className="bg-primary h-full rounded-full transition-all duration-500 ease-out"
+                        style={{ width: `${progressPercent}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="w-full bg-secondary h-2 rounded-full overflow-hidden">
-                    <div
-                      className="bg-primary h-full rounded-full transition-all duration-500 ease-out"
-                      style={{ width: `${progressPercent}%` }}
-                    />
-                  </div>
+                  {courseScores?.summary && courseScores.summary.totalItems > 0 && (
+                    <div className="pt-2 border-t border-border/60 flex items-center justify-between text-xs font-bold">
+                      <span className="text-muted-foreground">Assessment Score</span>
+                      <span className="font-mono font-extrabold text-emerald-500">
+                        {courseScores.summary.averagePercentage !== null
+                          ? `${courseScores.summary.averagePercentage}% (${courseScores.summary.gradedCount}/${courseScores.summary.totalItems})`
+                          : `0/${courseScores.summary.totalItems} Graded`}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {modules.map((mod) => (
@@ -1253,6 +1290,17 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
                             </div>
 
                             <div className="flex items-center gap-1.5 text-[11px] font-mono text-muted-foreground shrink-0">
+                              {les.contentType === "QUIZ" && scoreByModuleId.get(les.id) && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                    scoreByModuleId.get(les.id).passed
+                                      ? "bg-emerald-500/15 text-emerald-500"
+                                      : "bg-amber-500/15 text-amber-500"
+                                  }`}
+                                >
+                                  {scoreByModuleId.get(les.id).percentage}%
+                                </span>
+                              )}
                               <Clock size={12} />
                               <span>{les.duration}</span>
                             </div>

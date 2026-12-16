@@ -17,7 +17,9 @@ const {
   DrizzleOutboxRepository,
   DrizzleLessonNoteRepository,
   DrizzleLessonBookmarkRepository,
-  DrizzleEnrollmentRepository
+  DrizzleEnrollmentRepository,
+  DrizzleGradeItemRepository,
+  DrizzleScoreResultRepository
 } = require('./repositories');
 const { seedDatabase, seedRbacDefaults } = require('./seed');
 const { executeTransaction } = require('./transactions');
@@ -57,6 +59,8 @@ module.exports = {
   DrizzleLessonNoteRepository,
   DrizzleLessonBookmarkRepository,
   DrizzleEnrollmentRepository,
+  DrizzleGradeItemRepository,
+  DrizzleScoreResultRepository,
   seedDatabase,
   seedRbacDefaults,
   executeTransaction

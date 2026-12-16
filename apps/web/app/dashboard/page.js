@@ -71,6 +71,7 @@ export default function DashboardOverviewPage() {
     avgProgress: 0,
     quizzesPassed: 0
   });
+  const [studentScoreSummary, setStudentScoreSummary] = useState(null);
   const [activeCourse, setActiveCourse] = useState(null);
   const [enrollingCourseId, setEnrollingCourseId] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -137,10 +138,15 @@ export default function DashboardOverviewPage() {
           return;
         }
         
-        const [enrollRes, courseRes] = await Promise.all([
+        const [enrollRes, courseRes, scoreSummaryRes] = await Promise.all([
           ApiClient.getEnrollments({ studentUserId: studentId }),
-          ApiClient.getCourses()
+          ApiClient.getCourses(),
+          ApiClient.getMyScoreSummary().catch(() => ({ success: false }))
         ]);
+
+        const scoreData = scoreSummaryRes?.success ? scoreSummaryRes.data : null;
+        setStudentScoreSummary(scoreData);
+        const scoreByCourseMap = scoreData?.byCourseMap || {};
 
         const catalog = (courseRes?.success && Array.isArray(courseRes.data)) ? courseRes.data : [];
         setAllCatalogCourses(catalog);
@@ -174,6 +180,7 @@ export default function DashboardOverviewPage() {
               completedCount: completedIds.size,
               totalCount: modules.length,
               progressPercent,
+              scoreSummary: scoreByCourseMap[enr.courseId] || null,
               nextModuleId: nextModule?.id || (modules[0]?.id || "default_lesson")
             };
           })
@@ -181,7 +188,7 @@ export default function DashboardOverviewPage() {
 
         setEnrolledCourses(enriched);
 
-        // Calculate student aggregate stats
+        // Calculate student aggregate stats (progress and quiz scores kept strictly separate)
         const totalCompleted = enriched.reduce((acc, c) => acc + c.completedCount, 0);
         const avg = enriched.length > 0 
           ? Math.round(enriched.reduce((acc, c) => acc + c.progressPercent, 0) / enriched.length) 
@@ -191,7 +198,7 @@ export default function DashboardOverviewPage() {
           enrolledCount: enriched.length,
           completedLessonsCount: totalCompleted,
           avgProgress: avg,
-          quizzesPassed: Math.floor(totalCompleted * 0.4)
+          quizzesPassed: scoreData?.quizzesPassedCount ?? 0
         });
 
         // Pick active course (first one with progress < 100 or first enrolled)
@@ -453,7 +460,7 @@ export default function DashboardOverviewPage() {
           </div>
 
           {/* Performance Bar Chart Bento */}
-          <PerformanceBarChart stats={studentStats} courses={enrolledCourses} />
+          <PerformanceBarChart stats={studentStats} courses={enrolledCourses} scoreSummary={studentScoreSummary} />
 
           {/* My Classes Grid (Educame 2-Column style) */}
           <div className="space-y-4">

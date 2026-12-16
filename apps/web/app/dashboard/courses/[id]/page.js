@@ -14,6 +14,7 @@ import { resolveCourseThumbnail, handleCourseImageError } from "@/lib/course-med
 import { McqQuizBuilderModal } from "@/components/assessments/mcq-quiz-builder-modal";
 import { AssignmentBuilderModal } from "@/components/assessments/assignment-builder-modal";
 import { InstructorGradingWorkbench } from "@/components/assessments/instructor-grading-workbench";
+import { CourseGradebook } from "@/components/assessments/course-gradebook";
 import { McqQuizPlayer } from "@/components/assessments/mcq-quiz-player";
 import { AssignmentSubmissionPlayer } from "@/components/assessments/assignment-submission-player";
 import { AssessmentService } from "@/services/assessment-service";
@@ -51,6 +52,7 @@ export default function CourseDetailPage({ params: paramsPromise }) {
   const [modules, setModules] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("curriculum"); // "curriculum" | "details" | "grading"
+  const [gradingSubTab, setGradingSubTab] = useState("gradebook"); // "gradebook" | "assignments"
   const [gradingWorkbenchModuleId, setGradingWorkbenchModuleId] = useState(null);
 
   // Video / Reading Standard Modal State
@@ -67,6 +69,7 @@ export default function CourseDetailPage({ params: paramsPromise }) {
   const [activeEditingAssessment, setActiveEditingAssessment] = useState(null);
 
   const [courseProgress, setCourseProgress] = useState({ completedLessonIds: [], progressPercent: 0, completedCount: 0 });
+  const [courseScores, setCourseScores] = useState({ items: [], summary: null });
   const [previewLesson, setPreviewLesson] = useState(null);
 
   useEffect(() => {
@@ -97,11 +100,17 @@ export default function CourseDetailPage({ params: paramsPromise }) {
         setModules(modulesRes.data);
       }
 
-      // Load Progress
+      // Load Progress & Scores separately
       try {
-        const progRes = await ApiClient.getCourseProgress(courseId);
+        const [progRes, scoresRes] = await Promise.all([
+          ApiClient.getCourseProgress(courseId),
+          ApiClient.getCourseMyScores(courseId)
+        ]);
         if (progRes.success && progRes.data) {
           setCourseProgress(progRes.data);
+        }
+        if (scoresRes.success && scoresRes.data) {
+          setCourseScores(scoresRes.data);
         }
       } catch (e) {
         console.warn("Could not fetch course progress:", e.message);
@@ -217,7 +226,17 @@ export default function CourseDetailPage({ params: paramsPromise }) {
     setEditingModuleId(mod.id);
 
     if (mod.contentType === "QUIZ") {
-      setActiveEditingAssessment(mod.quiz);
+      const mergedQuiz = mod.gradeItem
+        ? {
+            ...(mod.quiz || {}),
+            passingType: mod.gradeItem.passingType || mod.quiz?.passingType || "percentage",
+            passingValue: mod.gradeItem.passingValue ?? mod.quiz?.passingValue ?? mod.quiz?.passingScore ?? 70,
+            scoringPolicy: mod.gradeItem.scoringPolicy || mod.quiz?.scoringPolicy || "highest",
+            completionRule: mod.gradeItem.completionRule || mod.quiz?.completionRule || "pass",
+            isActive: mod.gradeItem.isActive !== undefined ? mod.gradeItem.isActive : (mod.quiz?.isActive ?? true)
+          }
+        : mod.quiz;
+      setActiveEditingAssessment(mergedQuiz);
       setIsQuizBuilderOpen(true);
       return;
     }
@@ -363,7 +382,7 @@ export default function CourseDetailPage({ params: paramsPromise }) {
               </div>
             </div>
 
-            {/* Right: Progress Card & Student Classroom Link */}
+            {/* Right: Progress Card, Assessment Score Card & Student Classroom Link */}
             <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-3.5 shrink-0 w-full lg:w-auto">
               {modules.length > 0 && (
                 <div className="flex flex-col gap-1.5 p-3.5 rounded-xl bg-muted/40 border border-border w-full sm:w-60">
@@ -380,6 +399,16 @@ export default function CourseDetailPage({ params: paramsPromise }) {
                   <span className="text-[11px] text-muted-foreground font-medium">
                     {courseProgress.completedCount || (courseProgress.completedLessonIds?.length || 0)} of {modules.length} completed
                   </span>
+                  {courseScores?.summary && courseScores.summary.totalItems > 0 && (
+                    <div className="pt-2 mt-1 border-t border-border/60 flex items-center justify-between text-xs font-bold">
+                      <span className="text-muted-foreground">Quiz Score</span>
+                      <span className="font-mono font-extrabold text-emerald-500">
+                        {courseScores.summary.averagePercentage !== null
+                          ? `${courseScores.summary.averagePercentage}% (${courseScores.summary.passedCount}/${courseScores.summary.totalItems} passed)`
+                          : `0/${courseScores.summary.totalItems} graded`}
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -607,11 +636,22 @@ export default function CourseDetailPage({ params: paramsPromise }) {
 
                             {/* Assessment Details Snippet */}
                             {isQuiz && (
-                              <div className="text-xs text-muted-foreground font-mono flex items-center gap-2">
+                              <div className="text-xs text-muted-foreground font-mono flex items-center gap-2 flex-wrap">
                                 <span>{quizQuestionsCount} Question{quizQuestionsCount !== 1 ? "s" : ""}</span>
-                                <span>· Passing: {mod.quiz?.passingScore || 70}%</span>
+                                <span>· {mod.gradeItem?.maxMarks ?? mod.quiz?.totalPoints ?? 10} Marks</span>
+                                <span>
+                                  · Pass:{" "}
+                                  {(mod.gradeItem?.passingType || mod.quiz?.passingType) === "marks"
+                                    ? `${mod.gradeItem?.passingValue ?? mod.quiz?.passingValue} marks`
+                                    : `${mod.gradeItem?.passingValue ?? mod.quiz?.passingValue ?? mod.quiz?.passingScore ?? 70}%`}
+                                </span>
                                 {mod.quiz?.timeLimitMinutes > 0 && (
                                   <span>· {mod.quiz.timeLimitMinutes} Mins Timer</span>
+                                )}
+                                {mod.gradeItem && !mod.gradeItem.isActive && (
+                                  <Badge variant="outline" className="text-[10px] font-mono">
+                                    Archived in Gradebook
+                                  </Badge>
                                 )}
                               </div>
                             )}
@@ -641,6 +681,7 @@ export default function CourseDetailPage({ params: paramsPromise }) {
                               variant="outline"
                               onClick={() => {
                                 setGradingWorkbenchModuleId(mod.id);
+                                setGradingSubTab("assignments");
                                 setActiveTab("grading");
                               }}
                               className="gap-1.5 font-bold h-8.5 text-xs rounded-lg border-indigo-400/40 text-indigo-400 hover:bg-indigo-500/10 cursor-pointer"
@@ -697,14 +738,50 @@ export default function CourseDetailPage({ params: paramsPromise }) {
         </div>
       )}
 
-      {/* TAB 2: INSTRUCTOR GRADING WORKBENCH */}
+      {/* TAB 2: COURSE GRADEBOOK & GRADING WORKBENCH */}
       {activeTab === "grading" && (
-        <InstructorGradingWorkbench
-          courseId={courseId}
-          selectedModuleId={gradingWorkbenchModuleId}
-          modules={modules}
-          onClose={() => setActiveTab("curriculum")}
-        />
+        <div className="space-y-5">
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl border border-border bg-muted/40 text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => setGradingSubTab("gradebook")}
+              className={`px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                gradingSubTab === "gradebook"
+                  ? "bg-card text-foreground shadow-2xs border border-border/80"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Course Gradebook (Quizzes &amp; Scores)
+            </button>
+            <button
+              type="button"
+              onClick={() => setGradingSubTab("assignments")}
+              className={`px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 ${
+                gradingSubTab === "assignments"
+                  ? "bg-card text-foreground shadow-2xs border border-border/80"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <span>Assignment Queue</span>
+              {pendingSubmissionsCount > 0 && (
+                <Badge variant="destructive" className="h-4 px-1.5 text-[10px]">
+                  {pendingSubmissionsCount}
+                </Badge>
+              )}
+            </button>
+          </div>
+
+          {gradingSubTab === "gradebook" ? (
+            <CourseGradebook courseId={courseId} />
+          ) : (
+            <InstructorGradingWorkbench
+              courseId={courseId}
+              selectedModuleId={gradingWorkbenchModuleId}
+              modules={modules}
+              onClose={() => setActiveTab("curriculum")}
+            />
+          )}
+        </div>
       )}
 
       {/* TAB 3: COURSE SETTINGS */}
