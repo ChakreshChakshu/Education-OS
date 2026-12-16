@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/providers/auth-context";
+import { canAccessDashboardPath } from "@/lib/dashboard-access";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -37,16 +38,23 @@ import {
   ArrowUpRight,
   Globe,
   Check,
-  MagnifyingGlass
+  MagnifyingGlass,
+  LockSimple,
+  ChartLineUp,
+  VideoCamera,
+  FilmStrip,
+  ShieldCheck
 } from "@phosphor-icons/react";
 
 export default function DashboardLayout({ children }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, activeTenant, tenants, switchTenant, loading, notEnrolledInSubdomain, logout } = useAuth();
+  const { user, activeTenant, tenants, switchTenant, loading, notEnrolledInSubdomain, logout,
+    dashboardAccess, setPortalMode } = useAuth();
+  const { portalMode, canManageCourses, canManageTenant } = dashboardAccess;
+  const routeAllowed = canAccessDashboardPath(pathname, dashboardAccess);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [isDark, setIsDark] = useState(true);
-  const [portalMode, setPortalMode] = useState("ADMIN");
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
   useEffect(() => {
@@ -59,30 +67,21 @@ export default function DashboardLayout({ children }) {
         document.documentElement.classList.add("dark");
         setIsDark(true);
       }
-
-      const isStudentRole = user?.role === "STUDENT" || activeTenant?.role === "STUDENT";
-      if (isStudentRole) {
-        setPortalMode("STUDENT");
-        localStorage.setItem("eos_portal_mode", "STUDENT");
-      } else {
-        const savedMode = localStorage.getItem("eos_portal_mode");
-        if (savedMode) {
-          setPortalMode(savedMode);
-        } else {
-          setPortalMode("ADMIN");
-        }
-      }
     }
-  }, [user, activeTenant]);
+  }, []);
 
   useEffect(() => {
     if (!loading && !user) {
       const redirectUrl = pathname ? `/login?redirect=${encodeURIComponent(pathname)}` : "/login";
       router.replace(redirectUrl);
+    } else if (!loading && user?.isPlatformAdmin) {
+      router.replace("/admin");
+    } else if (!loading && !notEnrolledInSubdomain && !routeAllowed) {
+      router.replace("/dashboard/courses");
     }
-  }, [loading, user, pathname, router]);
+  }, [loading, user, notEnrolledInSubdomain, routeAllowed, pathname, router]);
 
-  if (loading || !user) {
+  if (loading || !user || user.isPlatformAdmin) {
     return (
       <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6">
         <div className="flex flex-col items-center gap-3">
@@ -127,6 +126,8 @@ export default function DashboardLayout({ children }) {
     );
   }
 
+  if (!routeAllowed) return null;
+
   const toggleTheme = () => {
     if (typeof window !== "undefined") {
       const root = document.documentElement;
@@ -142,25 +143,23 @@ export default function DashboardLayout({ children }) {
     }
   };
 
-  const togglePortalMode = () => {
-    const next = portalMode === "ADMIN" ? "STUDENT" : "ADMIN";
-    setPortalMode(next);
-    if (typeof window !== "undefined") {
-      localStorage.setItem("eos_portal_mode", next);
-      window.dispatchEvent(new CustomEvent("eos_portal_mode_change", { detail: next }));
-    }
-  };
+  const togglePortalMode = () => setPortalMode(portalMode === "ADMIN" ? "STUDENT" : "ADMIN");
 
   const navItems = portalMode === "STUDENT" ? [
     { name: "My Learning", href: "/dashboard", icon: GraduationCap },
     { name: "Course Catalog", href: "/dashboard/courses", icon: BookOpen },
-    { name: "Settings & Profile", href: "/dashboard/settings", icon: Gear }
+    { name: "Settings & Profile", href: "/dashboard/settings", icon: Gear },
+    ...(user?.isPlatformAdmin ? [{ name: "Platform Admin", href: "/admin", icon: ShieldCheck }] : [])
   ] : [
     { name: "Overview", href: "/dashboard", icon: SquaresFour },
+    ...(canManageTenant ? [{ name: "Analytics", href: "/dashboard/analytics", icon: ChartLineUp }] : []),
     { name: "Course Manager", href: "/dashboard/courses", icon: BookOpen },
-    { name: "Institutions & Branches", href: "/dashboard/tenants", icon: Buildings },
+    { name: "Live Schedule", href: "/dashboard/live", icon: VideoCamera },
+    { name: "Media Library", href: "/dashboard/media", icon: FilmStrip },
+    ...(canManageTenant ? [{ name: "Institutions & Branches", href: "/dashboard/tenants", icon: Buildings }] : []),
     { name: "Students & Cohorts", href: "/dashboard/students", icon: Users },
-    { name: "Settings & Config", href: "/dashboard/settings", icon: Gear }
+    { name: canManageTenant ? "Settings & Config" : "Settings & Profile", href: "/dashboard/settings", icon: Gear },
+    ...(user?.isPlatformAdmin ? [{ name: "Platform Admin", href: "/admin", icon: ShieldCheck }] : [])
   ];
 
   const handleLogout = () => {
@@ -169,7 +168,7 @@ export default function DashboardLayout({ children }) {
   };
 
   return (
-    <div className="flex h-screen bg-background overflow-hidden font-sans text-foreground">
+    <div className="flex h-[100dvh] bg-background overflow-hidden font-sans text-foreground">
       {/* Sidebar */}
       <aside
         className={`${
@@ -280,13 +279,17 @@ export default function DashboardLayout({ children }) {
                   <div className="p-2 text-xs text-muted-foreground">Default Workspace Active</div>
                 )}
               </DropdownMenuGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem asChild>
-                <Link href="/dashboard/tenants" className="flex items-center gap-2 py-2 text-xs font-bold text-primary cursor-pointer">
-                  <Plus size={14} weight="bold" />
-                  <span>Manage Institutions</span>
-                </Link>
-              </DropdownMenuItem>
+              {canManageTenant && portalMode === "ADMIN" && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem asChild>
+                    <Link href="/dashboard/tenants" className="flex items-center gap-2 py-2 text-xs font-bold text-primary cursor-pointer">
+                      <Plus size={14} weight="bold" />
+                      <span>Manage Institutions</span>
+                    </Link>
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -396,7 +399,7 @@ export default function DashboardLayout({ children }) {
             </Link>
 
             {/* Student Portal / Admin Mode Switcher - Only available to instructors & administrators */}
-            {!(user?.role === "STUDENT" || activeTenant?.role === "STUDENT") && (
+            {canManageCourses && (
               <Button
                 variant="outline"
                 size="sm"
@@ -439,12 +442,16 @@ export default function DashboardLayout({ children }) {
 
         {/* Dynamic Page Component */}
         <main className="flex-1 overflow-y-auto p-6 md:p-8 space-y-6 bg-background">
-          {children}
+          <React.Fragment key={activeTenant?.id ?? "no-workspace"}>{children}</React.Fragment>
         </main>
       </div>
 
       {/* Global Command Palette Dialog */}
-      <CommandPalette open={commandPaletteOpen} onOpenChange={setCommandPaletteOpen} />
+      <CommandPalette
+        key={`${activeTenant?.id ?? "no-workspace"}:${portalMode}`}
+        open={commandPaletteOpen}
+        onOpenChange={setCommandPaletteOpen}
+      />
     </div>
   );
 }

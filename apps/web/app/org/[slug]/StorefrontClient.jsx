@@ -17,15 +17,23 @@ import {
   X,
   GraduationCap
 } from "@phosphor-icons/react";
-import { ApiClient } from "@/lib/api";
+import { TenantLogo } from "@/components/ui/tenant-logo";
+import { FreeCourseEnrollment } from "@/components/free-course-enrollment";
+import { formatCoursePrice } from "@/lib/course-price";
 
-export default function StorefrontClient({ tenant, initialCourses, slug }) {
+export default function StorefrontClient({ tenant, initialCourses }) {
   const [courses] = useState(initialCourses || []);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedLevel, setSelectedLevel] = useState("ALL");
   const [enrollingCourse, setEnrollingCourse] = useState(null);
-  const [enrollForm, setEnrollForm] = useState({ name: "", email: "" });
-  const [enrollStatus, setEnrollStatus] = useState({ loading: false, success: false, error: null });
+
+  const branding = tenant.branding || {};
+  const proof = [
+    ["Students", branding.socialProof?.studentsCount],
+    ["Courses", branding.socialProof?.coursesCount],
+    ["Completion rate", branding.socialProof?.completionRate]
+  ].filter(([, value]) => value);
+  const labelColor = /^#[0-9a-f]{6}$/i.test(branding.primaryColor) ? branding.primaryColor : undefined;
 
   // Filter courses by search and level
   const filteredCourses = courses.filter((c) => {
@@ -37,24 +45,6 @@ export default function StorefrontClient({ tenant, initialCourses, slug }) {
     return matchesSearch && matchesLevel;
   });
 
-  const handleEnrollSubmit = async (e) => {
-    e.preventDefault();
-    if (!enrollForm.email || !enrollForm.name) return;
-
-    setEnrollStatus({ loading: true, success: false, error: null });
-    const res = await ApiClient.enrollStorefront(slug, {
-      courseId: enrollingCourse.id,
-      email: enrollForm.email,
-      name: enrollForm.name
-    });
-
-    if (res.success) {
-      setEnrollStatus({ loading: false, success: true, error: null });
-    } else {
-      setEnrollStatus({ loading: false, success: false, error: res.error || "Failed to complete enrollment." });
-    }
-  };
-
   return (
     <div className="space-y-24 pb-20">
       {/* 1. HERO SECTION */}
@@ -62,14 +52,11 @@ export default function StorefrontClient({ tenant, initialCourses, slug }) {
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_80%_at_50%_-20%,rgba(99,102,241,0.15),rgba(255,255,255,0))]" />
         
         <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-6">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-xs font-semibold">
-            <Sparkle size={14} weight="fill" />
-            <span>Accredited Self-Paced Academy</span>
-          </div>
+          {branding.logoUrl && <TenantLogo tenant={{ name: tenant.name, logoUrl: branding.logoUrl }} size="xl" className="mx-auto" />}
 
           <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white max-w-4xl mx-auto leading-tight">
             Level up your career with courses from{" "}
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 via-indigo-200 to-emerald-400">
+            <span style={{ color: labelColor }}>
               {tenant.name}
             </span>
           </h1>
@@ -78,25 +65,17 @@ export default function StorefrontClient({ tenant, initialCourses, slug }) {
             {tenant.branding?.tagline || "Industry-verified curricula, self-paced interactive modules, and verifiable graduation certificates."}
           </p>
 
-          {/* Social Proof Stats Strip */}
-          <div className="pt-6 grid grid-cols-2 md:grid-cols-4 gap-4 max-w-3xl mx-auto">
-            <div className="p-4 rounded-xl bg-zinc-900/80 border border-zinc-800/80">
-              <span className="text-2xl font-bold text-white block">10,000+</span>
-              <span className="text-xs text-zinc-400">Graduated Students</span>
+          {branding.description && <p className="text-sm text-zinc-400">{branding.description}</p>}
+          {proof.length > 0 && (
+            <div className="grid gap-4 sm:grid-cols-3">
+              {proof.map(([label, value]) => (
+                <div key={label} className="rounded-xl border border-zinc-800 p-4">
+                  <span className="block text-xl font-bold text-white">{value}</span>
+                  <span className="text-xs text-zinc-400">{label}</span>
+                </div>
+              ))}
             </div>
-            <div className="p-4 rounded-xl bg-zinc-900/80 border border-zinc-800/80">
-              <span className="text-2xl font-bold text-emerald-400 block">4.9 / 5.0</span>
-              <span className="text-xs text-zinc-400">Average Student Rating</span>
-            </div>
-            <div className="p-4 rounded-xl bg-zinc-900/80 border border-zinc-800/80">
-              <span className="text-2xl font-bold text-indigo-400 block">100%</span>
-              <span className="text-xs text-zinc-400">Self-Paced Learning</span>
-            </div>
-            <div className="p-4 rounded-xl bg-zinc-900/80 border border-zinc-800/80">
-              <span className="text-2xl font-bold text-white block">Official</span>
-              <span className="text-xs text-zinc-400">Verifiable Certificate</span>
-            </div>
-          </div>
+          )}
         </div>
       </section>
 
@@ -182,10 +161,10 @@ export default function StorefrontClient({ tenant, initialCourses, slug }) {
 
                   {/* Card Body */}
                   <div className="p-5 space-y-3">
-                    <h3 className="text-xl font-bold text-white group-hover:text-indigo-300 transition-colors line-clamp-1">
+                    <h3 className="text-xl font-bold text-foreground group-hover:text-primary transition-colors line-clamp-1">
                       {course.title}
                     </h3>
-                    <p className="text-sm text-zinc-400 line-clamp-2 leading-relaxed">
+                    <p className="text-sm text-muted-foreground line-clamp-2 leading-relaxed">
                       {course.shortDescription || "Comprehensive module syllabus covering fundamental theory and hands-on laboratory application."}
                     </p>
                   </div>
@@ -196,13 +175,13 @@ export default function StorefrontClient({ tenant, initialCourses, slug }) {
                   <div>
                     <span className="text-xs text-zinc-500 block">Tuition</span>
                     <span className="text-xl font-extrabold text-white">
-                      ${((course.price || 4900) / 100).toFixed(2)}
+                      {formatCoursePrice(course.price)}
                     </span>
                   </div>
 
                   <div className="flex items-center gap-2">
                     <Link
-                      href={`/courses/${course.id}`}
+                      href={`/org/${tenant.slug}/courses/${course.id}`}
                       className="px-3.5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold transition-colors flex items-center gap-1.5"
                     >
                       <PlayCircle size={15} />
@@ -212,7 +191,7 @@ export default function StorefrontClient({ tenant, initialCourses, slug }) {
                       onClick={() => setEnrollingCourse(course)}
                       className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors shadow-sm shadow-indigo-600/20 active:scale-95"
                     >
-                      Enroll Now
+                      {course.price === 0 ? "Enroll for free" : "Enrollment details"}
                     </button>
                   </div>
                 </div>
@@ -294,7 +273,7 @@ export default function StorefrontClient({ tenant, initialCourses, slug }) {
                     <Star key={idx} size={16} weight="fill" />
                   ))}
                 </div>
-                <p className="text-sm text-zinc-300 italic">"{item.quote}"</p>
+                <p className="text-sm text-zinc-300 italic">&ldquo;{item.quote}&rdquo;</p>
               </div>
               <div className="border-t border-zinc-800 pt-3">
                 <span className="text-xs font-semibold text-white block">{item.author}</span>
@@ -335,96 +314,15 @@ export default function StorefrontClient({ tenant, initialCourses, slug }) {
         </div>
       </section>
 
-      {/* 6. QUICK ENROLLMENT MODAL */}
       {enrollingCourse && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="relative w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl p-6 shadow-2xl space-y-6">
-            <button
-              onClick={() => {
-                setEnrollingCourse(null);
-                setEnrollStatus({ loading: false, success: false, error: null });
-              }}
-              className="absolute right-4 top-4 text-zinc-400 hover:text-white"
-            >
-              <X size={20} />
-            </button>
-
-            {enrollStatus.success ? (
-              <div className="text-center py-6 space-y-4">
-                <div className="w-16 h-16 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto">
-                  <CheckCircle size={36} weight="fill" />
-                </div>
-                <h3 className="text-xl font-bold text-white">Enrollment Successful!</h3>
-                <p className="text-sm text-zinc-400">
-                  Welcome to <strong>{enrollingCourse.title}</strong>! Your account has been provisioned.
-                </p>
-                <div className="pt-2">
-                  <Link
-                    href="/login"
-                    className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm transition-colors"
-                  >
-                    Go to Student Portal
-                    <ArrowRight size={16} weight="bold" />
-                  </Link>
-                </div>
-              </div>
-            ) : (
-              <form onSubmit={handleEnrollSubmit} className="space-y-4">
-                <div className="space-y-1">
-                  <span className="text-xs font-mono uppercase text-indigo-400">Direct Enrollment</span>
-                  <h3 className="text-xl font-bold text-white">Enroll in {enrollingCourse.title}</h3>
-                  <p className="text-xs text-zinc-400">
-                    Tuition: <strong className="text-white">${((enrollingCourse.price || 4900) / 100).toFixed(2)}</strong> (One-time payment)
-                  </p>
-                </div>
-
-                {enrollStatus.error && (
-                  <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs">
-                    {enrollStatus.error}
-                  </div>
-                )}
-
-                <div className="space-y-3">
-                  <div>
-                    <label className="text-xs font-medium text-zinc-300 block mb-1">Your Full Name</label>
-                    <input
-                      type="text"
-                      required
-                      value={enrollForm.name}
-                      onChange={(e) => setEnrollForm({ ...enrollForm, name: e.target.value })}
-                      placeholder="Jane Doe"
-                      className="w-full px-3.5 py-2.5 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-medium text-zinc-300 block mb-1">Your Email Address</label>
-                    <input
-                      type="email"
-                      required
-                      value={enrollForm.email}
-                      onChange={(e) => setEnrollForm({ ...enrollForm, email: e.target.value })}
-                      placeholder="jane@university.edu"
-                      className="w-full px-3.5 py-2.5 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                </div>
-
-                <div className="pt-2">
-                  <button
-                    type="submit"
-                    disabled={enrollStatus.loading}
-                    className="w-full py-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold text-sm transition-all flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/20 active:scale-95"
-                  >
-                    {enrollStatus.loading ? "Provisioning..." : "Confirm & Complete Enrollment"}
-                  </button>
-                </div>
-
-                <p className="text-[11px] text-zinc-500 text-center">
-                  Instant activation. Encrypted 256-bit checkout with 30-day refund policy.
-                </p>
-              </form>
-            )}
-          </div>
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <section role="dialog" aria-modal="true" aria-label="Course enrollment" className="w-full max-w-md rounded-2xl bg-card text-card-foreground p-6 space-y-4">
+            <div className="flex justify-between items-center">
+              <h2 className="font-bold">{enrollingCourse.title}</h2>
+              <button type="button" onClick={() => setEnrollingCourse(null)} aria-label="Close enrollment"><X size={20} /></button>
+            </div>
+            <FreeCourseEnrollment course={enrollingCourse} />
+          </section>
         </div>
       )}
     </div>

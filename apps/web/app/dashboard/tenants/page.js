@@ -41,6 +41,7 @@ export default function TenantsPage() {
   const { activeTenant, tenants, switchTenant, addTenant, loading: authLoading } = useAuth();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [tenantNotice, setTenantNotice] = useState(null);
 
   // Safeguard: Ensure unique tenants by ID to avoid React key collision
   const uniqueTenants = React.useMemo(() => {
@@ -74,6 +75,10 @@ export default function TenantsPage() {
       if (res.success && res.data) {
         const tenantData = res.data.tenant || res.data;
         const tenantId = tenantData.id;
+        if (typeof tenantId !== "string" || !tenantId.trim()) {
+          setTenantNotice({ type: "error", text: "The server did not return a workspace ID. Reload your workspaces before trying again." });
+          return;
+        }
 
         const initialSettings = {
           branding: {
@@ -89,29 +94,13 @@ export default function TenantsPage() {
           }
         };
 
-        try {
-          await ApiClient.updateTenantSettings({
-            tenantId,
-            name: tenantName,
-            settingsJson: initialSettings
-          });
-        } catch (e) {
-          console.warn("Could not save initial branding:", e);
-        }
+        const settingsResult = await ApiClient.updateTenantSettings({
+          tenantId,
+          name: tenantName,
+          settingsJson: initialSettings
+        });
 
-        const created = {
-          id: tenantId || 'tenant_' + Date.now(),
-          name: tenantData.name || tenantName,
-          slug: tenantData.slug || slug,
-          branch: branchName || "Main Campus",
-          settings: initialSettings
-        };
-
-        if (addTenant) {
-          addTenant(created);
-        } else {
-          switchTenant(created);
-        }
+        const workspaceRefreshed = await addTenant(tenantId);
 
         setIsModalOpen(false);
         setTenantName("");
@@ -119,11 +108,16 @@ export default function TenantsPage() {
         setBranchName("");
         setAddress("");
         setSelectedColor("#5b12ed");
+        if (!workspaceRefreshed) {
+          setTenantNotice({ type: "info", text: "Workspace created. Reload the dashboard to refresh your workspace access." });
+        } else if (!settingsResult.success) {
+          setTenantNotice({ type: "error", text: "Workspace created. Branding could not be saved. Open Settings to try again." });
+        }
       } else {
-        alert("Tenant creation failed: " + (res.error || "Unknown error"));
+        setTenantNotice({ type: "error", text: "Tenant creation failed: " + (res.error || "Unknown error") });
       }
     } catch (err) {
-      alert("Tenant creation error: " + err.message);
+      setTenantNotice({ type: "error", text: "Tenant creation error: " + err.message });
     } finally {
       setLoading(false);
     }
@@ -135,6 +129,16 @@ export default function TenantsPage() {
 
   return (
     <div className="space-y-8 animate-in fade-in duration-200">
+      {tenantNotice && (
+        <div role="alert" className={`p-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 ${
+          tenantNotice.type === "error"
+            ? "border-destructive/30 bg-destructive/10 text-destructive"
+            : "border-primary/30 bg-primary/10 text-foreground"
+        }`}>
+          <span>{tenantNotice.text}</span>
+          <button type="button" onClick={() => setTenantNotice(null)} className="underline cursor-pointer">Dismiss</button>
+        </div>
+      )}
       {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-6 md:p-8 rounded-2xl border border-border/80 shadow-xs">
         <div>

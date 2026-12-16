@@ -44,7 +44,7 @@ export function DashboardScheduleSidebar({ user, activeCourse }) {
   return (
     <div className="space-y-6">
       {/* Top Search & Profile Bar */}
-      <div className="flex items-center justify-between gap-3 bg-card border border-border/70 rounded-3xl p-3 shadow-xs">
+      <div className="flex items-center justify-between gap-3 bg-card border border-border/70 rounded-2xl p-3 shadow-xs">
         <div className="flex-1 relative flex items-center">
           <MagnifyingGlass size={16} className="absolute left-3 text-muted-foreground" />
           <input
@@ -70,7 +70,7 @@ export function DashboardScheduleSidebar({ user, activeCourse }) {
       </div>
 
       {/* Interactive Monthly Mini Calendar */}
-      <div className="bg-card border border-border/70 rounded-3xl p-5 shadow-xs space-y-4">
+      <div className="bg-card border border-border/70 rounded-2xl p-5 shadow-xs space-y-4">
         {/* Calendar Header */}
         <div className="flex items-center justify-between">
           <h3 className="font-extrabold text-sm text-foreground tracking-tight">
@@ -133,7 +133,7 @@ export function DashboardScheduleSidebar({ user, activeCourse }) {
       </div>
 
       {/* Upcoming Timetable Section */}
-      <div className="bg-card border border-border/70 rounded-3xl p-5 shadow-xs space-y-4">
+      <div className="bg-card border border-border/70 rounded-2xl p-5 shadow-xs space-y-4">
         {/* Header with Dropdown */}
         <div className="flex items-center justify-between">
           <h3 className="font-extrabold text-sm text-foreground tracking-tight">

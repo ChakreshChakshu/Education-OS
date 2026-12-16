@@ -11,11 +11,19 @@ class TenantSlug extends ValueObject {
     return slug.length >= 3 && slug.length <= 100 && re.test(slug);
   }
 
+  static normalize(slug) {
+    return typeof slug === 'string' ? slug.trim().toLowerCase() : '';
+  }
+
+  static fromName(name) {
+    return this.normalize(name).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  }
+
   static create(slug) {
-    if (!slug) {
+    if (typeof slug !== 'string' || !slug.trim()) {
       return Result.fail('Tenant slug is required.');
     }
-    const normalized = slug.trim().toLowerCase();
+    const normalized = this.normalize(slug);
     if (!this.isValid(normalized)) {
       return Result.fail('Slug must be 3-100 characters, lowercase alphanumeric, hyphen separated.');
     }

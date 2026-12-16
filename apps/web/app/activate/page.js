@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { useAuth } from "@/providers/auth-context";
 import { ApiClient } from "@/lib/api";
 import {
   GraduationCap,
@@ -24,6 +25,7 @@ import {
 function ActivateContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
+  const { addTenant } = useAuth();
   const token = searchParams.get("token");
 
   const [verifying, setVerifying] = useState(true);
@@ -64,8 +66,8 @@ function ActivateContent() {
     e.preventDefault();
     setSubmitError("");
 
-    if (password.length < 6) {
-      setSubmitError("Password must be at least 6 characters long.");
+    if (password.length < 8) {
+      setSubmitError("Password must be at least 8 characters long.");
       return;
     }
 
@@ -79,16 +81,8 @@ function ActivateContent() {
       const res = await ApiClient.activateAccount({ token, password });
       if (res.success) {
         setActivatedSuccess(true);
-        if (res.tenantId) {
-          localStorage.setItem("eos_tenant_id", res.tenantId);
-          if (res.tenants && res.tenants.length > 0) {
-            const current = res.tenants.find((t) => t.tenantId === res.tenantId || t.id === res.tenantId) || res.tenants[0];
-            localStorage.setItem("eos_tenant", JSON.stringify(current));
-          }
-        }
-        setTimeout(() => {
-          router.push("/dashboard/courses");
-        }, 1200);
+        const ready = res.tenantId && await addTenant(res.tenantId);
+        router.replace(ready ? "/dashboard/courses" : "/login");
       } else {
         setSubmitError(res.error || "Activation failed. Please try again.");
       }
@@ -111,7 +105,7 @@ function ActivateContent() {
               <GraduationCap size={24} weight="fill" className="text-primary-foreground" />
             </div>
             <div className="flex flex-col">
-              <span className="font-black text-xl tracking-tight bg-gradient-to-r from-foreground to-foreground/80 bg-clip-text text-transparent">
+              <span className="font-black text-xl tracking-tight text-foreground">
                 EducationOS
               </span>
               <span className="text-[10px] uppercase font-bold tracking-widest text-primary">
@@ -178,7 +172,7 @@ function ActivateContent() {
                 Set Your Password
               </h2>
               <p className="text-xs text-muted-foreground">
-                You've been invited to join <span className="font-semibold text-foreground">{tokenData?.tenantName}</span>. Choose a secure password to access your student dashboard.
+                You&apos;ve been invited to join <span className="font-semibold text-foreground">{tokenData?.tenantName}</span>. Choose a secure password to access your student dashboard.
               </p>
             </div>
 

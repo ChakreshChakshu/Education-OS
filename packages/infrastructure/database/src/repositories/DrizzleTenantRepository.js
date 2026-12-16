@@ -93,7 +93,9 @@ class DrizzleTenantRepository extends BaseRepository {
   }
 
   async findBySlug(slugStr) {
-    const lower = slugStr.toLowerCase();
+    const { TenantSlug } = require('../domain-identity-bridge');
+    const lower = TenantSlug.normalize(slugStr);
+    if (!TenantSlug.isValid(lower)) return null;
     const db = await this.db.connect();
     if (db.select) {
       const rows = await db

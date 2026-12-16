@@ -32,6 +32,7 @@ const jobsTable = pgTable(
     maxAttempts: integer('max_attempts').notNull().default(5),
     availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
     startedAt: timestamp('started_at', { withTimezone: true }),
+    leaseUntil: timestamp('lease_until', { withTimezone: true }),
     completedAt: timestamp('completed_at', { withTimezone: true }),
     failedAt: timestamp('failed_at', { withTimezone: true }),
     lastError: text('last_error'),

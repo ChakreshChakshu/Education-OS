@@ -13,12 +13,12 @@ class DrizzleLessonModuleRepository extends BaseRepository {
     if (!row) return null;
     const { LessonModule } = require('../domain-learning-bridge');
 
-    let rawQuiz = row.quizJson !== undefined ? row.quizJson : (row.quiz_json !== undefined ? row.quiz_json : row.quiz);
-    if (typeof rawQuiz === 'string') {
+    let quiz = row.quizJson ?? row.quiz_json ?? row.quiz ?? null;
+    if (typeof quiz === 'string') {
       try {
-        rawQuiz = JSON.parse(rawQuiz);
-      } catch (e) {
-        rawQuiz = null;
+        quiz = JSON.parse(quiz);
+      } catch {
+        quiz = null;
       }
     }
 
@@ -28,10 +28,11 @@ class DrizzleLessonModuleRepository extends BaseRepository {
         title: row.title,
         contentType: row.contentType || row.content_type,
         contentUrl: row.contentUrl || row.content_url,
-        hlsUrl: row.hlsUrl || row.hls_url || null,
+        hlsUrl: row.hlsUrl ?? row.hls_url,
+        isPreview: row.isPreview ?? row.is_preview,
         order: row.order || row.order_index || 1,
         status: row.status,
-        quiz: rawQuiz || null,
+        quiz,
         createdAt: row.createdAt || row.created_at,
         updatedAt: row.updatedAt || row.updated_at,
         deletedAt: row.deletedAt || row.deleted_at,
@@ -50,6 +51,8 @@ class DrizzleLessonModuleRepository extends BaseRepository {
       title: module.title,
       contentType: module.contentType,
       contentUrl: module.contentUrl,
+      hlsUrl: module.props?.hlsUrl || null,
+      isPreview: module.props?.isPreview === true,
       order: module.order,
       status: module.status,
       quiz: module.quiz || module.props?.quiz || null,
@@ -140,17 +143,19 @@ class DrizzleLessonModuleRepository extends BaseRepository {
     if (queryFn) {
       const quizJson = raw.quiz ? JSON.stringify(raw.quiz) : null;
       await queryFn(`
-        INSERT INTO lesson_modules (id, course_id, title, content_type, content_url, quiz_json, order_index, status, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        INSERT INTO lesson_modules (id, course_id, title, content_type, content_url, quiz_json, order_index, status, created_at, updated_at, hls_url, is_preview)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         ON CONFLICT (id) DO UPDATE SET
           title = EXCLUDED.title,
           content_type = EXCLUDED.content_type,
           content_url = EXCLUDED.content_url,
           quiz_json = EXCLUDED.quiz_json,
+          hls_url = EXCLUDED.hls_url,
+          is_preview = EXCLUDED.is_preview,
           order_index = EXCLUDED.order_index,
           status = EXCLUDED.status,
           updated_at = NOW();
-      `, [raw.id, raw.courseId, raw.title, raw.contentType, raw.contentUrl, quizJson, raw.order || 1, raw.status, raw.createdAt, raw.updatedAt]);
+      `, [raw.id, raw.courseId, raw.title, raw.contentType, raw.contentUrl, quizJson, raw.order || 1, raw.status, raw.createdAt, raw.updatedAt, raw.hlsUrl, raw.isPreview]);
       return module;
     }
     if (db.insert) {
@@ -160,6 +165,8 @@ class DrizzleLessonModuleRepository extends BaseRepository {
         title: raw.title,
         contentType: raw.contentType,
         contentUrl: raw.contentUrl,
+        hlsUrl: raw.hlsUrl,
+        isPreview: raw.isPreview,
         quizJson: raw.quiz ? JSON.stringify(raw.quiz) : null,
         orderIndex: raw.order || 1,
         status: raw.status,
@@ -172,6 +179,8 @@ class DrizzleLessonModuleRepository extends BaseRepository {
           title: raw.title,
           contentType: raw.contentType,
           contentUrl: raw.contentUrl,
+          hlsUrl: raw.hlsUrl,
+          isPreview: raw.isPreview,
           quizJson: raw.quiz ? JSON.stringify(raw.quiz) : null,
           orderIndex: raw.order || 1,
           status: raw.status,

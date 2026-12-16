@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { Link2, MessageSquare, Camera, Briefcase, ArrowRight, Check } from "lucide-react";
+import { Link as Link2, ChatCircle as MessageSquare, Camera, Briefcase, ArrowRight, Check } from "@phosphor-icons/react";
 
 export default function SiteFooter() {
   const [email, setEmail] = useState("");
@@ -177,7 +177,7 @@ export default function SiteFooter() {
 
       {/* Signature Half-cut Faded Typography at the bottom */}
       <div className="relative w-full overflow-hidden select-none pointer-events-none -mt-4 sm:-mt-8 md:-mt-10">
-        <div className="text-center font-extrabold text-[14vw] leading-[0.76] tracking-tighter uppercase whitespace-nowrap bg-gradient-to-b from-foreground/15 dark:from-foreground/20 via-foreground/5 to-transparent bg-clip-text text-transparent transform translate-y-[10%]">
+        <div className="text-center font-extrabold text-[14vw] leading-[0.76] tracking-tighter uppercase whitespace-nowrap text-foreground/10 transform translate-y-[10%]">
           EDUCATIONOS
         </div>
       </div>

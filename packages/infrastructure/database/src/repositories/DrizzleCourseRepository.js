@@ -30,6 +30,7 @@ class DrizzleCourseRepository extends BaseRepository {
         level: row.level || 'ALL_LEVELS',
         language: row.language || 'en',
         visibility: row.visibility || 'PUBLIC',
+        priceCents: row.priceCents ?? row.price_cents,
         credits: row.credits !== undefined ? row.credits : 3,
         status: row.status || 'DRAFT',
         createdAt: row.createdAt || row.created_at,
@@ -57,6 +58,7 @@ class DrizzleCourseRepository extends BaseRepository {
       level: course.level || 'ALL_LEVELS',
       language: course.language || 'en',
       visibility: course.visibility || 'PUBLIC',
+      priceCents: course.priceCents,
       credits: course.credits || 3,
       status: course.status,
       createdAt: course.props.createdAt,
@@ -75,12 +77,12 @@ class DrizzleCourseRepository extends BaseRepository {
       const raw = this._courseStore.get(id);
       return raw ? DrizzleCourseRepository.toDomain(raw) : null;
     }
-    const db = typeof this.db.connect === 'function' ? await this.db.connect() : this.db;
-    if (db.query) {
+    const db = this.db;
+    if (typeof db.query === 'function') {
       const res = await db.query(`
-        SELECT c.*, m.storage_url as thumbnail_url
+        SELECT c.*, CASE WHEN m.storage_key IS NOT NULL THEN '/uploads/' || m.storage_key END as thumbnail_url
         FROM courses c
-        LEFT JOIN media_assets m ON c.thumbnail_file_id = m.id
+        LEFT JOIN media_assets m ON c.thumbnail_file_id = m.id AND m.tenant_id = c.tenant_id AND m.deleted_at IS NULL
         WHERE c.id = $1 AND c.deleted_at IS NULL
         LIMIT 1
       `, [id]);
@@ -107,12 +109,12 @@ class DrizzleCourseRepository extends BaseRepository {
       }
       return null;
     }
-    const db = typeof this.db.connect === 'function' ? await this.db.connect() : this.db;
-    if (db.query) {
+    const db = this.db;
+    if (typeof db.query === 'function') {
       const res = await db.query(`
-        SELECT c.*, m.storage_url as thumbnail_url
+        SELECT c.*, CASE WHEN m.storage_key IS NOT NULL THEN '/uploads/' || m.storage_key END as thumbnail_url
         FROM courses c
-        LEFT JOIN media_assets m ON c.thumbnail_file_id = m.id
+        LEFT JOIN media_assets m ON c.thumbnail_file_id = m.id AND m.tenant_id = c.tenant_id AND m.deleted_at IS NULL
         WHERE c.tenant_id = $1 AND UPPER(c.code) = $2 AND c.deleted_at IS NULL
         LIMIT 1
       `, [tenantId, upperCode]);
@@ -135,6 +137,56 @@ class DrizzleCourseRepository extends BaseRepository {
     return null;
   }
 
+  async listPublic({ tenantId = null, level = null, search = null, limit, offset }) {
+    const filters = `FROM courses c
+      JOIN tenants t ON t.id = c.tenant_id AND t.status = 'ACTIVE' AND t.deleted_at IS NULL
+      WHERE c.deleted_at IS NULL AND c.visibility = 'PUBLIC' AND c.status IN ('PUBLISHED', 'ACTIVE')
+        AND ($1::uuid IS NULL OR c.tenant_id = $1)
+        AND ($2::text IS NULL OR c.level = $2)
+        AND ($3::text IS NULL OR strpos(lower(concat_ws(' ', c.title, c.code, c.short_description, c.description)), lower($3)) > 0)`;
+    const params = [tenantId, level, search];
+    const [page, institutions] = await Promise.all([
+      this.db.query(
+        `SELECT c.*, t.name AS tenant_name, t.slug AS tenant_slug,
+                (SELECT '/uploads/' || m.storage_key FROM media_assets m
+                 WHERE m.id = c.thumbnail_file_id AND m.tenant_id = c.tenant_id AND m.deleted_at IS NULL) AS thumbnail_url
+         ${filters} ORDER BY c.created_at DESC, c.id ASC LIMIT $4 OFFSET $5`,
+        [...params, limit, offset]
+      ),
+      this.db.query(
+        `SELECT t.id, t.name, t.slug, count(*)::int AS "courseCount"
+         ${filters} GROUP BY t.id, t.name, t.slug ORDER BY t.name, t.id`,
+        params
+      )
+    ]);
+    return {
+      courses: page.rows.map((row) => ({
+        course: DrizzleCourseRepository.toDomain(row),
+        institution: { id: row.tenant_id, name: row.tenant_name, slug: row.tenant_slug }
+      })).filter((entry) => entry.course),
+      institutions: institutions.rows,
+      count: institutions.rows.reduce((total, institution) => total + institution.courseCount, 0)
+    };
+  }
+
+  async findPublicByCodeOrSlug(key, tenantId = null) {
+    const { Course } = require('../domain-academics-bridge');
+    const { rows } = await this.db.query(
+      `SELECT c.*,
+         (SELECT '/uploads/' || m.storage_key FROM media_assets m
+          WHERE m.id = c.thumbnail_file_id AND m.tenant_id = c.tenant_id AND m.deleted_at IS NULL) AS thumbnail_url
+       FROM courses c
+       JOIN tenants t ON t.id = c.tenant_id AND t.status = 'ACTIVE' AND t.deleted_at IS NULL
+       WHERE c.deleted_at IS NULL AND c.visibility = 'PUBLIC' AND c.status IN ('PUBLISHED', 'ACTIVE')
+         AND ($2::uuid IS NULL OR c.tenant_id = $2)
+         AND (lower(c.slug) = lower($1) OR upper(c.code) = upper($1)
+           OR trim(both '-' from regexp_replace(lower(COALESCE(c.slug, c.title)), '[^a-z0-9]+', '-', 'g')) = $3)
+       ORDER BY c.created_at DESC, c.id ASC LIMIT 1`,
+      [key, tenantId, Course.slugify(key)]
+    );
+    return DrizzleCourseRepository.toDomain(rows[0]);
+  }
+
   async findByTenantId(tenantId) {
     if (!this.db) {
       const results = [];
@@ -145,17 +197,17 @@ class DrizzleCourseRepository extends BaseRepository {
       }
       return results.filter(Boolean);
     }
-    const db = typeof this.db.connect === 'function' ? await this.db.connect() : this.db;
-    if (db.query) {
+    const db = this.db;
+    if (typeof db.query === 'function') {
       const queryStr = tenantId 
-        ? `SELECT c.*, m.storage_url as thumbnail_url
+        ? `SELECT c.*, CASE WHEN m.storage_key IS NOT NULL THEN '/uploads/' || m.storage_key END as thumbnail_url
            FROM courses c
-           LEFT JOIN media_assets m ON c.thumbnail_file_id = m.id
+           LEFT JOIN media_assets m ON c.thumbnail_file_id = m.id AND m.tenant_id = c.tenant_id AND m.deleted_at IS NULL
            WHERE c.tenant_id = $1 AND c.deleted_at IS NULL
            ORDER BY c.created_at DESC`
-        : `SELECT c.*, m.storage_url as thumbnail_url
+        : `SELECT c.*, CASE WHEN m.storage_key IS NOT NULL THEN '/uploads/' || m.storage_key END as thumbnail_url
            FROM courses c
-           LEFT JOIN media_assets m ON c.thumbnail_file_id = m.id
+           LEFT JOIN media_assets m ON c.thumbnail_file_id = m.id AND m.tenant_id = c.tenant_id AND m.deleted_at IS NULL
            WHERE c.deleted_at IS NULL
            ORDER BY c.created_at DESC`;
       const params = tenantId ? [tenantId] : [];
@@ -182,15 +234,15 @@ class DrizzleCourseRepository extends BaseRepository {
     if (!this.db) {
       return course;
     }
-    const db = typeof this.db.connect === 'function' ? await this.db.connect() : this.db;
-    if (db.query) {
+    const db = this.db;
+    if (typeof db.query === 'function') {
       await db.query(`
         INSERT INTO courses (
           id, tenant_id, organization_id, code, title, slug, short_description,
           description, thumbnail_file_id, level, language, visibility, credits,
-          status, created_at, updated_at
+          status, created_at, updated_at, price_cents
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
         ON CONFLICT (id) DO UPDATE SET
           title = EXCLUDED.title,
           code = EXCLUDED.code,
@@ -203,6 +255,7 @@ class DrizzleCourseRepository extends BaseRepository {
           visibility = EXCLUDED.visibility,
           credits = EXCLUDED.credits,
           status = EXCLUDED.status,
+          price_cents = EXCLUDED.price_cents,
           updated_at = NOW();
       `, [
         raw.id,
@@ -220,7 +273,8 @@ class DrizzleCourseRepository extends BaseRepository {
         raw.credits,
         raw.status,
         raw.createdAt,
-        raw.updatedAt
+        raw.updatedAt,
+        raw.priceCents
       ]);
     } else if (db.insert) {
       await db.insert(this.table).values(raw).onConflictDoUpdate({

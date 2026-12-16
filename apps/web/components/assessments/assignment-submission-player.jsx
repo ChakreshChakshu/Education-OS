@@ -1,10 +1,12 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import { safeAssetUrl } from "@/lib/safe-asset-url";
+
+import React, { useState, useEffect, useEffectEvent, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { AssessmentService } from "@/services/assessment-service";
+import { ApiClient } from "@/lib/api";
 import {
   FilePdf,
   CalendarCheck,
@@ -20,20 +22,19 @@ import {
   Info,
   ShieldCheck,
   ChatText,
-  FileText
+  FileText,
+  Eye
 } from "@phosphor-icons/react";
 
 export function AssignmentSubmissionPlayer({
   assignmentConfig,
-  courseId,
   moduleId,
   studentUser,
+  preview = false,
   onCompleted,
   className = ""
 }) {
-  const studentId = studentUser?.id || studentUser?.userId || "student_guest";
-  const studentName = studentUser?.name || "Student User";
-  const studentEmail = studentUser?.email || "student@educationos.io";
+  const studentId = studentUser?.id || studentUser?.userId;
 
   const fileInputRef = useRef(null);
 
@@ -42,36 +43,48 @@ export function AssignmentSubmissionPlayer({
   const instructions =
     assignmentConfig?.instructions ||
     "Please download the problem set template, complete your analysis, and upload your final synthesized response in a single PDF document.";
-  const templatePdfUrl = assignmentConfig?.templatePdfUrl || assignmentConfig?.contentUrl;
-  const dueDate = assignmentConfig?.dueDate || new Date(Date.now() + 86400000 * 5).toISOString();
-  const maxFileSizeMB = assignmentConfig?.maxFileSizeMB || 25;
-  const rubricCriteria = assignmentConfig?.rubricCriteria || [
-    { id: "c1", name: "Methodology & Architecture", maxPoints: 15, description: "Clear decomposition of aggregates." },
-    { id: "c2", name: "Accuracy & Proofs", maxPoints: 15, description: "Correct fault-tolerant proofs." },
-    { id: "c3", name: "Documentation & Formatting", maxPoints: 5, description: "Clean PDF formatting." }
-  ];
-  const passingScore = assignmentConfig?.passingScore || 70;
+  const templatePdfUrl = safeAssetUrl(assignmentConfig?.templatePdfUrl || assignmentConfig?.contentUrl);
+  const dueDate = assignmentConfig?.dueDate;
+  const maxFileSizeMB = Math.min(50, assignmentConfig?.maxFileSizeMB || 25);
+  const rubricCriteria = assignmentConfig?.rubricCriteria || [];
+  const passingScore = assignmentConfig?.passingScore ?? 70;
 
   // Active submission state
   const [submission, setSubmission] = useState(null);
+  const receiptUrl = safeAssetUrl(submission?.fileUrl);
   const [isDragging, setIsDragging] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
+  const [isLoading, setIsLoading] = useState(!preview);
   const [isUploading, setIsUploading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [showReplaceConfirm, setShowReplaceConfirm] = useState(false);
 
-  // Load existing student submission on mount
+  const lastCompletedReceipt = useRef(null);
+  const notifyCompleted = useEffectEvent((receipt) => onCompleted?.(receipt));
+
   useEffect(() => {
-    if (courseId && moduleId && studentId) {
-      const existing = AssessmentService.getStudentAssignmentSubmission(courseId, moduleId, studentId);
-      if (existing) {
-        setSubmission(existing);
-        if (existing.passed && onCompleted) {
-          onCompleted(existing);
-        }
-      }
+    if (preview || !moduleId) return;
+    let current = true;
+    setSubmission(null);
+    setErrorMessage("");
+    setShowReplaceConfirm(false);
+    setIsLoading(true);
+    ApiClient.getAssignmentSubmission(moduleId).then((result) => {
+      if (!current) return;
+      if (result.success) setSubmission(result.data);
+      else setErrorMessage(result.error || "Could not load your assignment submission.");
+      setIsLoading(false);
+    });
+    return () => { current = false; };
+  }, [moduleId, studentId, preview]);
+
+  useEffect(() => {
+    if (!submission?.passed) return;
+    const key = `${submission.id}:${submission.version}`;
+    if (lastCompletedReceipt.current !== key) {
+      lastCompletedReceipt.current = key;
+      notifyCompleted({ ...submission, lessonModuleId: moduleId });
     }
-  }, [courseId, moduleId, studentId, onCompleted]);
+  }, [moduleId, submission]);
 
   // Handle Drag & Drop validation
   const handleDragOver = (e) => {
@@ -100,11 +113,12 @@ export function AssignmentSubmissionPlayer({
     }
   };
 
-  const processFileUpload = (file) => {
+  const processFileUpload = async (file) => {
+    if (preview || isLoading || isUploading) return;
     setErrorMessage("");
 
     // MIME Validation: strict application/pdf
-    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+    if (file.type !== "application/pdf" || !file.name.toLowerCase().endsWith(".pdf")) {
       setErrorMessage("Invalid file type: Only PDF documents (.pdf) are permitted for homework submission.");
       return;
     }
@@ -116,41 +130,19 @@ export function AssignmentSubmissionPlayer({
       return;
     }
 
-    // Simulate Direct-to-Storage Presigned Upload with progress bar
     setIsUploading(true);
-    setUploadProgress(10);
-
-    const interval = setInterval(() => {
-      setUploadProgress((prev) => {
-        if (prev >= 95) {
-          clearInterval(interval);
-          finishUpload(file);
-          return 100;
-        }
-        return prev + 20;
-      });
-    }, 150);
-  };
-
-  const finishUpload = (file) => {
-    // Generate object URL for in-browser viewing
-    const fileUrl = URL.createObjectURL(file);
-
-    const newSub = AssessmentService.submitStudentAssignment({
-      courseId,
-      moduleId,
-      studentUserId: studentId,
-      studentName,
-      studentEmail,
-      file,
-      fileUrl,
-      pageCount: 4
-    });
-
-    setSubmission(newSub);
-    setIsUploading(false);
-    setUploadProgress(0);
-    setShowReplaceConfirm(false);
+    try {
+      const result = await ApiClient.uploadAssignment(moduleId, file);
+      if (result.success) {
+        setSubmission(result.data);
+        setShowReplaceConfirm(false);
+      } else {
+        setErrorMessage(result.error || "Could not upload the PDF.");
+      }
+    } finally {
+      setIsUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
   };
 
   const isGraded = submission?.status === "GRADED";
@@ -181,7 +173,7 @@ export function AssignmentSubmissionPlayer({
             <div className="text-right">
               <span className="text-[10px] uppercase font-bold text-muted-foreground block leading-tight">Due Deadline</span>
               <span className="text-xs font-mono font-bold text-foreground">
-                {new Date(dueDate).toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                {dueDate ? new Date(dueDate).toLocaleString() : "No deadline set"}
               </span>
             </div>
           </div>
@@ -309,7 +301,8 @@ export function AssignmentSubmissionPlayer({
       )}
 
       {/* 3. Direct-to-Storage Dropzone & Version Control */}
-      {(!submission || isRevisionRequested || showReplaceConfirm) ? (
+      {isLoading && <p role="status" className="text-sm">Loading submission…</p>}
+      {!preview && !isLoading && ((!submission || isRevisionRequested || showReplaceConfirm) ? (
         <Card className="p-6 rounded-2xl border border-border bg-card shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <h4 className="text-sm font-bold text-foreground">
@@ -342,6 +335,7 @@ export function AssignmentSubmissionPlayer({
               type="file"
               accept="application/pdf"
               className="hidden"
+              disabled={isUploading}
               onChange={handleFileChange}
             />
 
@@ -354,25 +348,11 @@ export function AssignmentSubmissionPlayer({
                 Drag & Drop your completed PDF here, or <span className="text-primary underline">browse local files</span>
               </p>
               <p className="text-xs text-muted-foreground font-medium">
-                Standard PDF (application/pdf) up to {maxFileSizeMB} MB. Uploaded directly to secure cloud storage.
+                Standard PDF (application/pdf) up to {maxFileSizeMB} MB.
               </p>
             </div>
 
-            {/* Upload Progress Animation */}
-            {isUploading && (
-              <div className="w-full max-w-xs space-y-2 pt-2">
-                <div className="flex items-center justify-between text-xs font-mono text-muted-foreground">
-                  <span>Uploading to Object Storage...</span>
-                  <span className="font-bold text-primary">{uploadProgress}%</span>
-                </div>
-                <div className="w-full bg-secondary h-2 rounded-full overflow-hidden">
-                  <div
-                    className="bg-primary h-full rounded-full transition-all duration-300"
-                    style={{ width: `${uploadProgress}%` }}
-                  />
-                </div>
-              </div>
-            )}
+            {isUploading && <p role="status" className="text-sm">Uploading PDF…</p>}
           </div>
         </Card>
       ) : (
@@ -414,18 +394,18 @@ export function AssignmentSubmissionPlayer({
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-bold text-foreground truncate">{submission.fileName}</p>
                 <p className="text-xs text-muted-foreground font-mono">
-                  {submission.fileSizeText} · {submission.pageCount} Pages · Submitted on{" "}
+                  {(submission.fileSize / (1024 * 1024)).toFixed(2)} MB · Submitted on{" "}
                   {new Date(submission.submittedAt).toLocaleString()}
                 </p>
               </div>
-              <a
-                href={submission.fileUrl}
+              {receiptUrl && <a
+                href={receiptUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline px-3 py-1.5 rounded-lg border border-primary/20 bg-card shrink-0"
               >
                 <Eye size={14} weight="bold" /> View PDF
-              </a>
+              </a>}
             </div>
 
             <div className="pt-2 border-t border-border flex flex-col sm:flex-row justify-between text-[11px] font-mono text-muted-foreground gap-1">
@@ -434,7 +414,7 @@ export function AssignmentSubmissionPlayer({
             </div>
           </div>
         </Card>
-      )}
+      ))}
     </div>
   );
 }

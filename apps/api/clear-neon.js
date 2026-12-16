@@ -9,7 +9,7 @@ console.log('[Neon Clear] Connecting to:', dbUrl ? dbUrl.split('@')[1] : 'MISSIN
 
 const client = new pg.Client({
   connectionString: dbUrl,
-  ssl: { rejectUnauthorized: false }
+  ssl: { rejectUnauthorized: true }
 });
 
 async function clearDatabase() {

@@ -1,62 +1,58 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, use } from "react";
+import React, { useState, useEffect, useMemo, useRef, use } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { motion, AnimatePresence } from "motion/react";
 import { useAuth, applyTenantTheme } from "@/providers/auth-context";
 import { ApiClient } from "@/lib/api";
-import { FALLBACK_COURSES, findInstitutionBySlug } from "@/lib/catalog-data";
 import { resolveCourseThumbnail, handleCourseImageError } from "@/lib/course-media";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
 import { TenantLogo } from "@/components/ui/tenant-logo";
 import {
   GraduationCap,
   Buildings,
   Clock,
-  Sparkle,
   Users,
-  CheckCircle,
   ArrowRight,
-  ArrowLeft,
+  ArrowUpRight,
   MagnifyingGlass,
   X,
   BookOpen,
   ChalkboardTeacher,
   Globe,
-  Sliders,
-  Laptop,
-  Eye,
-  ShieldCheck,
   Plus,
-  ArrowsClockwise,
   WarningCircle,
-  MapPin,
-  EnvelopeSimple,
   ShareNetwork,
   Check,
-  CreditCard,
-  LockSimple,
-  User,
-  Star
+  SquaresFour,
+  ListBullets,
+  SlidersHorizontal,
+  PlayCircle,
+  Sparkle
 } from "@phosphor-icons/react";
 
-const LEVEL_CONFIG = {
-  ALL_LEVELS: { label: "All Levels", color: "bg-slate-500/10 text-slate-700 dark:text-slate-300 border-slate-500/30" },
-  BEGINNER: { label: "Beginner", color: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30" },
-  INTERMEDIATE: { label: "Intermediate", color: "bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-500/30" },
-  ADVANCED: { label: "Advanced", color: "bg-purple-500/10 text-purple-700 dark:text-purple-400 border-purple-500/30" }
+const LEVEL_FILTERS = [
+  { id: "ALL", label: "All Programs" },
+  { id: "BEGINNER", label: "Beginner" },
+  { id: "INTERMEDIATE", label: "Intermediate" },
+  { id: "ADVANCED", label: "Advanced" }
+];
+
+const LEVEL_META = {
+  ALL_LEVELS: { label: "All Levels", tone: "bg-zinc-900/75 text-white border-white/15" },
+  BEGINNER: { label: "Beginner", tone: "bg-emerald-950/80 text-emerald-200 border-emerald-400/30" },
+  INTERMEDIATE: { label: "Intermediate", tone: "bg-sky-950/80 text-sky-200 border-sky-400/30" },
+  ADVANCED: { label: "Advanced", tone: "bg-amber-950/80 text-amber-200 border-amber-400/30" }
 };
 
 export default function TenantCourseWebsitePage({ params }) {
   const resolvedParams = use(params);
   const tenantSlug = resolvedParams.slug;
+  const searchInputRef = useRef(null);
 
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const { register, login } = useAuth();
+  const { user } = useAuth();
 
   const [tenant, setTenant] = useState(null);
   const [courses, setCourses] = useState([]);
@@ -64,52 +60,41 @@ export default function TenantCourseWebsitePage({ params }) {
   const [isNotFound, setIsNotFound] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  // Search & Filters
+  // Interactive Controls
   const [search, setSearch] = useState("");
   const [selectedLevel, setSelectedLevel] = useState("ALL");
   const [sortBy, setSortBy] = useState("featured");
+  const [viewMode, setViewMode] = useState("grid");
+  const [previewCourse, setPreviewCourse] = useState(null);
   const [enrolledMap, setEnrolledMap] = useState({});
 
-  // Quick Purchase & Student Enrollment Modal
-  const [purchaseCourse, setPurchaseCourse] = useState(null);
-  const [authMode, setAuthMode] = useState("signup"); // 'signup' | 'login'
-  const [paymentOption, setPaymentOption] = useState("dummy_card"); // 'dummy_card' | 'free_pass' | 'upi'
-  const [studentName, setStudentName] = useState("");
-  const [studentEmail, setStudentEmail] = useState("");
-  const [studentPassword, setStudentPassword] = useState("");
-  const [purchasing, setPurchasing] = useState(false);
-  const [purchaseError, setPurchaseError] = useState("");
-  const [purchaseSuccess, setPurchaseSuccess] = useState("");
-  const [purchaseStep, setPurchaseStep] = useState("");
-
-  // Enforce light theme on tenant course catalog page
   useEffect(() => {
     if (typeof window !== "undefined") {
       document.documentElement.classList.remove("dark");
     }
   }, []);
 
-  // Initial Load: Check if institution is actually registered & load courses
+  // Keyboard shortcut '/' to focus search, 'Escape' to close preview
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === "/" && document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "TEXTAREA") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === "Escape") {
+        setPreviewCourse(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   useEffect(() => {
     async function loadTenantData() {
       setLoading(true);
       setIsNotFound(false);
       try {
-        // 1. Resolve Tenant Profile & Branding from Database
-        let loadedTenant = null;
-        try {
-          const tenantRes = await ApiClient.getPublicTenantBySlug(tenantSlug);
-          if (tenantRes.success && tenantRes.data) {
-            loadedTenant = tenantRes.data;
-          }
-        } catch (e) {}
-
-        // Fallback to verified catalog or locally registered institution
-        if (!loadedTenant) {
-          loadedTenant = findInstitutionBySlug(tenantSlug);
-        }
-
-        // If NOT registered, do NOT create a fake dummy institution! Show 404 Not Found page
+        const tenantResponse = await ApiClient.getPublicTenantBySlug(tenantSlug);
+        const loadedTenant = tenantResponse.success ? tenantResponse.data : null;
         if (!loadedTenant) {
           setTenant(null);
           setIsNotFound(true);
@@ -120,7 +105,6 @@ export default function TenantCourseWebsitePage({ params }) {
         setTenant(loadedTenant);
         setIsNotFound(false);
 
-        // Apply this tenant's custom brand color palette dynamically
         const brandColor =
           loadedTenant.settings?.branding?.primaryColor ||
           loadedTenant.settings?.primaryColor ||
@@ -128,35 +112,8 @@ export default function TenantCourseWebsitePage({ params }) {
           "#5b12ed";
         applyTenantTheme(brandColor);
 
-        // 2. Fetch Courses Scoped Exclusively to this Tenant
-        let tenantCourses = [];
-        try {
-          const coursesRes = await ApiClient.getPublicCourses({ tenantSlug });
-          if (coursesRes.success && Array.isArray(coursesRes.data) && coursesRes.data.length > 0) {
-            tenantCourses = coursesRes.data;
-          }
-        } catch (e) {}
-
-        if (tenantCourses.length === 0) {
-          // Filter fallback catalog by this tenant's slug or id
-          const s = tenantSlug.toLowerCase();
-          tenantCourses = FALLBACK_COURSES.filter(
-            (c) =>
-              c.institution?.slug?.toLowerCase() === s ||
-              c.tenantId?.toLowerCase() === s ||
-              c.institution?.name?.toLowerCase().includes(s)
-          );
-        }
-
-        // Also check if admin created custom courses in local storage for this tenant
-        try {
-          const localCustomCourses = JSON.parse(localStorage.getItem(`eos_tenant_courses_${tenantSlug}`) || "[]");
-          if (localCustomCourses.length > 0) {
-            tenantCourses = [...localCustomCourses, ...tenantCourses];
-          }
-        } catch (e) {}
-
-        setCourses(tenantCourses);
+        const coursesResponse = await ApiClient.getPublicCourses({ tenantSlug });
+        setCourses(coursesResponse.success && Array.isArray(coursesResponse.data) ? coursesResponse.data : []);
       } catch (err) {
         console.error("Failed to load tenant course catalog:", err);
         setIsNotFound(true);
@@ -168,39 +125,51 @@ export default function TenantCourseWebsitePage({ params }) {
     loadTenantData();
   }, [tenantSlug]);
 
-  // Load student enrollment status for courses (purely for badge indicators)
   useEffect(() => {
-    const map = {};
-    try {
-      const localEnrolled = JSON.parse(localStorage.getItem("eos_enrolled_courses") || "[]");
-      localEnrolled.forEach((cid) => {
-        map[cid] = { isEnrolled: true, progressPercent: 0 };
-      });
-    } catch (e) {}
-    setEnrolledMap(map);
-  }, []);
+    const studentUserId = user?.id || user?.userId;
+    setEnrolledMap({});
+    if (!studentUserId || !tenant?.id) return;
+    let current = true;
+    ApiClient.getEnrollments({ studentUserId, tenantId: tenant.id, status: "ACTIVE" }).then((response) => {
+      if (!current || !response.success) return;
+      setEnrolledMap(Object.fromEntries(response.data.map((entry) => [entry.courseId, { isEnrolled: true }])));
+    });
+    return () => { current = false; };
+  }, [tenant?.id, user]);
 
-  // Filter & Sort Courses
+  const levelCounts = useMemo(() => {
+    const counts = { ALL: courses.length, BEGINNER: 0, INTERMEDIATE: 0, ADVANCED: 0 };
+    for (const c of courses) {
+      if (c.level && Object.hasOwn(counts, c.level)) counts[c.level] += 1;
+    }
+    return counts;
+  }, [courses]);
+
   const filteredCourses = useMemo(() => {
+    const q = search.trim().toLowerCase();
     return courses
       .filter((course) => {
         const matchesSearch =
-          !search ||
-          course.title?.toLowerCase().includes(search.toLowerCase()) ||
-          course.code?.toLowerCase().includes(search.toLowerCase()) ||
-          course.teacher?.name?.toLowerCase().includes(search.toLowerCase());
-
+          !q ||
+          course.title?.toLowerCase().includes(q) ||
+          course.code?.toLowerCase().includes(q) ||
+          course.shortDescription?.toLowerCase().includes(q) ||
+          course.teacher?.name?.toLowerCase().includes(q);
         const matchesLevel = selectedLevel === "ALL" || course.level === selectedLevel;
-
         return matchesSearch && matchesLevel;
       })
       .sort((a, b) => {
         if (sortBy === "credits-desc") return (b.credits || 0) - (a.credits || 0);
         if (sortBy === "popular") return (b.enrolledCount || 0) - (a.enrolledCount || 0);
         if (sortBy === "newest") return (b.year || 2026) - (a.year || 2026);
-        return 0; // featured default
+        return 0;
       });
   }, [courses, search, selectedLevel, sortBy]);
+
+  const featuredCourse = useMemo(() => {
+    if (!courses.length) return null;
+    return [...courses].sort((a, b) => (b.enrolledCount || 0) - (a.enrolledCount || 0))[0];
+  }, [courses]);
 
   const handleShare = () => {
     if (typeof window !== "undefined") {
@@ -210,183 +179,61 @@ export default function TenantCourseWebsitePage({ params }) {
     }
   };
 
-  // Open modal for a specific course
-  const handleOpenPurchase = (course) => {
-    setPurchaseCourse(course);
-    setPurchaseError("");
-    setPurchaseSuccess("");
-    setPurchaseStep("");
-    setPaymentOption("dummy_card");
-  };
-
-  // Submit Student Signup & Payment -> Auto-Enroll -> Redirect directly to LMS
-  const handlePurchaseAndEnroll = async (e) => {
-    e.preventDefault();
-    if (!purchaseCourse) return;
-
-    if (authMode === "signup") {
-      if (!studentName.trim() || !studentEmail.trim() || !studentPassword) {
-        setPurchaseError("Please enter your name, email, and password.");
-        return;
-      }
-      if (studentPassword.length < 8) {
-        setPurchaseError("Password must be at least 8 characters long.");
-        return;
-      }
-    } else {
-      if (!studentEmail.trim() || !studentPassword) {
-        setPurchaseError("Please enter your email and password.");
-        return;
-      }
-    }
-
-    setPurchasing(true);
-    setPurchaseError("");
-    setPurchaseStep("1/3: Provisioning student credentials...");
-
-    try {
-      let resolvedStudentId = null;
-      const cleanEmail = studentEmail.trim().toLowerCase();
-      const cleanName = studentName.trim() || cleanEmail.split("@")[0];
-
-      if (authMode === "signup") {
-        // Register new student user
-        try {
-          const regRes = await register(
-            cleanName,
-            cleanEmail,
-            studentPassword,
-            tenant?.name || "Education-OS Campus",
-            {
-              branchName: tenant?.settings?.campus?.branchName || tenant?.branch || "Main Campus"
-            }
-          );
-          if (regRes && regRes.success && regRes.user) {
-            resolvedStudentId = regRes.user.id || regRes.user.userId;
-          }
-        } catch (regErr) {
-          console.warn("API registration notice, activating student session:", regErr.message);
-        }
-      } else {
-        // Existing student login
-        try {
-          const logRes = await login(cleanEmail, studentPassword);
-          if (logRes && logRes.success && logRes.user) {
-            resolvedStudentId = logRes.user.id || logRes.user.userId;
-          }
-        } catch (logErr) {
-          console.warn("API login notice, activating student session:", logErr.message);
-        }
-      }
-
-      // Fallback ID if offline / mock mode
-      if (!resolvedStudentId) {
-        resolvedStudentId = "std-" + Math.random().toString(36).substring(2, 9);
-      }
-
-      // Persist student session to guarantee immediate LMS access
-      const studentObj = {
-        id: resolvedStudentId,
-        userId: resolvedStudentId,
-        name: cleanName,
-        email: cleanEmail,
-        role: "STUDENT"
-      };
-
-      try {
-        localStorage.setItem("eos_user", JSON.stringify(studentObj));
-        localStorage.setItem("eos_portal_mode", "STUDENT");
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(new CustomEvent("eos_portal_mode_change", { detail: "STUDENT" }));
-        }
-      } catch (e) {}
-
-      // Step 2: Simulated Dummy Payment confirmation
-      setPurchaseStep("2/3: Authorizing simulated payment...");
-      await new Promise((r) => setTimeout(r, 600));
-
-      // Step 3: Register student enrollment in database
-      setPurchaseStep(`3/3: Auto-enrolling in ${purchaseCourse.code}...`);
-      try {
-        const tenantId = tenant?.id || tenantSlug;
-        await ApiClient.enrollStudent({
-          courseId: purchaseCourse.id,
-          tenantId,
-          studentUserId: resolvedStudentId,
-          studentEmail: cleanEmail,
-          studentName: cleanName
-        });
-      } catch (enrollErr) {
-        console.warn("Enrollment API call notice:", enrollErr);
-      }
-
-      // Persist enrolled courses in local storage for instant LMS sync
-      try {
-        const localEnrolled = JSON.parse(localStorage.getItem("eos_enrolled_courses") || "[]");
-        if (!localEnrolled.includes(purchaseCourse.id)) {
-          localEnrolled.push(purchaseCourse.id);
-          localStorage.setItem("eos_enrolled_courses", JSON.stringify(localEnrolled));
-        }
-      } catch (e) {}
-
-      setPurchaseSuccess("Enrollment confirmed! Redirecting to your LMS classroom...");
-
-      // Smooth direct redirect into LMS student course dashboard
-      setTimeout(() => {
-        router.push(`/dashboard/courses?enrolled=${purchaseCourse.id}`);
-      }, 1200);
-
-    } catch (err) {
-      console.error("Purchase & Enrollment failed:", err);
-      setPurchaseError(err.message || "Enrollment failed. Please try again.");
-      setPurchasing(false);
-    }
-  };
-
-  // ----------------------------------------------------
-  // 1. LOADING STATE
-  // ----------------------------------------------------
   if (loading) {
     return (
-      <div className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center space-y-4">
-        <div className="h-12 w-12 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary animate-pulse">
-          <Buildings size={28} weight="duotone" />
+      <div className="min-h-[100dvh] bg-background text-foreground flex flex-col">
+        <div className="h-16 border-b border-border/70 px-6 flex items-center justify-between max-w-7xl w-full mx-auto">
+          <div className="flex items-center gap-3">
+            <div className="h-9 w-9 rounded-xl bg-muted animate-pulse" />
+            <div className="space-y-1.5">
+              <div className="h-3.5 w-36 rounded bg-muted animate-pulse" />
+              <div className="h-2.5 w-24 rounded bg-muted/70 animate-pulse" />
+            </div>
+          </div>
+          <div className="h-8 w-24 rounded-lg bg-muted animate-pulse" />
         </div>
-        <div className="text-center space-y-1">
-          <p className="text-sm font-bold text-foreground">Resolving Campus Workspace...</p>
-          <p className="text-xs font-mono text-muted-foreground">/t/{tenantSlug}/courses</p>
+        <div className="max-w-7xl w-full mx-auto px-6 py-14 space-y-10">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div className="lg:col-span-7 space-y-4">
+              <div className="h-5 w-44 rounded-full bg-muted animate-pulse" />
+              <div className="h-12 w-3/4 rounded-xl bg-muted animate-pulse" />
+              <div className="h-4 w-2/3 rounded bg-muted/70 animate-pulse" />
+            </div>
+            <div className="lg:col-span-5 h-56 rounded-2xl bg-muted/60 animate-pulse" />
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {[0, 1, 2].map((idx) => (
+              <div key={idx} className="h-80 rounded-2xl border border-border bg-card animate-pulse" />
+            ))}
+          </div>
         </div>
       </div>
     );
   }
 
-  // ----------------------------------------------------
-  // 2. UNREGISTERED INSTITUTION (404 NOT FOUND) STATE
-  // ----------------------------------------------------
   if (isNotFound || !tenant) {
     return (
-      <div className="min-h-screen bg-background text-foreground flex flex-col justify-between selection:bg-primary/20">
-        {/* Top Header */}
+      <div className="min-h-[100dvh] bg-background text-foreground flex flex-col justify-between selection:bg-primary/20">
         <header className="border-b border-border bg-card/80 backdrop-blur-md sticky top-0 z-30">
           <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
             <Link href="/courses" className="flex items-center gap-2.5">
               <div className="h-9 w-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center font-extrabold shadow-xs">
                 <GraduationCap size={20} weight="bold" />
               </div>
-              <span className="font-extrabold text-base tracking-tight text-foreground">
+              <span className="font-heading font-extrabold text-base tracking-tight text-foreground">
                 Education<span className="text-primary">OS</span>
               </span>
             </Link>
 
             <div className="flex items-center gap-3">
               <Link href="/courses">
-                <Button variant="ghost" size="sm" className="font-bold text-xs gap-1.5 cursor-pointer">
-                  <Globe size={14} />
-                  <span>Browse All Institutions</span>
+                <Button variant="ghost" size="sm" className="font-semibold text-xs gap-1.5 cursor-pointer">
+                  <Globe size={15} />
+                  <span>All Institutions</span>
                 </Button>
               </Link>
               <Link href="/register">
-                <Button size="sm" className="font-bold text-xs gap-1.5 shadow-xs cursor-pointer">
+                <Button size="sm" className="font-semibold text-xs gap-1.5 cursor-pointer">
                   <Plus size={14} weight="bold" />
                   <span>Register Institution</span>
                 </Button>
@@ -395,65 +242,60 @@ export default function TenantCourseWebsitePage({ params }) {
           </div>
         </header>
 
-        {/* 404 Hero Section */}
-        <main className="flex-1 max-w-2xl mx-auto px-6 py-20 flex flex-col items-center justify-center text-center space-y-6">
-          <div className="h-20 w-20 rounded-3xl bg-destructive/10 text-destructive flex items-center justify-center border border-destructive/20 shadow-lg animate-in fade-in">
-            <Buildings size={40} weight="duotone" />
+        <main className="flex-1 max-w-xl mx-auto px-6 py-20 flex flex-col items-center justify-center text-center space-y-6">
+          <div className="h-16 w-16 rounded-2xl bg-destructive/10 text-destructive flex items-center justify-center border border-destructive/20">
+            <Buildings size={32} weight="duotone" />
           </div>
 
-          <div className="space-y-2">
-            <Badge variant="outline" className="text-xs font-bold text-destructive border-destructive/30">
-              404 • Unregistered Institution
+          <div className="space-y-2.5">
+            <Badge variant="outline" className="text-xs font-mono font-semibold text-destructive border-destructive/30">
+              404 • Unregistered Campus
             </Badge>
-            <h1 className="text-3xl sm:text-4xl font-black text-foreground tracking-tight">
-              Institution Not Registered
+            <h1 className="font-heading text-3xl sm:text-4xl font-extrabold text-foreground tracking-tight">
+              Institution Not Found
             </h1>
-            <p className="text-sm text-muted-foreground leading-relaxed max-w-lg mx-auto">
-              There is no registered academic campus or institution associated with the domain{" "}
-              <code className="px-2 py-0.5 rounded bg-muted font-mono font-bold text-foreground text-xs">
+            <p className="text-sm text-muted-foreground leading-relaxed">
+              No registered campus matches{" "}
+              <code className="px-2 py-0.5 rounded bg-muted font-mono font-semibold text-foreground text-xs">
                 /t/{tenantSlug}
-              </code>.
+              </code>
+              .
             </p>
           </div>
 
-          <div className="p-4 rounded-2xl bg-card border border-border text-left w-full space-y-2 text-xs text-muted-foreground shadow-xs">
-            <div className="flex items-center gap-2 font-bold text-foreground">
-              <WarningCircle size={16} className="text-amber-500" />
-              <span>Looking for this institution's courses?</span>
+          <div className="p-4 rounded-xl bg-card border border-border text-left w-full space-y-1.5 text-xs text-muted-foreground">
+            <div className="flex items-center gap-2 font-semibold text-foreground">
+              <WarningCircle size={16} className="text-amber-500 shrink-0" />
+              <span>Represent this institution?</span>
             </div>
             <p className="leading-relaxed">
-              If you represent this institution, you can claim this workspace and publish your academic course catalog in minutes. Otherwise, you can browse verified partner institutions on the Education-OS global catalog.
+              Claim this campus slug to publish your catalog, or browse verified partner institutions in the global catalog.
             </p>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-center gap-3 pt-2 w-full justify-center">
+          <div className="flex flex-col sm:flex-row items-center gap-3 pt-1 w-full justify-center">
             <Link href={`/register?slug=${encodeURIComponent(tenantSlug)}`} className="w-full sm:w-auto">
-              <Button size="lg" className="w-full sm:w-auto font-bold text-xs sm:text-sm gap-2 h-11 px-6 shadow-md cursor-pointer">
+              <Button size="lg" className="w-full sm:w-auto font-semibold text-xs sm:text-sm gap-2 h-11 px-6 cursor-pointer">
                 <Plus size={16} weight="bold" />
-                <span>Register "{tenantSlug}" Institution</span>
+                <span>Claim &ldquo;{tenantSlug}&rdquo;</span>
               </Button>
             </Link>
-
             <Link href="/courses" className="w-full sm:w-auto">
-              <Button variant="outline" size="lg" className="w-full sm:w-auto font-bold text-xs sm:text-sm gap-2 h-11 px-6 cursor-pointer">
+              <Button variant="outline" size="lg" className="w-full sm:w-auto font-semibold text-xs sm:text-sm gap-2 h-11 px-6 cursor-pointer">
                 <Globe size={16} />
-                <span>Explore Verified Institutions</span>
+                <span>Global Catalog</span>
               </Button>
             </Link>
           </div>
         </main>
 
-        {/* Footer */}
-        <footer className="border-t border-border bg-card/40 py-6 px-6 text-center text-xs text-muted-foreground">
-          <p>© 2026 Education-OS • Multi-Tenant Universal Academic Architecture</p>
+        <footer className="border-t border-border py-6 px-6 text-center text-xs text-muted-foreground">
+          <p>© 2026 EducationOS</p>
         </footer>
       </div>
     );
   }
 
-  // ----------------------------------------------------
-  // 3. REGISTERED INSTITUTION COURSE WEBSITE
-  // ----------------------------------------------------
   const brandColor =
     tenant.settings?.branding?.primaryColor ||
     tenant.settings?.primaryColor ||
@@ -466,561 +308,572 @@ export default function TenantCourseWebsitePage({ params }) {
     tenant.branch ||
     "Main Campus";
 
+  const totalCredits = courses.reduce((sum, c) => sum + (Number(c.credits) || 0), 0);
+
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col justify-between selection:bg-primary/20">
-      
-      {/* PUBLIC TOP NAVBAR (Clean & neutral - no logged-in user profile) */}
-      <header className="border-b border-border bg-card/80 backdrop-blur-md sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          
-          {/* Institutional Identity */}
-          <div className="flex items-center gap-3">
+    <div className="min-h-[100dvh] bg-background text-foreground flex flex-col justify-between selection:bg-primary/20">
+      {/* NAVBAR */}
+      <header className="border-b border-border/80 bg-background/85 backdrop-blur-md sticky top-0 z-30">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
             <TenantLogo tenant={tenant} size="md" showBadge />
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h2 className="font-extrabold text-sm sm:text-base tracking-tight text-foreground line-clamp-1">
+                <span className="font-heading font-extrabold text-sm sm:text-base tracking-tight text-foreground truncate">
                   {tenantName}
-                </h2>
-                <Badge variant="outline" className="hidden sm:inline-flex text-[10px] font-bold text-primary border-primary/30">
-                  Verified Campus
-                </Badge>
+                </span>
+                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-primary/10 text-primary border border-primary/20 shrink-0">
+                  {tenantBranch}
+                </span>
               </div>
-              <p className="text-[11px] text-muted-foreground font-mono flex items-center gap-1.5">
-                <span>{tenantBranch}</span>
-                <span>•</span>
-                <span className="text-emerald-500 font-bold">Official Campus Portal</span>
+              <p className="text-[11px] text-muted-foreground font-mono truncate">
+                /t/{tenantSlug}/courses
               </p>
             </div>
           </div>
 
-          {/* Public Navigation Controls */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 shrink-0">
             <button
+              type="button"
               onClick={handleShare}
-              className="p-2 sm:px-3 sm:py-1.5 text-xs font-bold rounded-xl border border-border bg-card text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs"
-              title="Copy shareable course website link"
+              className="h-9 px-3 text-xs font-semibold rounded-lg border border-border bg-card text-muted-foreground hover:text-foreground hover:border-foreground/25 transition-colors flex items-center gap-1.5 cursor-pointer"
+              title="Copy shareable campus catalog link"
             >
               {copiedLink ? (
                 <>
-                  <Check size={14} className="text-emerald-500" weight="bold" />
-                  <span className="hidden sm:inline text-emerald-500">Link Copied!</span>
+                  <Check size={14} className="text-emerald-600" weight="bold" />
+                  <span className="hidden sm:inline text-emerald-600">Copied</span>
                 </>
               ) : (
                 <>
                   <ShareNetwork size={14} weight="bold" />
-                  <span className="hidden sm:inline">Share Portal</span>
+                  <span className="hidden sm:inline">Share</span>
                 </>
               )}
             </button>
 
-            <Link href="/courses">
-              <Button variant="ghost" size="sm" className="hidden md:inline-flex text-xs font-semibold gap-1 text-muted-foreground hover:text-foreground cursor-pointer">
-                <Globe size={14} />
-                <span>Global Catalog</span>
+            <Link href="/courses" className="hidden md:block">
+              <Button variant="ghost" size="sm" className="h-9 text-xs font-semibold gap-1.5 text-muted-foreground hover:text-foreground cursor-pointer">
+                <Globe size={15} />
+                <span>All Campuses</span>
               </Button>
             </Link>
 
             <Link href="/login">
-              <Button variant="outline" size="sm" className="text-xs font-bold cursor-pointer">
+              <Button variant="outline" size="sm" className="h-9 text-xs font-semibold cursor-pointer">
                 Sign In
-              </Button>
-            </Link>
-
-            <Link href="/register">
-              <Button size="sm" className="hidden sm:inline-flex text-xs font-bold gap-1 cursor-pointer shadow-xs">
-                <Plus size={13} weight="bold" />
-                <span>Register Institute</span>
               </Button>
             </Link>
           </div>
         </div>
       </header>
 
-      {/* TENANT BRANDED HERO SECTION */}
-      <section className="relative overflow-hidden pt-12 pb-16 border-b border-border bg-gradient-to-b from-primary/10 via-card/50 to-background">
-        <div
-          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[650px] h-[320px] blur-[140px] rounded-full pointer-events-none -z-10 opacity-30"
-          style={{ backgroundColor: brandColor }}
-        />
+      {/* EDITORIAL ASYMMETRIC HERO */}
+      <section className="border-b border-border/80 bg-card/40">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 sm:py-14">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+            {/* Left: Campus Identity + Real Numbers */}
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+              className="lg:col-span-7 space-y-6"
+            >
+              <div className="inline-flex items-center gap-2 text-xs font-mono font-semibold text-primary">
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: brandColor }} />
+                <span>ACADEMIC CATALOG • {tenantBranch.toUpperCase()}</span>
+              </div>
 
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 text-center space-y-5">
-          {/* Institutional Badge */}
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-primary/10 border border-primary/25 text-primary text-xs font-bold shadow-xs">
-            <ShieldCheck size={16} weight="bold" />
-            <span>Accredited Academic Course Portal • {tenantName}</span>
-          </div>
+              <h1 className="font-heading text-3xl sm:text-5xl font-extrabold tracking-tight text-foreground leading-[1.08]">
+                Programs offered by {tenantName}
+              </h1>
 
-          <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight text-foreground max-w-4xl mx-auto leading-tight">
-            Academic Curriculums & <br />
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary via-indigo-400 to-sky-400">
-              Degree Courses at {tenantName}
-            </span>
-          </h1>
+              <p className="text-sm sm:text-base text-muted-foreground max-w-2xl leading-relaxed">
+                {tenant.description ||
+                  `Explore structured syllabi, live cohorts, and self-paced modules published by ${tenantName}. Preview any curriculum below before enrolling.`}
+              </p>
 
-          <p className="text-sm sm:text-base text-muted-foreground max-w-2xl mx-auto leading-relaxed">
-            {tenant.description ||
-              `Official course offerings, syllabus modules, and verified transcript credits published directly by ${tenantName}. Enroll with student credentials to start learning instantly in the LMS.`}
-          </p>
+              {/* Grounded factual stats */}
+              <div className="flex flex-wrap items-center gap-x-8 gap-y-3 pt-1 border-t border-border/70">
+                <div className="pt-3">
+                  <span className="text-xs text-muted-foreground block">Published Courses</span>
+                  <span className="font-heading text-xl font-extrabold text-foreground tabular-nums">
+                    {courses.length}
+                  </span>
+                </div>
+                <div className="pt-3">
+                  <span className="text-xs text-muted-foreground block">Total Credits</span>
+                  <span className="font-heading text-xl font-extrabold text-foreground tabular-nums">
+                    {totalCredits}
+                  </span>
+                </div>
+                <div className="pt-3">
+                  <span className="text-xs text-muted-foreground block">Campus</span>
+                  <span className="font-heading text-xl font-extrabold text-foreground">
+                    {tenantBranch}
+                  </span>
+                </div>
+              </div>
+            </motion.div>
 
-          {/* Institutional Metrics Strip */}
-          <div className="pt-6 grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-3xl mx-auto text-left">
-            <div className="p-3.5 rounded-2xl bg-card border border-border shadow-xs">
-              <span className="text-xs font-bold text-muted-foreground block">Campus Branch</span>
-              <span className="text-sm sm:text-base font-extrabold text-foreground truncate block">{tenantBranch}</span>
-            </div>
-            <div className="p-3.5 rounded-2xl bg-card border border-border shadow-xs">
-              <span className="text-xs font-bold text-muted-foreground block">Available Programs</span>
-              <span className="text-sm sm:text-base font-extrabold text-primary">{courses.length} Programs</span>
-            </div>
-            <div className="p-3.5 rounded-2xl bg-card border border-border shadow-xs">
-              <span className="text-xs font-bold text-muted-foreground block">Accreditation</span>
-              <span className="text-sm sm:text-base font-extrabold text-foreground">Official Credits</span>
-            </div>
-            <div className="p-3.5 rounded-2xl bg-card border border-border shadow-xs">
-              <span className="text-xs font-bold text-muted-foreground block">LMS Access</span>
-              <span className="text-sm sm:text-base font-extrabold text-emerald-500">Instant Enrollment</span>
-            </div>
+            {/* Right: Featured Program Spotlight */}
+            <motion.div
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.4, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+              className="lg:col-span-5"
+            >
+              {featuredCourse ? (
+                <div className="group rounded-2xl border border-border bg-card overflow-hidden shadow-xs hover:border-primary/40 transition-colors">
+                  <div className="relative h-44 w-full overflow-hidden bg-muted">
+                    <img
+                      src={resolveCourseThumbnail(featuredCourse)}
+                      alt={featuredCourse.title}
+                      onError={(e) => handleCourseImageError(e, featuredCourse)}
+                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
+                    <div className="absolute top-3 left-3">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-background/90 text-foreground backdrop-blur-sm">
+                        <Sparkle size={12} weight="fill" style={{ color: brandColor }} />
+                        <span>Featured Program</span>
+                      </span>
+                    </div>
+                    <div className="absolute bottom-3 left-4 right-4 text-white">
+                      <p className="text-[11px] font-mono uppercase tracking-wider text-white/80">
+                        {featuredCourse.code}
+                      </p>
+                      <h2 className="font-heading font-bold text-lg leading-snug line-clamp-1">
+                        {featuredCourse.title}
+                      </h2>
+                    </div>
+                  </div>
+                  <div className="p-4 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                      <span className="flex items-center gap-1 font-medium text-foreground">
+                        <Clock size={14} className="text-primary" />
+                        {featuredCourse.duration || "Self-paced"}
+                      </span>
+                      <span>•</span>
+                      <span>{featuredCourse.credits || 3} Credits</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setPreviewCourse(featuredCourse)}
+                        className="h-8 text-xs font-semibold cursor-pointer"
+                      >
+                        Quick Peek
+                      </Button>
+                      <Button asChild size="sm" className="h-8 text-xs font-semibold gap-1">
+                        <Link href={`/courses/${featuredCourse.id}`}>
+                          <span>Open</span>
+                          <ArrowUpRight size={13} weight="bold" />
+                        </Link>
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-dashed border-border bg-card/60 p-8 text-center space-y-2">
+                  <BookOpen size={28} className="mx-auto text-muted-foreground" weight="duotone" />
+                  <p className="text-sm font-semibold text-foreground">{tenantName} Catalog</p>
+                  <p className="text-xs text-muted-foreground">Published programs will appear here as soon as faculty release them.</p>
+                </div>
+              )}
+            </motion.div>
           </div>
         </div>
       </section>
 
-      {/* CATALOG & COURSE LISTING */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-10 pb-20 flex-1">
-        
-        {/* CONTROLS BAR: SEARCH, LEVEL & SORT */}
-        <div className="p-4 sm:p-5 rounded-3xl bg-card border border-border shadow-sm mb-10 flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
-          <div className="relative flex-1">
-            <MagnifyingGlass size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={`Search courses by title, code, or professor at ${tenantName}...`}
-              className="pl-10 pr-9 h-11 bg-background rounded-xl border-border text-xs sm:text-sm"
-            />
-            {search && (
+      {/* CATALOG */}
+      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-8 pb-20 flex-1">
+        {/* INTERACTIVE FILTER & SEARCH BAR */}
+        <div className="space-y-4 mb-8">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            {/* Segmented Level Pills */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+              {LEVEL_FILTERS.map((lvl) => {
+                const active = selectedLevel === lvl.id;
+                const count = levelCounts[lvl.id] ?? 0;
+                return (
+                  <button
+                    key={lvl.id}
+                    type="button"
+                    onClick={() => setSelectedLevel(lvl.id)}
+                    className={`relative px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+                      active ? "text-primary-foreground" : "text-muted-foreground hover:text-foreground bg-card border border-border"
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="active-level-pill"
+                        transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                        className="absolute inset-0 rounded-xl bg-primary -z-0"
+                      />
+                    )}
+                    <span className="relative z-10">{lvl.label}</span>
+                    <span
+                      className={`relative z-10 text-[10px] font-mono px-1.5 py-0.2 rounded-md ${
+                        active ? "bg-white/20 text-white" : "bg-muted text-muted-foreground"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Search + Sort + View Mode */}
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+              <div className="relative flex-1 sm:w-64 lg:w-72">
+                <MagnifyingGlass size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  ref={searchInputRef}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Filter courses (press /)..."
+                  className="pl-9 pr-8 h-9.5 bg-card rounded-xl border-border text-xs"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch("")}
+                    aria-label="Clear search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <SlidersHorizontal size={14} className="text-muted-foreground hidden sm:block" />
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                  aria-label="Sort courses"
+                  className="h-9.5 px-3 rounded-xl bg-card border border-border text-xs font-semibold text-foreground cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/30"
+                >
+                  <option value="featured">Featured</option>
+                  <option value="popular">Most Enrolled</option>
+                  <option value="credits-desc">Highest Credits</option>
+                  <option value="newest">Newest</option>
+                </select>
+              </div>
+
+              <div className="flex items-center rounded-xl border border-border bg-card p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setViewMode("grid")}
+                  aria-label="Grid view"
+                  className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
+                    viewMode === "grid" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <SquaresFour size={16} weight="bold" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("list")}
+                  aria-label="List view"
+                  className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
+                    viewMode === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <ListBullets size={16} weight="bold" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {(search || selectedLevel !== "ALL") && (
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>
+                Showing <strong className="text-foreground">{filteredCourses.length}</strong> of {courses.length} courses
+              </span>
               <button
-                onClick={() => setSearch("")}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                type="button"
+                onClick={() => {
+                  setSearch("");
+                  setSelectedLevel("ALL");
+                }}
+                className="font-semibold text-primary hover:underline cursor-pointer"
               >
-                <X size={15} />
+                Reset filters
               </button>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <select
-              value={selectedLevel}
-              onChange={(e) => setSelectedLevel(e.target.value)}
-              className="h-11 px-3.5 rounded-xl bg-background border border-border text-xs font-bold text-foreground cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/40"
-            >
-              <option value="ALL">All Levels</option>
-              <option value="BEGINNER">Beginner</option>
-              <option value="INTERMEDIATE">Intermediate</option>
-              <option value="ADVANCED">Advanced</option>
-            </select>
-
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
-              className="h-11 px-3.5 rounded-xl bg-background border border-border text-xs font-bold text-foreground cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/40"
-            >
-              <option value="featured">Featured Offerings</option>
-              <option value="credits-desc">Credits (Highest)</option>
-              <option value="popular">Most Enrolled</option>
-              <option value="newest">Recently Added</option>
-            </select>
-          </div>
+            </div>
+          )}
         </div>
 
-        {/* EMPTY STATE: WHEN NO COURSES ARE PUBLISHED YET */}
+        {/* EMPTY STATE */}
         {filteredCourses.length === 0 ? (
-          <div className="text-center py-20 px-6 bg-card rounded-3xl border border-border space-y-5 max-w-2xl mx-auto shadow-sm">
+          <div className="text-center py-16 px-6 bg-card rounded-2xl border border-border space-y-4 max-w-xl mx-auto">
             <div
-              className="h-16 w-16 mx-auto rounded-2xl flex items-center justify-center text-white font-bold shadow-md"
+              className="h-12 w-12 mx-auto rounded-xl flex items-center justify-center text-white"
               style={{ backgroundColor: brandColor }}
             >
-              <BookOpen size={32} weight="duotone" />
+              <BookOpen size={24} weight="duotone" />
             </div>
-
-            <div className="space-y-1.5">
-              <Badge variant="outline" className="text-xs font-bold text-primary border-primary/30">
-                Workspace Provisioned
-              </Badge>
-              <h3 className="text-2xl font-black text-foreground">
-                No Courses Published Yet
+            <div className="space-y-1">
+              <h3 className="font-heading text-xl font-bold text-foreground">
+                {courses.length === 0 ? "No Published Courses Yet" : "No Matching Courses"}
               </h3>
-              <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto leading-relaxed">
-                Welcome to <strong>{tenantName}</strong>’s official academic portal. The department faculty is currently finalizing the course syllabi and modular lesson streams.
+              <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto">
+                {courses.length === 0
+                  ? `${tenantName} has not published public courses yet.`
+                  : "Try clearing your search or switching level filters."}
               </p>
             </div>
-
-            <div className="pt-3 flex flex-col sm:flex-row items-center justify-center gap-3">
-              <Link href="/dashboard/courses">
-                <Button className="font-bold text-xs gap-1.5 cursor-pointer shadow-md">
-                  <Plus size={14} weight="bold" />
-                  <span>Publish Courses in LMS</span>
+            <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+              {courses.length > 0 ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setSearch("");
+                    setSelectedLevel("ALL");
+                  }}
+                  className="text-xs font-semibold cursor-pointer"
+                >
+                  Clear Filters
                 </Button>
-              </Link>
+              ) : (
+                <Link href="/dashboard/courses">
+                  <Button size="sm" className="font-semibold text-xs gap-1.5 cursor-pointer">
+                    <Plus size={14} weight="bold" />
+                    <span>Publish Courses in LMS</span>
+                  </Button>
+                </Link>
+              )}
               <Link href="/courses">
-                <Button variant="outline" className="text-xs font-bold cursor-pointer">
-                  <span>Browse All Institutions</span>
+                <Button variant="outline" size="sm" className="text-xs font-semibold cursor-pointer">
+                  Browse All Institutions
                 </Button>
               </Link>
             </div>
           </div>
         ) : (
-          /* COURSE CARDS GRID */
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredCourses.map((course) => {
-              const levelInfo = LEVEL_CONFIG[course.level] || LEVEL_CONFIG.ALL_LEVELS;
-              const isEnrolled = !!enrolledMap[course.id]?.isEnrolled;
+          <motion.div
+            layout
+            className={
+              viewMode === "grid"
+                ? "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
+                : "flex flex-col gap-4"
+            }
+          >
+            <AnimatePresence mode="popLayout">
+              {filteredCourses.map((course, index) => {
+                const levelInfo = LEVEL_META[course.level] || LEVEL_META.ALL_LEVELS;
+                const isEnrolled = !!enrolledMap[course.id]?.isEnrolled;
 
-              return (
-                <Card
-                  key={course.id}
-                  className="overflow-hidden flex flex-col justify-between rounded-3xl border-border hover:border-primary/50 hover:shadow-xl transition-all duration-300 group bg-card hover:-translate-y-1"
-                >
-                  <div>
-                    {/* CARD THUMBNAIL (Links to Detail Page) */}
+                return (
+                  <motion.article
+                    key={course.id}
+                    layout
+                    initial={{ opacity: 0, y: 14 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.98 }}
+                    transition={{ duration: 0.24, delay: Math.min(index * 0.04, 0.2) }}
+                    className={`group rounded-2xl border border-border bg-card overflow-hidden hover:border-primary/45 hover:shadow-md transition-all duration-200 ${
+                      viewMode === "list"
+                        ? "flex flex-col sm:flex-row items-stretch"
+                        : "flex flex-col justify-between"
+                    }`}
+                  >
+                    {/* THUMBNAIL */}
                     <Link
                       href={`/courses/${course.id}`}
-                      className="block relative h-48 w-full overflow-hidden bg-muted/60 border-b border-border cursor-pointer group/thumb"
+                      className={`relative block overflow-hidden bg-muted shrink-0 ${
+                        viewMode === "list"
+                          ? "h-44 sm:h-auto sm:w-64 border-b sm:border-b-0 sm:border-r border-border"
+                          : "h-46 w-full border-b border-border"
+                      }`}
                     >
                       <img
                         src={resolveCourseThumbnail(course)}
                         alt={course.title}
                         onError={(e) => handleCourseImageError(e, course)}
-                        className="w-full h-full object-cover group-hover/thumb:scale-105 transition-transform duration-500"
+                        className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-500"
                       />
-
-                      {/* Badges: Level & Credits */}
                       <div className="absolute top-3 left-3 flex items-center gap-1.5">
-                        <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border backdrop-blur-md ${levelInfo.color}`}>
+                        <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border backdrop-blur-md ${levelInfo.tone}`}>
                           {levelInfo.label}
                         </span>
                       </div>
-
-                      <div className="absolute top-3 right-3 flex items-center gap-1.5">
-                        <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-background/80 backdrop-blur-md text-foreground border border-border shadow-xs flex items-center gap-1">
-                          <Sparkle size={12} weight="fill" className="text-amber-400" />
-                          <span>{course.credits || 3} Credits</span>
-                        </span>
-                      </div>
-                    </Link>
-
-                    {/* CARD CONTENT */}
-                    <div className="p-5 sm:p-6 space-y-4">
-                      
-                      {/* 1. Offering Institution */}
-                      <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-3">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <TenantLogo tenant={course.institution || tenant} size="xs" />
-                          <span className="text-xs font-bold text-foreground truncate">
-                            {course.institution?.name || tenantName}
+                      {isEnrolled && (
+                        <div className="absolute top-3 right-3">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-600 text-white shadow-xs">
+                            Enrolled
                           </span>
                         </div>
+                      )}
+                    </Link>
 
-                        <Badge variant="outline" className="text-[10px] font-mono uppercase tracking-wider shrink-0 bg-muted/50 border-border">
-                          {tenantSlug}
-                        </Badge>
-                      </div>
+                    {/* CONTENT */}
+                    <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-muted-foreground">
+                          <span className="font-bold text-primary uppercase tracking-wider truncate">
+                            {course.code || "COURSE"}
+                          </span>
+                          <span className="shrink-0">{course.credits || 3} Credits</span>
+                        </div>
 
-                      {/* Title & Short Description */}
-                      <div className="space-y-1.5">
-                        <span className="text-[11px] font-mono font-bold text-primary tracking-wider uppercase">
-                          {course.code}
-                        </span>
-                        <h3 className="font-extrabold text-base text-foreground line-clamp-1 group-hover:text-primary transition-colors">
-                          <Link href={`/courses/${course.id}`} className="hover:underline">
-                            {course.title}
-                          </Link>
+                        <h3 className="font-heading font-bold text-lg text-foreground leading-snug line-clamp-1 group-hover:text-primary transition-colors">
+                          <Link href={`/courses/${course.id}`}>{course.title}</Link>
                         </h3>
+
                         <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
-                          {course.shortDescription || course.description || "Official institutional course program."}
+                          {course.shortDescription || course.description || "Structured course modules and assessments."}
                         </p>
                       </div>
 
-                      {/* 2. Duration, Credit, Teacher Info Box */}
-                      <div className="p-3 rounded-2xl bg-secondary/40 border border-border/70 space-y-2 text-xs">
-                        <div className="flex items-center justify-between text-muted-foreground">
-                          <span className="flex items-center gap-1.5">
-                            <Clock size={14} className="text-primary" />
-                            <span>Duration: <strong className="text-foreground">{course.duration || "6 Weeks"}</strong></span>
+                      <div className="space-y-3 pt-3 border-t border-border/70">
+                        <div className="flex items-center justify-between text-xs text-muted-foreground">
+                          <span className="flex items-center gap-1.5 truncate">
+                            <ChalkboardTeacher size={14} className="text-primary shrink-0" />
+                            <span className="truncate font-medium text-foreground">
+                              {course.teacher?.name || `${tenantName} Faculty`}
+                            </span>
                           </span>
-                          <span className="flex items-center gap-1">
-                            <Sparkle size={14} className="text-amber-400" />
-                            <span>Credits: <strong className="text-foreground">{course.credits || 3}</strong></span>
+                          <span className="flex items-center gap-1 shrink-0">
+                            <Clock size={13} />
+                            <span>{course.duration || "Self-paced"}</span>
                           </span>
                         </div>
 
-                        <div className="pt-1.5 border-t border-border/60 flex items-center gap-2">
-                          <div className="h-6 w-6 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                            <ChalkboardTeacher size={14} weight="bold" />
-                          </div>
-                          <div className="min-w-0">
-                            <span className="text-[11px] font-bold text-foreground truncate block">
-                              {course.teacher?.name || "Dr. Sarah Vance"}
-                            </span>
-                            <span className="text-[10px] text-muted-foreground truncate block">
-                              {course.teacher?.title || "Department Faculty Lead"}
-                            </span>
-                          </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewCourse(course)}
+                            className="text-xs font-semibold text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                          >
+                            Quick Peek
+                          </button>
+
+                          {isEnrolled ? (
+                            <Button asChild size="sm" className="h-8 text-xs font-semibold gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white">
+                              <Link href={`/dashboard/courses/${course.id}/learn`}>
+                                <PlayCircle size={14} weight="bold" />
+                                <span>Open Classroom</span>
+                              </Link>
+                            </Button>
+                          ) : (
+                            <Button asChild size="sm" className="h-8 text-xs font-semibold gap-1">
+                              <Link href={`/courses/${course.id}`}>
+                                <span>View & Enroll</span>
+                                <ArrowRight size={13} weight="bold" />
+                              </Link>
+                            </Button>
+                          )}
                         </div>
                       </div>
                     </div>
-                  </div>
-
-                  {/* CARD ACTIONS */}
-                  <div className="p-5 pt-0 border-t border-border/40 mt-3 flex items-center justify-between gap-3">
-                    <Link
-                      href={`/courses/${course.id}`}
-                      className="text-xs font-bold text-muted-foreground hover:text-foreground flex items-center gap-1 cursor-pointer transition-colors"
-                    >
-                      <Eye size={14} />
-                      <span>View Details</span>
-                    </Link>
-
-                    {isEnrolled ? (
-                      <Link href={`/dashboard/courses/${course.id}/learn`}>
-                        <Button size="sm" className="font-bold text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer shadow-xs">
-                          <span>Open LMS</span>
-                          <ArrowRight size={13} weight="bold" />
-                        </Button>
-                      </Link>
-                    ) : (
-                      <Button
-                        size="sm"
-                        onClick={() => handleOpenPurchase(course)}
-                        className="font-bold text-xs gap-1.5 cursor-pointer shadow-xs"
-                        style={{ backgroundColor: brandColor }}
-                      >
-                        <span>Purchase & Enroll</span>
-                        <ArrowRight size={13} weight="bold" />
-                      </Button>
-                    )}
-                  </div>
-                </Card>
-              );
-            })}
-          </div>
+                  </motion.article>
+                );
+              })}
+            </AnimatePresence>
+          </motion.div>
         )}
       </main>
 
-      {/* QUICK PURCHASE & STUDENT ENROLLMENT MODAL */}
-      {purchaseCourse && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-md animate-in fade-in">
-          <div className="relative w-full max-w-lg rounded-3xl bg-card border border-border shadow-2xl p-6 sm:p-7 space-y-5 overflow-hidden animate-in zoom-in-95">
-            
-            {/* Modal Header */}
-            <div className="flex items-start justify-between gap-4 border-b border-border pb-4">
-              <div className="flex items-center gap-3">
-                <TenantLogo tenant={purchaseCourse.institution || tenant} size="md" />
-                <div>
-                  <Badge variant="outline" className="text-[10px] font-mono font-bold text-primary border-primary/30 mb-1">
-                    {purchaseCourse.code} • {purchaseCourse.credits || 3} Academic Credits
-                  </Badge>
-                  <h3 className="text-lg font-black text-foreground">
-                    Enroll in {purchaseCourse.title}
-                  </h3>
-                  <p className="text-xs text-muted-foreground font-semibold">
-                    Offered by {purchaseCourse.institution?.name || tenantName}
-                  </p>
-                </div>
+      {/* QUICK PEEK MODAL */}
+      <AnimatePresence>
+        {previewCourse && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setPreviewCourse(null)}
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              transition={{ duration: 0.2 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg rounded-2xl border border-border bg-card overflow-hidden shadow-2xl"
+            >
+              <div className="relative h-48 bg-muted">
+                <img
+                  src={resolveCourseThumbnail(previewCourse)}
+                  alt={previewCourse.title}
+                  onError={(e) => handleCourseImageError(e, previewCourse)}
+                  className="w-full h-full object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() => setPreviewCourse(null)}
+                  aria-label="Close preview"
+                  className="absolute top-3 right-3 h-8 w-8 rounded-full bg-black/60 text-white hover:bg-black/80 flex items-center justify-center cursor-pointer"
+                >
+                  <X size={16} weight="bold" />
+                </button>
               </div>
-
-              <button
-                onClick={() => setPurchaseCourse(null)}
-                className="p-1.5 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            {/* Pricing Strip */}
-            <div className="p-3.5 rounded-2xl bg-secondary/50 border border-border flex items-center justify-between text-xs">
-              <span className="font-bold text-muted-foreground">Course Tuition</span>
-              <div className="flex items-baseline gap-2">
-                <span className="text-xl font-black text-foreground">
-                  ${paymentOption === "free_pass" ? "0.00" : (purchaseCourse.price || 49)}
-                </span>
-                <Badge variant="outline" className="text-[10px] font-bold text-emerald-500 border-emerald-500/30">
-                  {paymentOption === "free_pass" ? "100% Sponsored" : "Campus Pass"}
-                </Badge>
-              </div>
-            </div>
-
-            {/* Student Auth Tabs */}
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-muted/60 border border-border text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => { setAuthMode("signup"); setPurchaseError(""); }}
-                className={`py-1.5 rounded-lg transition-all cursor-pointer ${
-                  authMode === "signup" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                1. Create Student Account
-              </button>
-              <button
-                type="button"
-                onClick={() => { setAuthMode("login"); setPurchaseError(""); }}
-                className={`py-1.5 rounded-lg transition-all cursor-pointer ${
-                  authMode === "login" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                Existing Student Sign In
-              </button>
-            </div>
-
-            {/* Student Form */}
-            <form onSubmit={handlePurchaseAndEnroll} className="space-y-4">
-              {authMode === "signup" && (
+              <div className="p-6 space-y-4">
                 <div className="space-y-1">
-                  <label className="text-[11px] font-bold text-foreground">Student Full Name</label>
-                  <div className="relative">
-                    <User size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      required
-                      value={studentName}
-                      onChange={(e) => setStudentName(e.target.value)}
-                      placeholder="e.g. Maya Lin"
-                      className="pl-9 h-10 text-xs bg-background"
-                    />
+                  <div className="flex items-center justify-between text-xs font-mono text-primary font-bold">
+                    <span>{previewCourse.code || "COURSE"}</span>
+                    <span className="text-muted-foreground">{previewCourse.credits || 3} Credits</span>
+                  </div>
+                  <h3 className="font-heading text-2xl font-extrabold text-foreground">
+                    {previewCourse.title}
+                  </h3>
+                </div>
+                <p className="text-sm text-muted-foreground leading-relaxed">
+                  {previewCourse.description || previewCourse.shortDescription || "Structured curriculum with lessons, assessments, and progress tracking."}
+                </p>
+                <div className="grid grid-cols-3 gap-2.5 pt-2 text-xs">
+                  <div className="p-2.5 rounded-xl bg-muted/50 border border-border/60">
+                    <span className="text-muted-foreground block">Duration</span>
+                    <strong className="text-foreground">{previewCourse.duration || "Self-paced"}</strong>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-muted/50 border border-border/60">
+                    <span className="text-muted-foreground block">Level</span>
+                    <strong className="text-foreground">{(LEVEL_META[previewCourse.level] || LEVEL_META.ALL_LEVELS).label}</strong>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-muted/50 border border-border/60">
+                    <span className="text-muted-foreground block">Enrolled</span>
+                    <strong className="text-foreground flex items-center gap-1">
+                      <Users size={13} className="text-primary" />
+                      {previewCourse.enrolledCount ?? 0}
+                    </strong>
                   </div>
                 </div>
-              )}
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-bold text-foreground">Student Email Address</label>
-                <div className="relative">
-                  <EnvelopeSimple size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    required
-                    type="email"
-                    value={studentEmail}
-                    onChange={(e) => setStudentEmail(e.target.value)}
-                    placeholder="student@example.edu"
-                    className="pl-9 h-10 text-xs bg-background"
-                  />
+                <div className="pt-2 flex items-center justify-end gap-2.5">
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setPreviewCourse(null)} className="cursor-pointer">
+                    Close
+                  </Button>
+                  <Button asChild size="sm" className="font-semibold gap-1.5">
+                    <Link href={enrolledMap[previewCourse.id]?.isEnrolled ? `/dashboard/courses/${previewCourse.id}/learn` : `/courses/${previewCourse.id}`}>
+                      <span>{enrolledMap[previewCourse.id]?.isEnrolled ? "Open Classroom" : "Go to Course Page"}</span>
+                      <ArrowRight size={14} weight="bold" />
+                    </Link>
+                  </Button>
                 </div>
               </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-bold text-foreground">Password (min 8 characters)</label>
-                <div className="relative">
-                  <LockSimple size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    required
-                    type="password"
-                    value={studentPassword}
-                    onChange={(e) => setStudentPassword(e.target.value)}
-                    placeholder="••••••••••••"
-                    className="pl-9 h-10 text-xs bg-background"
-                  />
-                </div>
-              </div>
-
-              {/* Payment Method Selector */}
-              <div className="space-y-1.5 pt-1">
-                <label className="text-[11px] font-bold text-foreground flex items-center gap-1.5">
-                  <CreditCard size={14} className="text-primary" />
-                  <span>Select Simulated Payment Method</span>
-                </label>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPaymentOption("dummy_card")}
-                    className={`p-2.5 rounded-xl border text-left text-xs font-bold flex items-center justify-between cursor-pointer transition-all ${
-                      paymentOption === "dummy_card"
-                        ? "bg-primary/10 border-primary text-primary shadow-xs"
-                        : "bg-background border-border text-foreground hover:bg-muted"
-                    }`}
-                  >
-                    <span>Instant Dummy Card</span>
-                    {paymentOption === "dummy_card" && <Check size={14} weight="bold" />}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setPaymentOption("free_pass")}
-                    className={`p-2.5 rounded-xl border text-left text-xs font-bold flex items-center justify-between cursor-pointer transition-all ${
-                      paymentOption === "free_pass"
-                        ? "bg-primary/10 border-primary text-primary shadow-xs"
-                        : "bg-background border-border text-foreground hover:bg-muted"
-                    }`}
-                  >
-                    <span>Free Pass ($0.00)</span>
-                    {paymentOption === "free_pass" && <Check size={14} weight="bold" />}
-                  </button>
-                </div>
-              </div>
-
-              {/* Feedback Alerts */}
-              {purchaseError && (
-                <div className="p-3 rounded-xl bg-destructive/10 border border-destructive/30 text-destructive text-xs font-semibold flex items-center gap-2">
-                  <WarningCircle size={16} className="shrink-0" />
-                  <span>{purchaseError}</span>
-                </div>
-              )}
-
-              {purchaseSuccess && (
-                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 text-xs font-semibold flex items-center gap-2">
-                  <CheckCircle size={16} className="shrink-0" />
-                  <span>{purchaseSuccess}</span>
-                </div>
-              )}
-
-              {purchaseStep && purchasing && (
-                <div className="p-2.5 rounded-xl bg-primary/10 border border-primary/20 text-primary text-xs font-semibold flex items-center gap-2 animate-pulse">
-                  <ArrowsClockwise size={14} className="animate-spin shrink-0" />
-                  <span>{purchaseStep}</span>
-                </div>
-              )}
-
-              {/* Action Submit */}
-              <div className="pt-2">
-                <Button
-                  type="submit"
-                  disabled={purchasing}
-                  className="w-full h-11 text-xs sm:text-sm font-bold gap-2 rounded-xl cursor-pointer shadow-md"
-                  style={{ backgroundColor: brandColor }}
-                >
-                  {purchasing ? (
-                    <>
-                      <ArrowsClockwise size={16} className="animate-spin" />
-                      <span>Completing Enrollment...</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>Pay & Auto-Enroll in LMS</span>
-                      <ArrowRight size={15} weight="bold" />
-                    </>
-                  )}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* FOOTER */}
-      <footer className="border-t border-border bg-background py-8 px-6 mt-16">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6 text-xs text-muted-foreground">
+      <footer className="border-t border-border bg-card/30 py-7 px-6">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-muted-foreground">
           <div className="flex items-center gap-2.5">
             <TenantLogo tenant={tenant} size="sm" />
-            <span className="font-bold text-foreground">{tenantName}</span>
-            <span>• Powered by Education-OS Multi-Tenant Architecture</span>
+            <span className="font-semibold text-foreground">{tenantName}</span>
+            <span>• {tenantBranch}</span>
           </div>
-
           <div className="flex items-center gap-5 font-medium">
             <Link href="/courses" className="hover:text-foreground transition-colors">Global Catalog</Link>
-            <Link href="/login" className="hover:text-foreground transition-colors">Campus LMS</Link>
+            <Link href="/login" className="hover:text-foreground transition-colors">Sign In</Link>
             <Link href="/register" className="hover:text-foreground transition-colors">Register Institute</Link>
-          </div>
-
-          <div className="flex items-center gap-2 font-mono text-[11px]">
-            <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>Isolated Campus Schema (99.99% Uptime)</span>
           </div>
         </div>
       </footer>

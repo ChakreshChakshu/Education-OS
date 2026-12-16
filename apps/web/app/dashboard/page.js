@@ -5,16 +5,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/providers/auth-context";
 import { ApiClient } from "@/lib/api";
+import { loadDashboardOverview } from "@/lib/dashboard-access";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { AnalyticsHub } from "@/components/dashboard/analytics-hub";
 import { TenantLogo } from "@/components/ui/tenant-logo";
-import { PerformanceBarChart } from "@/components/dashboard/performance-bar-chart";
 import { StudentClassCard } from "@/components/dashboard/student-class-card";
-import { DashboardTaskList } from "@/components/dashboard/dashboard-task-list";
-import { DashboardScheduleSidebar } from "@/components/dashboard/dashboard-schedule-sidebar";
+import { AnalyticsHub } from "@/components/dashboard/analytics-hub";
 import { resolveCourseThumbnail, handleCourseImageError } from "@/lib/course-media";
 import { 
   Users, 
@@ -46,107 +44,61 @@ import {
   Globe,
   CalendarCheck,
   ArrowUpRight,
-  Gear
+  Gear,
+  VideoCamera
 } from "@phosphor-icons/react";
 
 export default function DashboardOverviewPage() {
+  const { dashboardAccess } = useAuth();
+  return <DashboardOverview key={dashboardAccess.portalMode} />;
+}
+
+function DashboardOverview() {
   const router = useRouter();
-  const { user, activeTenant } = useAuth();
-  
-  // Portal Mode: 'STUDENT' | 'ADMIN'
-  const [portalMode, setPortalMode] = useState("ADMIN");
+  const { user, activeTenant, dashboardAccess, setPortalMode } = useAuth();
+  const { portalMode, canManageTenant } = dashboardAccess;
+  const tenantId = activeTenant?.id;
+  const studentId = user?.id || user?.userId;
 
   // Admin Data
   const [adminCourses, setAdminCourses] = useState([]);
   const [adminEnrollments, setAdminEnrollments] = useState([]);
   const [adminBatches, setAdminBatches] = useState([]);
+  const [adminAnalytics, setAdminAnalytics] = useState(null);
+  const [upcomingLive, setUpcomingLive] = useState([]);
   const [courseSearch, setCourseSearch] = useState("");
 
   // Student portal data
   const [enrolledCourses, setEnrolledCourses] = useState([]);
   const [allCatalogCourses, setAllCatalogCourses] = useState([]);
-  const [studentStats, setStudentStats] = useState({
-    enrolledCount: 0,
-    completedLessonsCount: 0,
-    avgProgress: 0,
-    quizzesPassed: 0
-  });
-  const [studentScoreSummary, setStudentScoreSummary] = useState(null);
   const [activeCourse, setActiveCourse] = useState(null);
   const [enrollingCourseId, setEnrollingCourseId] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [enrollError, setEnrollError] = useState("");
+  const [loading, setLoading] = useState(Boolean(tenantId));
 
-  // Sync portal mode from localStorage and custom event
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const isStudentRole = user?.role === "STUDENT" || activeTenant?.role === "STUDENT";
-      const savedMode = localStorage.getItem("eos_portal_mode");
-      if (savedMode) {
-        setPortalMode(savedMode);
-      } else if (isStudentRole) {
-        setPortalMode("STUDENT");
-      } else {
-        setPortalMode("ADMIN");
-      }
-
-      const handleModeChange = (e) => {
-        if (e.detail) setPortalMode(e.detail);
-      };
-      window.addEventListener("eos_portal_mode_change", handleModeChange);
-      return () => window.removeEventListener("eos_portal_mode_change", handleModeChange);
-    }
-  }, [user, activeTenant]);
-
-  // Load Admin metrics & data
-  useEffect(() => {
-    async function loadAdminData() {
+    let currentRequest = true;
+    async function loadData() {
       setLoading(true);
       try {
-        const [courseRes, enrollRes, batchRes] = await Promise.all([
-          ApiClient.getCourses(),
-          ApiClient.getEnrollments(),
-          ApiClient.getBatches().catch(() => ({ success: true, data: [] }))
-        ]);
+        const [courseRes, enrollRes, batchRes] = await loadDashboardOverview(ApiClient, {
+          portalMode, tenantId, studentId
+        });
+        if (!currentRequest) return;
 
-        if (courseRes?.success && Array.isArray(courseRes.data)) {
-          setAdminCourses(courseRes.data);
-          setAllCatalogCourses(courseRes.data);
-        }
-        if (enrollRes?.success && Array.isArray(enrollRes.data)) {
-          setAdminEnrollments(enrollRes.data);
-        }
-        if (batchRes?.success && Array.isArray(batchRes.data)) {
-          setAdminBatches(batchRes.data);
-        }
-      } catch (err) {
-        console.error("Failed to load admin dashboard data:", err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadAdminData();
-  }, [activeTenant]);
-
-  // Load Student portal data
-  useEffect(() => {
-    async function loadStudentData() {
-      setLoading(true);
-      try {
-        const studentId = user?.id || user?.userId;
-        if (!studentId) {
-          setLoading(false);
+        if (portalMode === "ADMIN") {
+          setAdminCourses(courseRes?.success && Array.isArray(courseRes.data) ? courseRes.data : []);
+          setAdminEnrollments(enrollRes?.success && Array.isArray(enrollRes.data) ? enrollRes.data : []);
+          setAdminBatches(batchRes?.success && Array.isArray(batchRes.data) ? batchRes.data : []);
+          const [analyticsRes, liveRes] = await Promise.all([
+            canManageTenant ? ApiClient.getInstituteAnalytics({ tenantId }) : Promise.resolve(null),
+            ApiClient.getAllLiveClasses({ tenantId })
+          ]);
+          if (!currentRequest) return;
+          setAdminAnalytics(analyticsRes?.success ? analyticsRes.data : null);
+          setUpcomingLive(liveRes?.success && Array.isArray(liveRes.data) ? liveRes.data : []);
           return;
         }
-        
-        const [enrollRes, courseRes, scoreSummaryRes] = await Promise.all([
-          ApiClient.getEnrollments({ studentUserId: studentId }),
-          ApiClient.getCourses(),
-          ApiClient.getMyScoreSummary().catch(() => ({ success: false }))
-        ]);
-
-        const scoreData = scoreSummaryRes?.success ? scoreSummaryRes.data : null;
-        setStudentScoreSummary(scoreData);
-        const scoreByCourseMap = scoreData?.byCourseMap || {};
 
         const catalog = (courseRes?.success && Array.isArray(courseRes.data)) ? courseRes.data : [];
         setAllCatalogCourses(catalog);
@@ -158,8 +110,8 @@ export default function DashboardOverviewPage() {
           enrollments.map(async (enr) => {
             const courseMeta = catalog.find(c => c.id === enr.courseId) || {};
             const [modRes, progRes] = await Promise.all([
-              ApiClient.getCourseModules(enr.courseId),
-              ApiClient.getCourseProgress(enr.courseId, studentId)
+              ApiClient.getCourseModules(enr.courseId, { tenantId }),
+              ApiClient.getCourseProgress(enr.courseId, studentId, { tenantId })
             ]);
 
             const modules = (modRes?.success && Array.isArray(modRes.data)) ? modRes.data : [];
@@ -180,42 +132,35 @@ export default function DashboardOverviewPage() {
               completedCount: completedIds.size,
               totalCount: modules.length,
               progressPercent,
-              scoreSummary: scoreByCourseMap[enr.courseId] || null,
               nextModuleId: nextModule?.id || (modules[0]?.id || "default_lesson")
             };
           })
         );
 
+        if (!currentRequest) return;
         setEnrolledCourses(enriched);
 
-        // Calculate student aggregate stats (progress and quiz scores kept strictly separate)
+        // Calculate student aggregate stats
         const totalCompleted = enriched.reduce((acc, c) => acc + c.completedCount, 0);
         const avg = enriched.length > 0 
           ? Math.round(enriched.reduce((acc, c) => acc + c.progressPercent, 0) / enriched.length) 
           : 0;
 
-        setStudentStats({
-          enrolledCount: enriched.length,
-          completedLessonsCount: totalCompleted,
-          avgProgress: avg,
-          quizzesPassed: scoreData?.quizzesPassedCount ?? 0
-        });
 
         // Pick active course (first one with progress < 100 or first enrolled)
         const current = enriched.find(c => c.progressPercent < 100) || enriched[0] || null;
         setActiveCourse(current);
 
       } catch (err) {
-        console.error("Failed to load student portal data:", err);
+        console.error("Failed to load dashboard data:", err);
       } finally {
-        setLoading(false);
+        if (currentRequest) setLoading(false);
       }
     }
 
-    if (portalMode === "STUDENT" || activeTenant) {
-      loadStudentData();
-    }
-  }, [portalMode, activeTenant, user]);
+    if (tenantId) loadData();
+    return () => { currentRequest = false; };
+  }, [portalMode, tenantId, studentId]);
 
   // Handle 1-Click Course Enrollment
   const handleEnrollCourse = async (course) => {
@@ -226,22 +171,17 @@ export default function DashboardOverviewPage() {
         router.push("/login");
         return;
       }
-      const res = await ApiClient.enrollStudent({
-        courseId: course.id,
-        studentUserId: studentId,
-        studentEmail: user?.email,
-        studentName: user?.name || "Student"
-      });
+      const res = await ApiClient.selfEnrollCourse(course.id);
 
       if (res.success) {
         const modRes = await ApiClient.getCourseModules(course.id);
         const firstLessonId = modRes.data?.[0]?.id || "first";
         router.push(`/dashboard/courses/${course.id}/lesson/${firstLessonId}`);
       } else {
-        alert(res.error || "Failed to enroll in course");
+        setEnrollError(res.error || "Failed to enroll in course");
       }
     } catch (err) {
-      alert(err.message || "Failed to enroll in course");
+      setEnrollError(err.message || "Failed to enroll in course");
     } finally {
       setEnrollingCourseId(null);
     }
@@ -424,6 +364,12 @@ export default function DashboardOverviewPage() {
       <div className="flex flex-col xl:flex-row gap-6 items-start animate-in fade-in duration-200">
         {/* Main Content (Center 2-Column Stage) */}
         <div className="flex-1 min-w-0 space-y-6 w-full">
+          {enrollError && (
+            <div role="alert" className="p-3 rounded-xl border border-destructive/30 bg-destructive/10 text-destructive text-xs font-semibold flex items-center justify-between gap-2">
+              <span>{enrollError}</span>
+              <button type="button" onClick={() => setEnrollError("")} className="underline cursor-pointer">Dismiss</button>
+            </div>
+          )}
           {/* Greeting Header */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
@@ -439,7 +385,7 @@ export default function DashboardOverviewPage() {
                 Hi, {user?.name?.split(" ")[0] || "Student"}! 👋
               </h1>
               <p className="text-xs sm:text-sm text-muted-foreground font-medium">
-                Let&apos;s check your progress and upcoming classes for today.
+                View your course progress and resume lessons.
               </p>
             </div>
 
@@ -458,9 +404,6 @@ export default function DashboardOverviewPage() {
               )}
             </div>
           </div>
-
-          {/* Performance Bar Chart Bento */}
-          <PerformanceBarChart stats={studentStats} courses={enrolledCourses} scoreSummary={studentScoreSummary} />
 
           {/* My Classes Grid (Educame 2-Column style) */}
           <div className="space-y-4">
@@ -504,9 +447,6 @@ export default function DashboardOverviewPage() {
               </Card>
             )}
           </div>
-
-          {/* Today Tasks Checklist */}
-          <DashboardTaskList enrolledCourses={enrolledCourses} />
 
           {/* Available Courses Catalog Preview */}
           {unenrolledCourses.length > 0 && (
@@ -568,10 +508,7 @@ export default function DashboardOverviewPage() {
           )}
         </div>
 
-        {/* Right Schedule Sidebar (3rd Column) */}
-        <aside className="w-full xl:w-80 shrink-0 space-y-6">
-          <DashboardScheduleSidebar user={user} activeCourse={activeCourse} />
-        </aside>
+
       </div>
     );
   }
@@ -579,7 +516,6 @@ export default function DashboardOverviewPage() {
   // ==========================================
   // ADMIN EXECUTIVE OVERVIEW VIEW (EDUCAME BENTO DESIGN)
   // ==========================================
-  const activeColor = activeTenant?.settings?.branding?.primaryColor || "#5b12ed";
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
@@ -612,13 +548,7 @@ export default function DashboardOverviewPage() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => {
-              setPortalMode("STUDENT");
-              if (typeof window !== "undefined") {
-                localStorage.setItem("eos_portal_mode", "STUDENT");
-                window.dispatchEvent(new CustomEvent("eos_portal_mode_change", { detail: "STUDENT" }));
-              }
-            }}
+            onClick={() => setPortalMode("STUDENT")}
             className="gap-1.5 font-bold text-xs h-9.5 rounded-xl border-border/80 hover:bg-muted cursor-pointer"
           >
             <GraduationCap size={16} weight="bold" className="text-primary" />
@@ -631,6 +561,15 @@ export default function DashboardOverviewPage() {
               <span>Enroll Student</span>
             </Button>
           </Link>
+
+          {canManageTenant && (
+            <Link href="/dashboard/analytics">
+              <Button variant="outline" size="sm" className="gap-1.5 font-bold text-xs h-9.5 rounded-xl border-border/80 hover:bg-muted cursor-pointer">
+                <ChartLineUp size={16} weight="bold" className="text-primary" />
+                <span>Analytics</span>
+              </Button>
+            </Link>
+          )}
 
           <Link href="/dashboard/courses">
             <Button size="sm" className="gap-1.5 font-bold text-xs h-9.5 rounded-xl shadow-xs cursor-pointer">
@@ -653,8 +592,12 @@ export default function DashboardOverviewPage() {
           <div className="mt-3">
             <span className="text-2xl sm:text-3xl font-extrabold text-foreground">{adminMetrics.totalCourses}</span>
             <div className="flex items-center gap-2 mt-1">
-              <Badge variant="secondary" className="text-[10px] font-bold py-0 px-1.5">Published</Badge>
-              <span className="text-xs text-muted-foreground font-medium">Active curriculums</span>
+              <Badge variant="secondary" className="text-[10px] font-bold py-0 px-1.5">
+                {adminCourses.filter((c) => c.status === "PUBLISHED").length} published
+              </Badge>
+              <span className="text-xs text-muted-foreground font-medium">
+                {adminCourses.filter((c) => c.status !== "PUBLISHED").length} draft
+              </span>
             </div>
           </div>
         </Card>
@@ -669,8 +612,12 @@ export default function DashboardOverviewPage() {
           <div className="mt-3">
             <span className="text-2xl sm:text-3xl font-extrabold text-foreground">{adminMetrics.totalStudents}</span>
             <div className="flex items-center gap-2 mt-1">
-              <Badge variant="success" className="text-[10px] font-bold py-0 px-1.5">+18% growth</Badge>
-              <span className="text-xs text-muted-foreground font-medium">Active learners</span>
+              <Badge variant="secondary" className="text-[10px] font-bold py-0 px-1.5">
+                {adminEnrollments.filter((e) => e.status === "COMPLETED").length} completed
+              </Badge>
+              <span className="text-xs text-muted-foreground font-medium">
+                {adminAnalytics?.summary?.pendingGrading ?? 0} pending grading
+              </span>
             </div>
           </div>
         </Card>
@@ -714,10 +661,11 @@ export default function DashboardOverviewPage() {
         </Card>
       </div>
 
-      {/* Analytics Hub Bento */}
+      {/* Interactive Enrollment & Mastery Analytics Hub */}
       <AnalyticsHub
         enrollments={adminEnrollments}
-        primaryColor={activeColor}
+        enrollmentTrend={adminAnalytics?.enrollmentTrend || []}
+        primaryColor={activeTenant?.settings?.branding?.primaryColor || activeTenant?.settings?.primaryColor || "#5b12ed"}
       />
 
       {/* 2-Column Section: Active Courses & Campus Live Feed */}
@@ -818,11 +766,13 @@ export default function DashboardOverviewPage() {
                   <p className="text-[11px] text-muted-foreground">{activeTenant?.settings?.campus?.branchName || activeTenant?.branch || "Main Campus"}</p>
                 </div>
               </div>
-              <Link href="/dashboard/settings">
-                <Button variant="ghost" size="sm" className="h-8 w-8 p-0 rounded-xl" title="Settings">
-                  <Gear size={16} />
-                </Button>
-              </Link>
+              {canManageTenant && (
+                <Link href="/dashboard/settings">
+                  <Button variant="ghost" size="sm" className="h-8 w-8 p-0 rounded-xl" title="Settings">
+                    <Gear size={16} />
+                  </Button>
+                </Link>
+              )}
             </div>
 
             <div className="p-3 rounded-2xl bg-muted/40 border border-border/60 space-y-1.5 text-xs">
@@ -840,13 +790,54 @@ export default function DashboardOverviewPage() {
               </Link>
             </div>
 
-            <div className="flex items-center justify-between pt-1">
-              <Link href="/dashboard/tenants" className="w-full">
-                <Button variant="outline" size="sm" className="w-full text-xs font-bold h-9 rounded-xl border-border/80 hover:bg-muted">
-                  <Buildings size={14} className="mr-1.5" weight="bold" /> Switch / Add Campus
-                </Button>
+            {canManageTenant && (
+              <div className="flex items-center justify-between pt-1">
+                <Link href="/dashboard/tenants" className="w-full">
+                  <Button variant="outline" size="sm" className="w-full text-xs font-bold h-9 rounded-xl border-border/80 hover:bg-muted">
+                    <Buildings size={14} className="mr-1.5" weight="bold" /> Switch / Add Campus
+                  </Button>
+                </Link>
+              </div>
+            )}
+          </Card>
+
+          {/* Upcoming Live Classes Card */}
+          <Card className="shadow-xs border border-border/80 bg-card rounded-2xl overflow-hidden">
+            <CardHeader className="p-5 pb-3 border-b border-border flex flex-row items-center justify-between">
+              <div>
+                <CardTitle className="text-sm font-bold text-foreground flex items-center gap-1.5">
+                  <VideoCamera size={15} className="text-primary" weight="bold" />
+                  <span>Upcoming Live Classes</span>
+                </CardTitle>
+                <CardDescription className="text-[11px] text-muted-foreground">
+                  Across all active cohorts
+                </CardDescription>
+              </div>
+              <Link href="/dashboard/live" className="text-xs font-bold text-primary hover:underline flex items-center gap-1">
+                Schedule <ArrowRight size={13} weight="bold" />
               </Link>
-            </div>
+            </CardHeader>
+            <CardContent className="p-3 sm:p-4 space-y-2">
+              {upcomingLive.length > 0 ? (
+                upcomingLive.slice(0, 3).map((session) => (
+                  <div key={session.id} className="p-2.5 rounded-xl bg-muted/30 border border-border/60 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-bold text-foreground truncate">{session.title}</p>
+                      <p className="text-[11px] text-muted-foreground truncate">
+                        {session.courseTitle} · {session.batchName}
+                      </p>
+                    </div>
+                    {session.meetUrl && (
+                      <Button asChild size="sm" variant="outline" className="h-7 px-2.5 text-[11px] shrink-0">
+                        <a href={session.meetUrl} target="_blank" rel="noopener noreferrer">Join</a>
+                      </Button>
+                    )}
+                  </div>
+                ))
+              ) : (
+                <p className="p-4 text-center text-xs text-muted-foreground">No upcoming live sessions scheduled.</p>
+              )}
+            </CardContent>
           </Card>
 
           {/* Recent Student Enrollments Live Stream */}

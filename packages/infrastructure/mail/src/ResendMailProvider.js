@@ -10,7 +10,7 @@ class ResendMailProvider extends MailProvider {
     this.fetchFn = options.fetchFn || globalThis.fetch;
   }
 
-  async sendMail({ to, subject, html, text, from }) {
+  async sendMail({ to, subject, html, text, from, idempotencyKey }) {
     if (!to || !subject) {
       throw new Error('Recipient (to) and subject are required to send an email.');
     }
@@ -83,7 +83,8 @@ class ResendMailProvider extends MailProvider {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json'
+        'Content-Type': 'application/json',
+        ...(idempotencyKey && { 'Idempotency-Key': idempotencyKey })
       },
       body: JSON.stringify(payload)
     });

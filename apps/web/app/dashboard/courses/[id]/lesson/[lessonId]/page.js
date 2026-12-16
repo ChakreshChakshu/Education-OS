@@ -1,5 +1,7 @@
 "use client";
 
+import { safeAssetUrl } from "@/lib/safe-asset-url";
+
 import React, { useState, useEffect, use, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -24,7 +26,6 @@ import {
   Clock,
   Check,
   ListBullets,
-  Sparkle,
   CloudCheck,
   CloudArrowUp,
   ArrowsClockwise,
@@ -41,7 +42,10 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
   const params = use(paramsPromise);
   const router = useRouter();
   const { id: courseId, lessonId } = params;
-  const { user } = useAuth();
+  const { user, activeTenant } = useAuth();
+  const studentId = user?.id || user?.userId;
+  const tenantId = activeTenant?.id;
+  const pendingCompletions = useRef(new Set());
   const playerRef = useRef(null);
   const notesSaveTimerRef = useRef(null);
   const lastSavedTimeRef = useRef(0);
@@ -71,87 +75,21 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
     return `${m}:${s}`;
   };
 
-  // Quiz state
-  const [selectedOption, setSelectedOption] = useState(null);
-  const [quizSubmitted, setQuizSubmitted] = useState(false);
-  const [quizCorrect, setQuizCorrect] = useState(false);
-
-  // Default demonstration curriculum data
-  const defaultModules = [
-    {
-      id: "mod_1",
-      title: "Module 1: Domain-Driven Architecture",
-      lessons: [
-        {
-          id: "lesson_1",
-          title: "Introduction to Clean Architecture & Domain Boundaries",
-          duration: "08:45",
-          contentType: "VIDEO",
-          hlsUrl: "http://localhost:3001/uploads/hls/3300f639-98b8-491d-bac2-769503c599ea/master.m3u8",
-          fallbackUrl: "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
-          chapters: [
-            { time: 0, title: "Architecture Philosophy & Layer Rules" },
-            { time: 60, title: "Domain Entities vs Value Objects" },
-            { time: 180, title: "Aggregate Roots & Consistency Boundaries" }
-          ]
-        },
-        {
-          id: "lesson_2",
-          title: "Transactional Outbox Pattern & Background Workers",
-          duration: "12:20",
-          contentType: "VIDEO",
-          hlsUrl: "http://localhost:3001/uploads/hls/3300f639-98b8-491d-bac2-769503c599ea/master.m3u8",
-          chapters: [
-            { time: 0, title: "The Dual-Write Problem" },
-            { time: 120, title: "Neon Postgres Outbox Tables" },
-            { time: 280, title: "SKIP LOCKED Queue Dequeuing" }
-          ]
-        },
-        {
-          id: "lesson_3",
-          title: "Multi-bitrate Video Transcoding with FFmpeg",
-          duration: "15:00",
-          contentType: "VIDEO",
-          hlsUrl: "http://localhost:3001/uploads/hls/3300f639-98b8-491d-bac2-769503c599ea/master.m3u8",
-          chapters: [
-            { time: 0, title: "HLS Specification & Master Playlists" },
-            { time: 90, title: "Resolution Variants (360p, 720p, 1080p)" },
-            { time: 240, title: "Serving Segmented Media at Scale" }
-          ]
-        }
-      ]
-    },
-    {
-      id: "mod_2",
-      title: "Module 2: Real-World Implementation",
-      lessons: [
-        {
-          id: "lesson_4",
-          title: "Architecture Assessment Quiz",
-          duration: "05:00",
-          contentType: "QUIZ"
-        }
-      ]
-    }
-  ];
-
-  const [isRealCurriculum, setIsRealCurriculum] = useState(false);
-
-  // Dynamic syllabus calculations: derives from real Neon DB modules or demo fallback
-  const activeModules = modules.length > 0 ? modules : defaultModules;
-  const allLessons = activeModules.flatMap((m) => m.lessons || []);
-  const currentLessonIndex = allLessons.findIndex((l) => l.id === lessonId);
-  const currentLesson = currentLessonIndex !== -1 ? allLessons[currentLessonIndex] : allLessons[0] || {
-    id: lessonId,
-    title: "Lesson Module",
-    contentType: "VIDEO",
-    chapters: []
-  };
+  const [loadError, setLoadError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const activeModules = modules;
+  const allLessons = activeModules.flatMap((module) => module.lessons);
+  const currentLessonIndex = lessonId === "first" ? 0 : allLessons.findIndex((lesson) => lesson.id === lessonId);
+  const currentLesson = allLessons[currentLessonIndex] || { chapters: [] };
+  const notesKey = `eos_notes_${tenantId}_${studentId}_${currentLesson.id}`;
+  const playbackKey = `eos_video_time_${tenantId}_${studentId}_${currentLesson.id}`;
+  const isAssessment = ["QUIZ", "ASSIGNMENT"].includes(currentLesson.contentType);
+  const lessonDocumentUrl = safeAssetUrl(currentLesson.contentUrl);
   const nextLesson = currentLessonIndex !== -1 && currentLessonIndex < allLessons.length - 1 ? allLessons[currentLessonIndex + 1] : null;
   const prevLesson = currentLessonIndex > 0 ? allLessons[currentLessonIndex - 1] : null;
 
-  // 1. Initial Load: Fetch Course and Real Modules in parallel
   useEffect(() => {
+<<<<<<< HEAD
     let isMounted = true;
     async function loadCourseAndModules() {
       setLoading(true);
@@ -245,41 +183,67 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
         }
       } finally {
         if (isMounted) setLoading(false);
+=======
+    let current = true;
+    setLoading(true);
+    setLoadError("");
+    setModules([]);
+    setCompletedLessons(new Set());
+    if (!studentId || !tenantId) return;
+    Promise.all([
+      ApiClient.getCourseById(courseId),
+      ApiClient.getCourseModules(courseId, { tenantId }),
+      ApiClient.getCourseProgress(courseId, studentId, { tenantId })
+    ]).then(([courseRes, modulesRes, progressRes]) => {
+      if (!current) return;
+      if (!courseRes.success || !modulesRes.success) {
+        setLoadError(modulesRes.error || courseRes.error || "Could not load this classroom.");
+      } else {
+        setCourse(courseRes.data);
+        setModules(modulesRes.data.length ? [{
+          id: courseId,
+          title: courseRes.data.title,
+          lessons: modulesRes.data.map((lesson) => ({ ...lesson, chapters: lesson.chapters || [] }))
+        }] : []);
+        setCompletedLessons(new Set(progressRes.data?.completedLessonIds || []));
+>>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
       }
-    }
-
-    loadCourseAndModules();
-    return () => {
-      isMounted = false;
-    };
-  }, [courseId, lessonId, router, user?.id, user?.userId]);
+      setLoading(false);
+    });
+    return () => { current = false; };
+  }, [courseId, studentId, tenantId]);
 
   // 2. Synchronize Cloud Notes, Bookmarks, and Active Tab when current lesson changes
   useEffect(() => {
-    if (!currentLesson?.id) return;
+    if (!currentLesson?.id || !studentId) return;
+    let current = true;
+    setBookmarks([]);
+    setActionError("");
+    lastSavedTimeRef.current = 0;
 
     // Set appropriate initial tab based on content type
-    if (currentLesson.contentType === "DOCUMENT") {
+    if (currentLesson.contentType === "DOCUMENT" || currentLesson.contentType === "QUIZ") {
       setActiveTab("notes");
-    } else if (currentLesson.contentType === "QUIZ" || currentLesson.contentType === "ASSIGNMENT") {
+    } else if (currentLesson.contentType === "ASSIGNMENT") {
       setActiveTab("quiz");
     } else {
       setActiveTab(currentLesson.chapters && currentLesson.chapters.length > 0 ? "chapters" : "notes");
     }
 
     // A. Populate from local storage buffer immediately
-    const localNotes = typeof window !== "undefined" ? localStorage.getItem(`eos_notes_${currentLesson.id}`) || "" : "";
+    const localNotes = typeof window !== "undefined" ? localStorage.getItem(notesKey) || "" : "";
     setStudentNotes(localNotes);
 
     // B. Fetch authoritative cloud notes from Neon DB
     ApiClient.getLessonNotes(currentLesson.id)
       .then((cloudRes) => {
+        if (!current) return;
         if (cloudRes?.success && cloudRes?.data && cloudRes.data.content !== undefined) {
           const cloudContent = cloudRes.data.content;
           if (cloudContent) {
             setStudentNotes(cloudContent);
             if (typeof window !== "undefined") {
-              localStorage.setItem(`eos_notes_${currentLesson.id}`, cloudContent);
+              localStorage.setItem(notesKey, cloudContent);
             }
           } else if (localNotes) {
             ApiClient.saveLessonNotes(currentLesson.id, localNotes);
@@ -294,6 +258,7 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
     // C. Fetch authoritative cloud bookmarks from Neon DB
     ApiClient.getLessonBookmarks(currentLesson.id)
       .then((bmRes) => {
+        if (!current) return;
         if (bmRes?.success && Array.isArray(bmRes.data)) {
           setBookmarks(bmRes.data);
         } else {
@@ -302,23 +267,19 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
       })
       .catch(() => {});
 
-    // D. Reset quiz evaluation state for this lesson
-    setSelectedOption(null);
-    setQuizSubmitted(false);
-    setQuizCorrect(false);
-
     return () => {
+      current = false;
       if (notesSaveTimerRef.current) {
         clearTimeout(notesSaveTimerRef.current);
       }
     };
-  }, [currentLesson?.id, currentLesson?.contentType]);
+  }, [currentLesson?.id, currentLesson?.contentType, notesKey, studentId]);
 
   const handleNotesChange = (e) => {
     const val = e.target.value;
     setStudentNotes(val);
     if (typeof window !== "undefined") {
-      localStorage.setItem(`eos_notes_${currentLesson.id}`, val);
+      localStorage.setItem(notesKey, val);
     }
     setNotesSyncStatus("typing");
 
@@ -394,47 +355,21 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
   };
 
   const handleDeleteBookmark = async (bookmarkId) => {
-    setBookmarks((prev) => prev.filter((b) => b.id !== bookmarkId));
-    try {
-      await ApiClient.deleteLessonBookmark(currentLesson.id, bookmarkId);
-    } catch (err) {
-      console.error("Delete bookmark failed:", err);
-    }
+    const result = await ApiClient.deleteLessonBookmark(currentLesson.id, bookmarkId);
+    if (result.success) setBookmarks((previous) => previous.filter((bookmark) => bookmark.id !== bookmarkId));
+    else setActionError(result.error || "Could not delete the bookmark.");
   };
 
   const markLessonComplete = async (id) => {
-    if (!id) return;
-    setCompletedLessons((prev) => {
-      if (prev.has(id)) return prev;
-      return new Set([...prev, id]);
-    });
-
-    const resolvedUserId = user?.id || user?.userId;
-    await ApiClient.completeLesson({
-      studentUserId: resolvedUserId,
-      lessonModuleId: id,
-      batchId: course?.batchId
-    });
-  };
-
-  const toggleLessonComplete = async (id) => {
-    if (!id) return;
-    const next = new Set(completedLessons);
-    const isNowDone = !next.has(id);
-    if (isNowDone) {
-      next.add(id);
-    } else {
-      next.delete(id);
-    }
-    setCompletedLessons(next);
-
-    if (isNowDone) {
-      const resolvedUserId = user?.id || user?.userId;
-      await ApiClient.completeLesson({
-        studentUserId: resolvedUserId,
-        lessonModuleId: id,
-        batchId: course?.batchId
-      });
+    if (!id || isAssessment || completedLessons.has(id) || pendingCompletions.current.has(id)) return;
+    pendingCompletions.current.add(id);
+    setActionError("");
+    try {
+      const result = await ApiClient.completeLesson({ lessonModuleId: id });
+      if (result.success) setCompletedLessons((previous) => new Set([...previous, id]));
+      else setActionError(result.error || "Could not save lesson progress.");
+    } finally {
+      pendingCompletions.current.delete(id);
     }
   };
 
@@ -445,7 +380,7 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
       if (Math.abs(currentTime - lastSavedTimeRef.current) >= 2) {
         lastSavedTimeRef.current = currentTime;
         try {
-          localStorage.setItem(`eos_video_time_${currentLesson.id}`, String(currentTime));
+          localStorage.setItem(playbackKey, String(currentTime));
         } catch (e) {}
       }
     }
@@ -456,40 +391,11 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
     }
   };
 
-  const resolvedQuiz = currentLesson.quiz && Array.isArray(currentLesson.quiz.options) && currentLesson.quiz.options.length > 0
-    ? currentLesson.quiz
-    : {
-        question: "In the Transactional Outbox pattern, why are domain events written to the database instead of directly published to message queues?",
-        options: [
-          { key: "A", text: "Because message queues cannot store JSON payloads" },
-          { key: "B", text: "To eliminate dual-write partial failures by participating in the same database transaction" },
-          { key: "C", text: "To avoid encrypting network packets over HTTP" },
-          { key: "D", text: "Because PostgreSQL has higher throughput than all external message brokers" }
-        ],
-        correct: "B",
-        explanation: "Relational DB commits guarantee that business state and outbox event records are saved atomically, eliminating dual-write failures."
-      };
-
-  const handleQuizAnswer = async (optionKey) => {
-    setSelectedOption(optionKey);
-    setQuizSubmitted(true);
-    const targetCorrect = resolvedQuiz.correct || resolvedQuiz.correctOption || "A";
-    const correct = String(optionKey).trim().toUpperCase() === String(targetCorrect).trim().toUpperCase();
-    setQuizCorrect(correct);
-    if (correct) {
-      markLessonComplete(currentLesson.id);
-    }
-
-    const resolvedUserId = user?.id || user?.userId;
-    await ApiClient.submitQuiz({
-      studentUserId: resolvedUserId,
-      lessonModuleId: currentLesson.id,
-      score: correct ? 100 : 0,
-      passingScore: 70,
-      batchId: course?.batchId
-    });
+  const recordQuizCompletion = ({ lessonModuleId }) => {
+    setCompletedLessons((previous) => new Set([...previous, lessonModuleId]));
   };
 
+<<<<<<< HEAD
   const refreshCourseScores = async () => {
     try {
       const scoresRes = await ApiClient.getCourseMyScores(courseId);
@@ -505,6 +411,9 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
       .filter((it) => it.gradeItem?.sourceRefType === "lesson_module" && it.effectiveScore)
       .map((it) => [it.gradeItem.sourceRefId, it.effectiveScore])
   );
+=======
+  const progressPercent = allLessons.length ? Math.round(completedLessons.size / allLessons.length * 100) : 0;
+>>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
 
   // Chronologically interleaved chapters and student bookmarks
   const timelineItems = [
@@ -536,8 +445,16 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
     );
   }
 
+  if (loadError || !currentLesson.id) {
+    return <div className="space-y-3 p-6">
+      <p role="status">{loadError || (allLessons.length ? "Lesson unavailable." : "This course has no lessons yet.")}</p>
+      <Link className="text-sm underline" href={`/dashboard/courses/${courseId}`}>Back to course</Link>
+    </div>;
+  }
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
+      {actionError && <p role="alert" className="text-sm text-destructive">{actionError}</p>}
       {/* Top Classroom Bar */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 sm:p-5 rounded-2xl bg-card border border-border">
         <div className="space-y-1">
@@ -569,13 +486,14 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
           </div>
 
           <Button
-            onClick={() => toggleLessonComplete(currentLesson.id)}
+            disabled={isAssessment || completedLessons.has(currentLesson.id)}
+            onClick={() => markLessonComplete(currentLesson.id)}
             variant={completedLessons.has(currentLesson.id) ? "success" : "outline"}
             size="sm"
             className="gap-2 font-bold"
           >
             <CheckCircle size={16} weight="bold" />
-            <span>{completedLessons.has(currentLesson.id) ? "Completed" : "Mark Complete"}</span>
+            <span>{completedLessons.has(currentLesson.id) ? "Completed" : isAssessment ? "Pass to complete" : "Mark Complete"}</span>
           </Button>
 
           {nextLesson && (
@@ -599,19 +517,19 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
               <HlsVideoPlayer
                 key={currentLesson.id}
                 ref={playerRef}
-                src={currentLesson.hlsUrl || currentLesson.contentUrl}
+                src={safeAssetUrl(currentLesson.hlsUrl || currentLesson.contentUrl)}
                 title={currentLesson.title}
                 chapters={currentLesson.chapters || []}
                 initialTime={
                   typeof window !== "undefined" && currentLesson?.id
-                    ? parseFloat(localStorage.getItem(`eos_video_time_${currentLesson.id}`) || "0")
+                    ? parseFloat(localStorage.getItem(playbackKey) || "0")
                     : 0
                 }
                 onTimeUpdate={(t) => handleVideoProgress(t)}
                 onEnded={() => {
                   if (typeof window !== "undefined" && currentLesson?.id) {
                     try {
-                      localStorage.removeItem(`eos_video_time_${currentLesson.id}`);
+                      localStorage.removeItem(playbackKey);
                     } catch (e) {}
                   }
                   markLessonComplete(currentLesson.id);
@@ -657,9 +575,11 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
             /* Document / PDF Reader Stage */
             <div className="space-y-3">
               <div className="relative w-full aspect-[4/3] md:aspect-[16/10] bg-muted/20 border border-border rounded-2xl overflow-hidden shadow-xs flex flex-col">
-                {currentLesson.contentUrl ? (
+                {lessonDocumentUrl ? (
                   <iframe
-                    src={currentLesson.contentUrl}
+                    src={lessonDocumentUrl}
+                    sandbox=""
+                    referrerPolicy="no-referrer"
                     title={currentLesson.title}
                     className="w-full h-full border-0 bg-card"
                   />
@@ -689,9 +609,9 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {currentLesson.contentUrl && (
+                  {lessonDocumentUrl && (
                     <a
-                      href={currentLesson.contentUrl}
+                      href={lessonDocumentUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-xs font-bold text-foreground transition-colors"
@@ -715,21 +635,26 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
           ) : currentLesson.contentType === "QUIZ" ? (
             /* Type A: MCQ-Style Quiz Assessment Stage */
             <McqQuizPlayer
-              quizConfig={currentLesson.quiz || resolvedQuiz}
+              key={currentLesson.id}
+              quizConfig={currentLesson.quiz}
               moduleId={currentLesson.id}
+<<<<<<< HEAD
               batchId={course?.batchId}
               studentUser={user}
               onAttemptRecorded={refreshCourseScores}
               onCompleted={() => markLessonComplete(currentLesson.id)}
+=======
+              onCompleted={recordQuizCompletion}
+>>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
             />
           ) : currentLesson.contentType === "ASSIGNMENT" ? (
             /* Type B: PDF Submission Assessment Stage */
             <AssignmentSubmissionPlayer
               assignmentConfig={currentLesson.quiz || currentLesson}
-              courseId={courseId}
+              key={currentLesson.id}
               moduleId={currentLesson.id}
               studentUser={user}
-              onCompleted={() => markLessonComplete(currentLesson.id)}
+              onCompleted={recordQuizCompletion}
             />
           ) : (
             <Card className="border-border bg-card p-6 rounded-2xl text-center text-muted-foreground">
@@ -791,19 +716,6 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
                 )}
               </button>
 
-              {currentLesson.contentType === "VIDEO" && (
-                <button
-                  onClick={() => setActiveTab("quiz")}
-                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-                    activeTab === "quiz"
-                      ? "bg-secondary text-secondary-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground hover:bg-muted"
-                  }`}
-                >
-                  <Sparkle size={16} weight="bold" />
-                  <span>Knowledge Check</span>
-                </button>
-              )}
             </div>
 
             {/* Tab 1: Chapters & Milestones */}
@@ -1041,6 +953,7 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
               </div>
             )}
 
+<<<<<<< HEAD
             {/* Tab: Knowledge Check Quiz */}
             {activeTab === "quiz" && (
               currentLesson.contentType === "ASSIGNMENT" ? (
@@ -1061,6 +974,16 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
                   onCompleted={() => markLessonComplete(currentLesson.id)}
                 />
               )
+=======
+            {activeTab === "quiz" && currentLesson.contentType === "ASSIGNMENT" && (
+              <AssignmentSubmissionPlayer
+                assignmentConfig={currentLesson.quiz || currentLesson}
+                key={currentLesson.id}
+                moduleId={currentLesson.id}
+                studentUser={user}
+                onCompleted={recordQuizCompletion}
+              />
+>>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
             )}
           </div>
         </div>

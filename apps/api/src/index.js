@@ -1,15 +1,18 @@
 const Fastify = require('fastify');
 const cors = require('@fastify/cors');
 const cookie = require('@fastify/cookie');
+const helmet = require('@fastify/helmet');
+const rateLimit = require('@fastify/rate-limit');
 const dotenv = require('dotenv');
-const path = require('path');
-const fs = require('fs');
+const uploadRoutes = require('./routes/uploads');
 const { container } = require('./bootstrap/container');
 const { registerProviders } = require('./bootstrap/providers');
 const { registerServices } = require('./bootstrap/services');
 const internalV1Routes = require('./routes/v1/internal');
 const publicV1Routes = require('./routes/v1/public');
+const adminV1Routes = require('./routes/v1/admin');
 const { verifyCsrf } = require('./middleware/csrf');
+const { requestLogDetails } = require('./bootstrap/requestLogging');
 
 dotenv.config();
 
@@ -17,12 +20,23 @@ dotenv.config();
 registerProviders(container);
 registerServices(container);
 
-const fastify = Fastify({ 
-  logger: true,
-  bodyLimit: 104857600 // 100 MB body limit for media uploads
+const trustedProxies = (process.env.API_TRUSTED_PROXIES || '').split(',').map((proxy) => proxy.trim()).filter(Boolean);
+const fastify = Fastify({
+  logger: { serializers: { req: requestLogDetails } },
+  bodyLimit: 1024 * 1024,
+  trustProxy: trustedProxies.length > 0 ? trustedProxies : false
+});
+
+fastify.setErrorHandler((error, request, reply) => {
+  if (error.statusCode >= 400 && error.statusCode < 500) return reply.send(error);
+  request.log.error({ err: error }, 'API request failed');
+  return reply.code(500).send({ success: false, error: 'Could not process the request.' });
 });
 
 async function start() {
+  await fastify.register(helmet);
+  await fastify.register(rateLimit, { global: false });
+
   // credentials:true + an explicit origin (never '*') are both required for the
   // browser to accept and send httpOnly auth cookies cross-port (web:3000 -> api:3001).
   await fastify.register(cors, {
@@ -38,68 +52,12 @@ async function start() {
   // Bearer-header clients (mobile/API) never carry our cookies, so they're unaffected.
   fastify.addHook('onRequest', verifyCsrf);
 
-  // Serve uploads directory (including HLS multi-bitrate streams & segments)
-  fastify.get('/uploads/*', async (request, reply) => {
-    const subpath = request.params['*'] || '';
-    const filePath = path.join(process.cwd(), 'uploads', subpath);
-
-    // Explicit CORS header for media streaming
-    reply.header('Access-Control-Allow-Origin', request.headers.origin || '*');
-    reply.header('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
-
-    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-      try {
-        const storageProvider = container.resolve('StorageProvider');
-        if (storageProvider && typeof storageProvider.download === 'function') {
-          const buffer = await storageProvider.download(subpath);
-          if (buffer && buffer.length > 0) {
-            // Cache downloaded asset locally on disk for subsequent instant streaming
-            try {
-              const fileDir = path.dirname(filePath);
-              if (!fs.existsSync(fileDir)) fs.mkdirSync(fileDir, { recursive: true });
-              fs.writeFileSync(filePath, buffer);
-            } catch (cacheErr) {
-              // non-fatal disk write error
-            }
-
-            if (subpath.endsWith('.m3u8')) reply.header('Content-Type', 'application/vnd.apple.mpegurl');
-            else if (subpath.endsWith('.ts')) reply.header('Content-Type', 'video/mp2t');
-            else if (subpath.endsWith('.jpg') || subpath.endsWith('.jpeg')) reply.header('Content-Type', 'image/jpeg');
-            else if (subpath.endsWith('.png')) reply.header('Content-Type', 'image/png');
-            else if (subpath.endsWith('.mp4')) reply.header('Content-Type', 'video/mp4');
-            else if (subpath.endsWith('.pdf')) reply.header('Content-Type', 'application/pdf');
-            return reply.send(buffer);
-          }
-        }
-      } catch (e) {
-        // fallback to 404
-      }
-      return reply.status(404).send({ error: 'File not found' });
-    }
-
-    if (filePath.endsWith('.m3u8')) {
-      reply.header('Content-Type', 'application/vnd.apple.mpegurl');
-      reply.header('Cache-Control', 'no-cache');
-    } else if (filePath.endsWith('.ts')) {
-      reply.header('Content-Type', 'video/mp2t');
-      reply.header('Cache-Control', 'public, max-age=86400');
-    } else if (filePath.endsWith('.jpg') || filePath.endsWith('.jpeg')) {
-      reply.header('Content-Type', 'image/jpeg');
-    } else if (filePath.endsWith('.png')) {
-      reply.header('Content-Type', 'image/png');
-    } else if (filePath.endsWith('.mp4')) {
-      reply.header('Content-Type', 'video/mp4');
-    } else if (filePath.endsWith('.pdf')) {
-      reply.header('Content-Type', 'application/pdf');
-    }
-
-    const stream = fs.createReadStream(filePath);
-    return reply.send(stream);
-  });
+  await fastify.register(uploadRoutes, { container });
 
   // Register versioned route handlers
   await fastify.register(internalV1Routes, { prefix: '/api/v1/internal', container });
   await fastify.register(publicV1Routes, { prefix: '/api/v1/public', container });
+  await fastify.register(adminV1Routes, { prefix: '/api/v1/admin', container });
 
   const PORT = process.env.PORT || 3001;
   try {

@@ -24,15 +24,18 @@ import {
   ArrowsClockwise
 } from "@phosphor-icons/react";
 
-export function McqQuizBuilderModal({
-  isOpen,
+export function McqQuizBuilderModal({ isOpen, ...props }) {
+  return isOpen ? <McqQuizBuilderForm {...props} /> : null;
+}
+
+function McqQuizBuilderForm({
   onClose,
   initialQuiz,
   onSave,
+  saving = false,
+  error,
   moduleTitle = ""
 }) {
-  if (!isOpen) return null;
-
   // Active builder tab: "questions" | "settings" | "preview"
   const [activeTab, setActiveTab] = useState("questions");
 
@@ -114,6 +117,7 @@ export function McqQuizBuilderModal({
   });
 
   const [activeQuestionIndex, setActiveQuestionIndex] = useState(0);
+  const [localError, setLocalError] = useState("");
 
   // Preview testing state
   const [previewAnswers, setPreviewAnswers] = useState({});
@@ -147,9 +151,10 @@ export function McqQuizBuilderModal({
 
   const handleRemoveQuestion = (idx) => {
     if (questions.length <= 1) {
-      alert("An assessment must have at least one question.");
+      setLocalError("An assessment must have at least one question.");
       return;
     }
+    setLocalError("");
     const updated = questions.filter((_, i) => i !== idx);
     setQuestions(updated);
     setActiveQuestionIndex(Math.max(0, idx - 1));
@@ -215,9 +220,10 @@ export function McqQuizBuilderModal({
     const updated = [...questions];
     const currentQ = { ...updated[activeQuestionIndex] };
     if (currentQ.options.length <= 2) {
-      alert("A question must have at least two choices.");
+      setLocalError("A question must have at least two choices.");
       return;
     }
+    setLocalError("");
     currentQ.options = currentQ.options.filter((_, i) => i !== optIdx);
     updated[activeQuestionIndex] = currentQ;
     setQuestions(updated);
@@ -228,7 +234,7 @@ export function McqQuizBuilderModal({
   const handleSaveQuiz = (e) => {
     e.preventDefault();
     if (!title) {
-      alert("Please provide an assessment title.");
+      setLocalError("Please provide an assessment title.");
       return;
     }
 
@@ -236,19 +242,20 @@ export function McqQuizBuilderModal({
     for (let i = 0; i < questions.length; i++) {
       const q = questions[i];
       if (!q.title.trim()) {
-        alert(`Question #${i + 1} is missing a question prompt.`);
+        setLocalError(`Question #${i + 1} is missing a question prompt.`);
         setActiveQuestionIndex(i);
         setActiveTab("questions");
         return;
       }
       const hasCorrect = q.options.some((o) => o.isCorrect);
       if (!hasCorrect) {
-        alert(`Question #${i + 1} has no correct answer selected. Please choose the correct choice.`);
+        setLocalError(`Question #${i + 1} has no correct answer selected. Please choose the correct choice.`);
         setActiveQuestionIndex(i);
         setActiveTab("questions");
         return;
       }
     }
+    setLocalError("");
 
     const numericPassVal = Number(passingValue);
     if (Number.isNaN(numericPassVal) || numericPassVal < 0) {
@@ -291,7 +298,7 @@ export function McqQuizBuilderModal({
       correct: questions[0]?.options.find((o) => o.isCorrect)?.key || "A"
     };
 
-    onSave(payload);
+    if (!saving) onSave(payload);
   };
 
   return (
@@ -323,6 +330,7 @@ export function McqQuizBuilderModal({
             </button>
           </div>
         </CardHeader>
+        {(localError || error) && <p role="alert" className="px-6 pt-4 text-sm text-destructive">{localError || error}</p>}
 
         {/* Tab Switcher */}
         <div className="flex border-b border-border bg-muted/20 px-5 text-sm font-bold gap-6 shrink-0">
@@ -893,6 +901,7 @@ export function McqQuizBuilderModal({
               type="button"
               size="md"
               className="font-bold bg-primary text-primary-foreground cursor-pointer shadow-xs"
+              disabled={saving}
               onClick={handleSaveQuiz}
             >
               Save Assessment

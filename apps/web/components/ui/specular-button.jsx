@@ -237,7 +237,9 @@ export const SpecularButton = ({
     disabled
   };
   const settingsRef = useRef(settings);
-  settingsRef.current = settings;
+  useEffect(() => {
+    settingsRef.current = settings;
+  });
 
   useEffect(() => {
     const button = buttonRef.current;
@@ -255,12 +257,12 @@ export const SpecularButton = ({
         failIfMajorPerformanceCaveat: false
       });
     } catch {
-      setWebglActive(false);
+      queueMicrotask(() => setWebglActive(false));
       return undefined;
     }
 
     if (!gl || gl.isContextLost()) {
-      setWebglActive(false);
+      queueMicrotask(() => setWebglActive(false));
       return undefined;
     }
 

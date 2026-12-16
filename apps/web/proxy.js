@@ -1,84 +1,39 @@
-import { NextResponse } from 'next/server';
-
-function getSubdomain(host) {
-  if (!host) return null;
-  const cleanHost = host.split(':')[0].toLowerCase();
-
-  // Root local hosts
-  if (cleanHost === 'localhost' || cleanHost === '127.0.0.1') {
-    return null;
-  }
-
-  // Handle *.localhost (e.g. mit.localhost)
-  if (cleanHost.endsWith('.localhost')) {
-    const parts = cleanHost.split('.');
-    return parts.length > 1 && parts[0] !== 'www' ? parts[0] : null;
-  }
-
-  // Handle *.lvh.me (e.g. mit.lvh.me)
-  if (cleanHost.endsWith('.lvh.me')) {
-    const parts = cleanHost.split('.');
-    return parts.length > 2 && parts[0] !== 'www' ? parts[0] : null;
-  }
-
-  // Handle configured root domain or fallback to educationos.com
-  const rootDomain = process.env.NEXT_PUBLIC_ROOT_DOMAIN || 'educationos.com';
-  if (cleanHost.endsWith(`.${rootDomain}`)) {
-    const sub = cleanHost.slice(0, -(rootDomain.length + 1));
-    return sub && sub !== 'www' ? sub : null;
-  }
-
-  // If host has 3+ parts and not an IP, treat first segment as subdomain
-  const parts = cleanHost.split('.');
-  if (parts.length >= 3 && parts[0] !== 'www' && !/^\d+$/.test(parts[0])) {
-    return parts[0];
-  }
-
-  return null;
-}
+import { NextResponse } from 'next/server.js';
+import { getTenantSubdomain } from './lib/tenant-hostname.js';
 
 export function proxy(req) {
   const url = req.nextUrl;
   const pathname = url.pathname;
 
-  // Skip static assets, internal Next routes, and API calls
-  if (
-    pathname.startsWith('/_next') ||
-    pathname.startsWith('/api') ||
-    pathname.includes('.')
-  ) {
+  const host = req.headers.get('host');
+  const subdomain = getTenantSubdomain(host);
+  if (subdomain && host.toLowerCase() !== url.host.toLowerCase()) {
+    return new NextResponse('Invalid request host', { status: 400 });
+  }
+
+  if (pathname === '/admin/login') {
     return NextResponse.next();
   }
 
-  // Server-side guard: Protect /dashboard and all subroutes from unregistered visitors
-  if (pathname.startsWith('/dashboard')) {
-    const accessToken = req.cookies.get('access_token')?.value;
-    const refreshToken = req.cookies.get('refresh_token')?.value;
-    const csrfToken = req.cookies.get('csrf_token')?.value;
-
-    if (!accessToken && !refreshToken && !csrfToken) {
-      const loginUrl = new URL('/login', req.url);
-      loginUrl.searchParams.set('redirect', pathname);
-      return NextResponse.redirect(loginUrl);
+  if (pathname === '/dashboard' || pathname.startsWith('/dashboard/') || pathname === '/admin' || pathname.startsWith('/admin/')) {
+    if (!req.cookies.has('access_token') && !req.cookies.has('refresh_token')) {
+      const redirectUrl = url.clone();
+      redirectUrl.pathname = pathname.startsWith('/admin') ? '/admin/login' : '/login';
+      redirectUrl.search = new URLSearchParams({ redirect: pathname + url.search }).toString();
+      return NextResponse.redirect(redirectUrl);
     }
   }
 
-  const host = req.headers.get('host') || '';
-  const subdomain = getSubdomain(host);
+  const isStorefrontIndex = pathname === '/' || pathname === '/courses' || pathname === '/courses/';
+  const isStorefrontCourse = /^\/courses\/[^/]+\/?$/.test(pathname);
 
-  // If no subdomain, serve root site as-is
-  if (!subdomain) {
+  // Tenant hosts also serve the shared sign-in, account recovery, and dashboard routes.
+  if (!subdomain || (!isStorefrontIndex && !isStorefrontCourse)) {
     return NextResponse.next();
   }
 
-  // Prevent rewrite loops if already prefixed
-  if (pathname.startsWith(`/org/${subdomain}`)) {
-    return NextResponse.next();
-  }
-
-  // Rewrite to /org/[subdomain]/[...path]
-  const targetPath = `/org/${subdomain}${pathname === '/' ? '' : pathname}`;
-  const rewriteUrl = new URL(targetPath, req.url);
+  const rewriteUrl = url.clone();
+  rewriteUrl.pathname = `/org/${subdomain}${isStorefrontIndex ? '' : pathname}`;
 
   const requestHeaders = new Headers(req.headers);
   requestHeaders.set('x-tenant-slug', subdomain);
@@ -92,6 +47,6 @@ export function proxy(req) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico).*)',
+    '/((?!_next/static|_next/image|favicon.ico|api/v1(?:/|$)|uploads(?:/|$)).*)',
   ],
 };

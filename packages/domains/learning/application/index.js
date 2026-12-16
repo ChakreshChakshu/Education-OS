@@ -10,7 +10,14 @@ const { GetTenantEnrollmentsUseCase } = require('./use-cases/GetTenantEnrollment
 const { UpdateEnrollmentStatusUseCase } = require('./use-cases/UpdateEnrollmentStatusUseCase');
 const ScoringService = require('./services/ScoringService');
 
+const { STUDENT_ACTIVATION_TYPE, activationPasswordHash } = require('./studentActivation');
+
+const { studentQuiz } = require('./quiz');
+
 module.exports = {
+  studentQuiz,
+  STUDENT_ACTIVATION_TYPE,
+  activationPasswordHash,
   MarkLessonCompleteUseCase,
   SubmitQuizUseCase,
   SaveLessonNoteUseCase,

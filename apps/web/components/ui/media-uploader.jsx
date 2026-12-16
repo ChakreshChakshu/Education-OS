@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useEffectEvent } from "react";
 import { ApiClient } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -28,130 +28,97 @@ import {
 export function MediaUploader({ 
   onUploadSuccess, 
   accept = "video/*,application/pdf",
-  maxSizeMB = 100,
+  maxSizeMB = 74,
   showPreview = true,
   className = ""
 }) {
   const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [uploadedBytes, setUploadedBytes] = useState({ current: 0, total: 0 });
   const [transcodeStatus, setTranscodeStatus] = useState(null); // 'ENCODING' | 'READY' | null
   const [uploadedFile, setUploadedFile] = useState(null);
   const [error, setError] = useState(null);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const fileInputRef = useRef(null);
-  const progressTimerRef = useRef(null);
+  const activeUpload = useRef(null);
+  const fileLimit = Math.min(74, maxSizeMB);
+  const publishFile = useEffectEvent((fileInfo) => {
+    onUploadSuccess?.(fileInfo.url, fileInfo.filename, { ...fileInfo, id: fileInfo.mediaAssetId });
+  });
 
-  // Clean up timer on unmount
-  useEffect(() => {
-    return () => {
-      if (progressTimerRef.current) clearInterval(progressTimerRef.current);
-    };
+  useEffect(() => () => {
+    activeUpload.current = null;
   }, []);
 
-  const pollTranscodeStatus = (mediaId) => {
-    let attempts = 0;
-    const interval = setInterval(async () => {
-      attempts++;
-      if (attempts > 30) {
-        clearInterval(interval);
-        return;
+  useEffect(() => {
+    if (transcodeStatus !== "ENCODING" || !uploadedFile) return;
+    let current = true;
+    let timer;
+    let checks = 0;
+    const poll = async () => {
+      const result = await ApiClient.getMediaStatus(uploadedFile.mediaAssetId);
+      if (!current) return;
+      if (result.success && result.data.status === "READY") {
+        const ready = { ...uploadedFile, hlsUrl: result.data.hlsUrl, status: "READY" };
+        setUploadedFile(ready);
+        setTranscodeStatus("READY");
+        publishFile(ready);
+      } else if (result.data?.status === "FAILED") {
+        setTranscodeStatus("FAILED");
+        setError("Video processing failed.");
+      } else if (++checks < 180) {
+        timer = setTimeout(poll, 2000);
       }
-      try {
-        const st = await ApiClient.getMediaStatus(mediaId);
-        if (st?.success && st.data?.status === "READY") {
-          setTranscodeStatus("READY");
-          clearInterval(interval);
-        }
-      } catch (err) {
-        console.warn("Media status polling check:", err.message);
-      }
-    }, 2000);
-  };
+    };
+    timer = setTimeout(poll, 2000);
+    return () => { current = false; clearTimeout(timer); };
+  }, [transcodeStatus, uploadedFile]);
 
   const handleFileSelect = async (file) => {
-    if (!file) return;
-
-    // Check file size
+    if (!file || activeUpload.current) return;
     const fileSizeMB = file.size / (1024 * 1024);
-    if (fileSizeMB > maxSizeMB) {
-      setError(`File exceeds maximum size limit of ${maxSizeMB}MB.`);
+    if (fileSizeMB > fileLimit) {
+      setError(`File exceeds the ${fileLimit} MB upload limit.`);
       return;
     }
 
+    const upload = {};
+    activeUpload.current = upload;
     setUploading(true);
-    setUploadProgress(10);
-    setUploadedBytes({ current: Math.round(file.size * 0.1), total: file.size });
     setTranscodeStatus(null);
     setError(null);
-
-    // Simulated progressive upload curve for smooth UX
-    let currentPct = 10;
-    if (progressTimerRef.current) clearInterval(progressTimerRef.current);
-    progressTimerRef.current = setInterval(() => {
-      if (currentPct < 88) {
-        currentPct += Math.max(2, Math.floor((90 - currentPct) / 5));
-        setUploadProgress(currentPct);
-        setUploadedBytes({ current: Math.round((file.size * currentPct) / 100), total: file.size });
-      }
-    }, 150);
-
     try {
-      const reader = new FileReader();
-      reader.readAsDataURL(file);
-      reader.onload = async () => {
-        const base64Data = reader.result;
-
-        const res = await ApiClient.uploadMediaFile({
-          filename: file.name,
-          fileData: base64Data,
-          mimeType: file.type || "application/octet-stream"
-        });
-
-        if (progressTimerRef.current) clearInterval(progressTimerRef.current);
-
-        if (res.success && res.data) {
-          setUploadProgress(100);
-          setUploadedBytes({ current: file.size, total: file.size });
-
-          const fileInfo = {
-            url: res.data.url,
-            hlsUrl: res.data.hlsUrl,
-            mediaAssetId: res.data.id,
-            filename: res.data.filename || file.name,
-            mimeType: file.type,
-            sizeMB: fileSizeMB.toFixed(2),
-            sizeFormatted: fileSizeMB > 1 ? `${fileSizeMB.toFixed(1)} MB` : `${Math.round(file.size / 1024)} KB`
-          };
-
-          setUploadedFile(fileInfo);
-
-          if (res.data.status === "ENCODING" && res.data.id) {
-            setTranscodeStatus("ENCODING");
-            pollTranscodeStatus(res.data.id);
-          } else if (res.data.status === "READY") {
-            setTranscodeStatus("READY");
-          }
-
-          if (onUploadSuccess) {
-            onUploadSuccess(fileInfo.url, fileInfo.filename, res.data);
-          }
-        } else {
-          setError(res.error || "Media upload failed. Please verify storage backend connection.");
-        }
-        setUploading(false);
+      const fileData = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error("Could not read the selected file."));
+        reader.readAsDataURL(file);
+      });
+      if (activeUpload.current !== upload) return;
+      const res = await ApiClient.uploadMediaFile({ filename: file.name, fileData, mimeType: file.type });
+      if (activeUpload.current !== upload) return;
+      if (!res.success) {
+        setError(res.error || "Could not upload the file.");
+        return;
+      }
+      const fileInfo = {
+        url: res.data.url,
+        hlsUrl: res.data.hlsUrl,
+        mediaAssetId: res.data.id,
+        status: res.data.status,
+        filename: res.data.filename || file.name,
+        mimeType: res.data.mimeType || file.type,
+        sizeFormatted: fileSizeMB > 1 ? `${fileSizeMB.toFixed(1)} MB` : `${Math.round(file.size / 1024)} KB`
       };
-
-      reader.onerror = () => {
-        if (progressTimerRef.current) clearInterval(progressTimerRef.current);
-        setError("Error reading local media buffer.");
+      setUploadedFile(fileInfo);
+      setTranscodeStatus(fileInfo.status);
+      onUploadSuccess?.(fileInfo.url, fileInfo.filename, res.data);
+    } catch (error) {
+      if (activeUpload.current === upload) setError(error.message);
+    } finally {
+      if (activeUpload.current === upload) {
+        activeUpload.current = null;
         setUploading(false);
-      };
-    } catch (err) {
-      if (progressTimerRef.current) clearInterval(progressTimerRef.current);
-      setError(err.message || "Failed to upload file to media vault.");
-      setUploading(false);
+      }
     }
   };
 
@@ -166,7 +133,6 @@ export function MediaUploader({
   const clearFile = () => {
     setUploadedFile(null);
     setTranscodeStatus(null);
-    setUploadProgress(0);
     setError(null);
     setIsPreviewOpen(false);
     if (fileInputRef.current) fileInputRef.current.value = "";
@@ -205,12 +171,7 @@ export function MediaUploader({
 
           <div className="flex flex-col items-center justify-center space-y-3">
             {uploading ? (
-              <div className="relative">
-                <CircleNotch size={38} className="text-primary animate-spin" />
-                <span className="absolute inset-0 flex items-center justify-center text-[10px] font-mono font-bold text-primary">
-                  {uploadProgress}%
-                </span>
-              </div>
+              <CircleNotch size={38} className="text-primary animate-spin" />
             ) : (
               <div className="h-12 w-12 rounded-xl bg-primary/10 text-primary flex items-center justify-center border border-primary/20">
                 <CloudArrowUp size={28} weight="bold" />
@@ -219,28 +180,13 @@ export function MediaUploader({
 
             <div className="space-y-1 max-w-sm">
               <p className="text-sm font-bold text-foreground">
-                {uploading ? "Ingesting to Cloudflare R2 Vault..." : "Click or drag & drop lecture media"}
+                {uploading ? "Uploading media…" : "Click or drag & drop lecture media"}
               </p>
               <p className="text-xs text-muted-foreground font-medium">
-                Accepts MP4, WebM, MOV, or PDF documents up to {maxSizeMB}MB
+                Accepts MP4, WebM, MOV, or PDF documents up to {fileLimit} MB
               </p>
             </div>
 
-            {/* Live Progress Bar during active upload */}
-            {uploading && (
-              <div className="w-full max-w-xs space-y-1.5 pt-1">
-                <div className="w-full bg-secondary h-2 rounded-full overflow-hidden border border-border/40">
-                  <div
-                    className="bg-primary h-full rounded-full transition-all duration-150 ease-out"
-                    style={{ width: `${uploadProgress}%` }}
-                  />
-                </div>
-                <div className="flex justify-between items-center text-[11px] font-mono text-muted-foreground">
-                  <span>Uploading payload...</span>
-                  <span>{uploadProgress}%</span>
-                </div>
-              </div>
-            )}
           </div>
         </div>
       ) : (

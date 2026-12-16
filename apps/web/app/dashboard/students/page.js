@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/providers/auth-context";
 import { ApiClient } from "@/lib/api";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
@@ -26,22 +27,26 @@ import {
   Sparkle,
   FolderPlus,
   ArrowSquareOut,
-  Copy,
-  Key,
-  LinkSimple,
   CaretDown,
   CaretRight,
   CaretUp
 } from "@phosphor-icons/react";
 
 export default function StudentsPage() {
-  const { activeTenant } = useAuth();
+  return <Suspense fallback={<p className="p-6 text-sm">Loading student roster…</p>}><StudentsContent /></Suspense>;
+}
+
+function StudentsContent() {
+  const { activeTenant, dashboardAccess } = useAuth();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const [enrollments, setEnrollments] = useState([]);
   const [courses, setCourses] = useState([]);
   const [batches, setBatches] = useState([]);
-  const [tenantScoreMap, setTenantScoreMap] = useState({});
+  const [batchesByCourse, setBatchesByCourse] = useState({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState(null);
 
   // Filters
   const [search, setSearch] = useState("");
@@ -58,8 +63,6 @@ export default function StudentsPage() {
   const [submittingEnroll, setSubmittingEnroll] = useState(false);
   const [enrollError, setEnrollError] = useState("");
   const [enrollSuccessResult, setEnrollSuccessResult] = useState(null);
-  const [copiedLink, setCopiedLink] = useState(false);
-  const [copiedPassword, setCopiedPassword] = useState(false);
 
   // Create Batch Modal State
   const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
@@ -69,23 +72,26 @@ export default function StudentsPage() {
   const [submittingBatch, setSubmittingBatch] = useState(false);
   const [batchError, setBatchError] = useState("");
 
+  useEffect(() => {
+    if (dashboardAccess.portalMode === "ADMIN" && searchParams.get("action") === "enroll") {
+      setIsEnrollModalOpen(true);
+      router.replace("/dashboard/students");
+    }
+  }, [dashboardAccess.portalMode, router, searchParams]);
+
   // Fetch all initial data
   const fetchData = useCallback(async (isSilent = false) => {
     if (!isSilent) setLoading(true);
     else setRefreshing(true);
 
     try {
-      const [enrollRes, courseRes, scoreSummaryRes] = await Promise.all([
+      const [enrollRes, courseRes] = await Promise.all([
         ApiClient.getEnrollments(),
-        ApiClient.getCourses(),
-        ApiClient.getTenantScoreSummary().catch(() => ({ success: false }))
+        ApiClient.getCourses()
       ]);
 
       if (enrollRes?.success && Array.isArray(enrollRes.data)) {
         setEnrollments(enrollRes.data);
-      }
-      if (scoreSummaryRes?.success && scoreSummaryRes.data?.byEnrollmentKey) {
-        setTenantScoreMap(scoreSummaryRes.data.byEnrollmentKey);
       }
 
       if (courseRes?.success && Array.isArray(courseRes.data)) {
@@ -93,12 +99,15 @@ export default function StudentsPage() {
         if (courseRes.data.length > 0 && !selectedCourseId) {
           setSelectedCourseId(courseRes.data[0].id);
         }
+        const batchPairs = await Promise.all(
+          courseRes.data.map(async (c) => {
+            const bRes = await ApiClient.getBatches(c.id, { tenantId: activeTenant?.id });
+            return [c.id, bRes?.success && Array.isArray(bRes.data) ? bRes.data : []];
+          })
+        );
+        setBatchesByCourse(Object.fromEntries(batchPairs));
       }
 
-      const batchRes = await ApiClient.getBatches();
-      if (batchRes?.success && Array.isArray(batchRes.data)) {
-        setBatches(batchRes.data);
-      }
     } catch (err) {
       console.error("Failed to load roster data:", err);
     } finally {
@@ -113,20 +122,17 @@ export default function StudentsPage() {
 
   // Load batches when selected course changes in modal
   useEffect(() => {
-    async function loadCourseBatches() {
-      if (!selectedCourseId) return;
-      const res = await ApiClient.getBatches(selectedCourseId);
-      if (res?.success && Array.isArray(res.data)) {
-        setBatches(res.data);
-        if (res.data.length > 0) {
-          setSelectedBatchId(res.data[0].id);
-        } else {
-          setSelectedBatchId("");
-        }
-      }
-    }
-    loadCourseBatches();
-  }, [selectedCourseId]);
+    setBatches([]);
+    setSelectedBatchId("");
+    if (!selectedCourseId || !activeTenant?.id) return;
+    let current = true;
+    ApiClient.getBatches(selectedCourseId, { tenantId: activeTenant.id }).then((result) => {
+      if (!current || !result.success || !Array.isArray(result.data)) return;
+      setBatches(result.data);
+      setSelectedBatchId(result.data[0]?.id || "");
+    });
+    return () => { current = false; };
+  }, [selectedCourseId, activeTenant?.id]);
 
   // Handle student enrollment submit
   const handleEnrollStudent = async (e) => {
@@ -145,17 +151,14 @@ export default function StudentsPage() {
         studentName: studentName.trim(),
         studentEmail: studentEmail.trim().toLowerCase(),
         courseId: selectedCourseId,
-        batchId: selectedBatchId || null
+        ...(selectedBatchId ? { batchId: selectedBatchId } : {})
       });
 
       if (res?.success) {
-        const origin = typeof window !== "undefined" ? window.location.origin : "";
         setEnrollSuccessResult({
           studentName: studentName.trim(),
           studentEmail: studentEmail.trim().toLowerCase(),
-          temporaryPassword: res.data?.temporaryPassword,
-          activationToken: res.data?.activationToken,
-          activationUrl: res.data?.activationToken ? `${origin}/activate?token=${res.data.activationToken}` : null
+          invitationQueued: res.invitationQueued
         });
         await fetchData(true);
       } else {
@@ -218,41 +221,63 @@ export default function StudentsPage() {
     }
   };
 
-  // Remove single enrollment from cohort
-  const handleDeleteEnrollment = async (enrollmentId, studentName, courseTitle = "") => {
-    const courseText = courseTitle ? ` from "${courseTitle}"` : " from the course cohort";
-    if (!confirm(`Are you sure you want to remove ${studentName || "this student"}${courseText}?`)) {
-      return;
-    }
+  // Quick assign or change enrollment batch
+  const handleBatchChange = async (enrollmentId, courseId, newBatchId) => {
+    const courseBatches = batchesByCourse[courseId] || [];
+    const targetBatch = courseBatches.find((b) => b.id === newBatchId);
     try {
-      setEnrollments((prev) => prev.filter((e) => e.id !== enrollmentId));
-      await ApiClient.deleteEnrollment(enrollmentId);
+      setEnrollments((prev) =>
+        prev.map((e) =>
+          e.id === enrollmentId
+            ? { ...e, batchId: newBatchId || null, batchName: targetBatch?.name || "General Cohort" }
+            : e
+        )
+      );
+      await ApiClient.updateEnrollment(enrollmentId, { batchId: newBatchId || null });
     } catch (err) {
-      console.error("Failed to delete enrollment:", err);
+      console.error("Batch update failed:", err);
       fetchData(true);
     }
   };
 
+  // Remove single enrollment from cohort
+  const handleDeleteEnrollment = (enrollmentId, studentName, courseTitle = "") => {
+    const courseText = courseTitle ? ` from "${courseTitle}"` : " from the course cohort";
+    setPendingConfirm({
+      message: `Remove ${studentName || "this student"}${courseText}?`,
+      onConfirm: async () => {
+        try {
+          setEnrollments((prev) => prev.filter((e) => e.id !== enrollmentId));
+          await ApiClient.deleteEnrollment(enrollmentId);
+        } catch (err) {
+          console.error("Failed to delete enrollment:", err);
+          fetchData(true);
+        }
+      }
+    });
+  };
+
   // Remove all enrollments for a student
-  const handleDeleteAllStudentEnrollments = async (student) => {
+  const handleDeleteAllStudentEnrollments = (student) => {
     const count = student.enrollments.length;
     const confirmMsg =
       count > 1
-        ? `Are you sure you want to remove ${student.studentName || "this student"} from ALL ${count} courses?\n\nThis will unenroll the student from all current course cohorts.`
-        : `Are you sure you want to remove ${student.studentName || "this student"} from the course cohort?`;
+        ? `Remove ${student.studentName || "this student"} from ALL ${count} courses?`
+        : `Remove ${student.studentName || "this student"} from the course cohort?`;
 
-    if (!confirm(confirmMsg)) {
-      return;
-    }
-
-    try {
-      const ids = student.enrollments.map((en) => en.id);
-      setEnrollments((prev) => prev.filter((e) => !ids.includes(e.id)));
-      await Promise.all(ids.map((id) => ApiClient.deleteEnrollment(id)));
-    } catch (err) {
-      console.error("Failed to delete student enrollments:", err);
-      fetchData(true);
-    }
+    setPendingConfirm({
+      message: confirmMsg,
+      onConfirm: async () => {
+        try {
+          const ids = student.enrollments.map((en) => en.id);
+          setEnrollments((prev) => prev.filter((e) => !ids.includes(e.id)));
+          await Promise.all(ids.map((id) => ApiClient.deleteEnrollment(id)));
+        } catch (err) {
+          console.error("Failed to delete student enrollments:", err);
+          fetchData(true);
+        }
+      }
+    });
   };
 
   // Filtered roster
@@ -382,6 +407,29 @@ export default function StudentsPage() {
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto">
+      {pendingConfirm && (
+        <div role="alertdialog" className="p-3.5 rounded-xl border border-destructive/30 bg-destructive/10 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="font-semibold text-foreground">{pendingConfirm.message}</span>
+          <div className="flex items-center gap-2">
+            <Button type="button" size="sm" variant="outline" onClick={() => setPendingConfirm(null)} className="h-7 text-xs cursor-pointer">
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              onClick={async () => {
+                const fn = pendingConfirm.onConfirm;
+                setPendingConfirm(null);
+                await fn();
+              }}
+              className="h-7 text-xs cursor-pointer"
+            >
+              Confirm Remove
+            </Button>
+          </div>
+        </div>
+      )}
       {/* Top Header Bar */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-6 md:p-8 rounded-2xl border border-border/80 shadow-xs">
         <div className="space-y-1">
@@ -601,9 +649,8 @@ export default function StudentsPage() {
               <thead className="bg-muted/40 border-b border-border uppercase font-bold text-muted-foreground text-[11px] tracking-wider">
                 <tr>
                   <th className="py-3 px-3 sm:px-4 sm:pl-6">Student</th>
-                  <th className="py-3 px-3 sm:px-4 hidden sm:table-cell">Course &amp; Cohort</th>
+                  <th className="py-3 px-3 sm:px-4 hidden sm:table-cell">Course & Cohort</th>
                   <th className="py-3 px-3 sm:px-4 hidden md:table-cell">Curriculum Progress</th>
-                  <th className="py-3 px-3 sm:px-4 hidden lg:table-cell">Quiz Score</th>
                   <th className="py-3 px-3 sm:px-4">Status</th>
                   <th className="py-3 px-3 sm:px-4 hidden xl:table-cell">Enrolled Date</th>
                   <th className="py-3 px-3 sm:px-4 text-right pr-3 sm:pr-6">Actions</th>
@@ -635,9 +682,6 @@ export default function StudentsPage() {
                         </div>
                         <Skeleton className="h-1.5 w-full rounded-full" />
                       </div>
-                    </td>
-                    <td className="py-3.5 px-3 sm:px-4 hidden lg:table-cell">
-                      <Skeleton className="h-4 w-14 rounded" />
                     </td>
                     <td className="py-3.5 px-3 sm:px-4">
                       <Skeleton className="h-5 w-16 rounded-full" />
@@ -695,9 +739,8 @@ export default function StudentsPage() {
               <thead className="bg-muted/40 border-b border-border uppercase font-bold text-muted-foreground text-[11px] tracking-wider">
                 <tr>
                   <th className="py-3 px-3 sm:px-4 sm:pl-6">Student</th>
-                  <th className="py-3 px-3 sm:px-4 hidden sm:table-cell">Course &amp; Cohort</th>
+                  <th className="py-3 px-3 sm:px-4 hidden sm:table-cell">Course & Cohort</th>
                   <th className="py-3 px-3 sm:px-4 hidden md:table-cell">Curriculum Progress</th>
-                  <th className="py-3 px-3 sm:px-4 hidden lg:table-cell">Quiz Score</th>
                   <th className="py-3 px-3 sm:px-4">Status</th>
                   <th className="py-3 px-3 sm:px-4 hidden xl:table-cell">Enrolled Date</th>
                   <th className="py-3 px-3 sm:px-4 text-right pr-3 sm:pr-6">Actions</th>
@@ -801,9 +844,19 @@ export default function StudentsPage() {
                                     {single.courseCode}
                                   </span>
                                 )}
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-secondary text-secondary-foreground font-mono text-[10px] font-bold">
-                                  {single?.batchName || "General Cohort"}
-                                </span>
+                                <select
+                                  value={single?.batchId || ""}
+                                  onChange={(e) => handleBatchChange(single.id, single.courseId, e.target.value)}
+                                  aria-label="Assign cohort batch"
+                                  className="px-2 py-0.5 rounded-md bg-secondary text-secondary-foreground font-mono text-[10px] font-bold border border-border/60 cursor-pointer"
+                                >
+                                  <option value="">General Cohort</option>
+                                  {(batchesByCourse[single?.courseId] || []).map((b) => (
+                                    <option key={b.id} value={b.id}>
+                                      {b.name}
+                                    </option>
+                                  ))}
+                                </select>
                               </div>
                             </div>
                           ) : (
@@ -858,31 +911,6 @@ export default function StudentsPage() {
                               {pct}% {hasMultiple && <span className="text-[9px] text-muted-foreground font-normal">(avg)</span>}
                             </span>
                           </div>
-                        </td>
-
-                        {/* Quiz / Assessment Score (Separate from Progress) */}
-                        <td className="py-3 px-3 sm:px-4 hidden lg:table-cell">
-                          {(() => {
-                            const scoreEntries = student.enrollments
-                              .map((en) => tenantScoreMap[`${en.studentUserId}:${en.courseId}`])
-                              .filter((s) => s && s.averagePercentage !== null && s.averagePercentage !== undefined);
-                            if (scoreEntries.length === 0) {
-                              return <span className="text-[11px] font-mono text-muted-foreground">—</span>;
-                            }
-                            const avgScore = Math.round(
-                              (scoreEntries.reduce((sum, s) => sum + Number(s.averagePercentage), 0) / scoreEntries.length) * 10
-                            ) / 10;
-                            const totalPassed = scoreEntries.reduce((sum, s) => sum + (s.passedCount || 0), 0);
-                            const totalItems = scoreEntries.reduce((sum, s) => sum + (s.totalItems || 0), 0);
-                            return (
-                              <div className="space-y-0.5">
-                                <span className="font-mono font-bold text-xs text-emerald-500">{avgScore}%</span>
-                                <span className="block text-[10px] font-mono text-muted-foreground">
-                                  {totalPassed}/{totalItems} passed
-                                </span>
-                              </div>
-                            );
-                          })()}
                         </td>
 
                         {/* Status */}
@@ -1018,7 +1046,7 @@ export default function StudentsPage() {
                       {/* Expanded Course Breakdown Sub-Panel (100% Fluid, Zero Horizontal Scroll) */}
                       {hasMultiple && isExpanded && (
                         <tr className="bg-muted/15 border-b border-border/80">
-                          <td colSpan={7} className="p-0">
+                          <td colSpan={6} className="p-0">
                             <div className="p-3 sm:p-4 sm:pl-10 pr-3 sm:pr-6 space-y-3 bg-muted/20 border-y border-border/60">
                               <div className="flex items-center justify-between flex-wrap gap-2">
                                 <div className="flex items-center gap-2">
@@ -1057,9 +1085,19 @@ export default function StudentsPage() {
                                           )}
                                         </div>
                                         <div className="flex items-center gap-2 text-[10px] text-muted-foreground font-mono flex-wrap">
-                                          <span className="px-2 py-0.5 rounded bg-secondary text-secondary-foreground font-bold">
-                                            {en.batchName || "General Cohort"}
-                                          </span>
+                                          <select
+                                            value={en.batchId || ""}
+                                            onChange={(e) => handleBatchChange(en.id, en.courseId, e.target.value)}
+                                            aria-label="Assign cohort batch"
+                                            className="px-2 py-0.5 rounded bg-secondary text-secondary-foreground font-bold border border-border/60 cursor-pointer"
+                                          >
+                                            <option value="">General Cohort</option>
+                                            {(batchesByCourse[en.courseId] || []).map((b) => (
+                                              <option key={b.id} value={b.id}>
+                                                {b.name}
+                                              </option>
+                                            ))}
+                                          </select>
                                           {en.enrolledAt && (
                                             <span>
                                               Enrolled {new Date(en.enrolledAt).toLocaleDateString(undefined, {
@@ -1090,22 +1128,6 @@ export default function StudentsPage() {
                                           {enPct}%
                                         </span>
                                       </div>
-
-                                      {/* Separate Course Quiz Score */}
-                                      {(() => {
-                                        const enScore = tenantScoreMap[`${en.studentUserId}:${en.courseId}`];
-                                        return (
-                                          <div className="min-w-[85px] text-right font-mono text-[11px]">
-                                            {enScore && enScore.averagePercentage !== null ? (
-                                              <span className="font-bold text-emerald-500">
-                                                Score {enScore.averagePercentage}%
-                                              </span>
-                                            ) : (
-                                              <span className="text-muted-foreground">Score —</span>
-                                            )}
-                                          </div>
-                                        );
-                                      })()}
 
                                       {/* Status & Actions */}
                                       <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
@@ -1210,80 +1232,11 @@ export default function StudentsPage() {
                   </div>
                 </div>
 
-                {/* OPTION 1: ACTIVATION LINK */}
-                {enrollSuccessResult.activationUrl && (
-                  <div className="p-4 rounded-xl border border-primary/20 bg-primary/5 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-primary">
-                        <LinkSimple size={16} weight="bold" />
-                        <span>Option 1: Student Activation Link (Recommended)</span>
-                      </div>
-                      <Badge variant="outline" className="text-[10px] bg-primary/10 border-primary/20 text-primary font-semibold">
-                        Self-Service
-                      </Badge>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      Student opens this link to set their own permanent password and jump straight into their courses:
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <input
-                        readOnly
-                        value={enrollSuccessResult.activationUrl}
-                        className="flex-1 h-9 px-3 text-[11px] font-mono rounded-lg border border-border bg-background text-foreground select-all focus:outline-none"
-                      />
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => {
-                          navigator.clipboard.writeText(enrollSuccessResult.activationUrl);
-                          setCopiedLink(true);
-                          setTimeout(() => setCopiedLink(false), 2000);
-                        }}
-                        className="h-9 font-semibold text-xs gap-1.5 shrink-0"
-                      >
-                        {copiedLink ? <Check size={14} weight="bold" className="text-emerald-400" /> : <Copy size={14} />}
-                        {copiedLink ? "Copied!" : "Copy Link"}
-                      </Button>
-                    </div>
-                  </div>
-                )}
-
-                {/* OPTION 2: TEMPORARY PASSWORD */}
-                {enrollSuccessResult.temporaryPassword && (
-                  <div className="p-4 rounded-xl border border-border bg-muted/30 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-foreground">
-                        <Key size={16} weight="duotone" className="text-amber-500" />
-                        <span>Option 2: Direct Login with Temporary Password</span>
-                      </div>
-                      <Badge variant="secondary" className="text-[10px] font-semibold">
-                        Instant Access
-                      </Badge>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      Student can log in at <span className="font-semibold text-foreground">/login</span> using their email and this temporary password:
-                    </p>
-                    <div className="flex items-center justify-between p-2.5 rounded-lg border border-border bg-background">
-                      <span className="font-mono text-xs font-bold text-foreground tracking-wider px-2">
-                        {enrollSuccessResult.temporaryPassword}
-                      </span>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          navigator.clipboard.writeText(enrollSuccessResult.temporaryPassword);
-                          setCopiedPassword(true);
-                          setTimeout(() => setCopiedPassword(false), 2000);
-                        }}
-                        className="h-8 text-xs gap-1.5"
-                      >
-                        {copiedPassword ? <Check size={13} weight="bold" className="text-emerald-500" /> : <Copy size={13} />}
-                        {copiedPassword ? "Copied!" : "Copy Password"}
-                      </Button>
-                    </div>
-                  </div>
-                )}
+                <p className="text-xs text-muted-foreground">
+                  {enrollSuccessResult.invitationQueued
+                    ? "An enrollment email is queued for delivery."
+                    : "The enrollment was saved. No invitation email was queued."}
+                </p>
 
                 <div className="flex justify-end pt-2">
                   <Button

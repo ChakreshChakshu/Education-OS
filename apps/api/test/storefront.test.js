@@ -1,28 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const Fastify = require('fastify');
-const crypto = require('crypto');
-const path = require('path');
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
-
-const { container } = require('../src/bootstrap/container');
-const { registerProviders } = require('../src/bootstrap/providers');
-const { registerServices } = require('../src/bootstrap/services');
-const publicV1Routes = require('../src/routes/v1/public');
-
-async function buildApp() {
-  const app = Fastify();
-  await app.register(require('@fastify/cookie'));
-  process.env.ALLOW_DEV_AUTH_BYPASS = 'true';
-  registerProviders(container);
-  registerServices(container);
-
-  await app.register(publicV1Routes, { prefix: '/api/v1/public', container });
-  return app;
-}
+const { buildPostgresApp } = require('./helpers/postgres-app');
 
 test('Tenant Public Storefront API Flow', async (t) => {
-  const app = await buildApp();
+  const { app, container, databaseClient } = await buildPostgresApp(t);
   const tenantRepo = container.resolve('TenantRepository');
   const courseRepo = container.resolve('CourseRepository');
   const moduleRepo = container.resolve('LessonModuleRepository');
@@ -38,8 +19,7 @@ test('Tenant Public Storefront API Flow', async (t) => {
     slug: slugVo,
     status: 'ACTIVE',
     settingsJson: {
-      tagline: 'Leading the frontier of space engineering',
-      primaryColor: '#0ea5e9'
+      branding: { tagline: 'Leading the frontier of space engineering', primaryColor: '#0ea5e9' }
     }
   }).getValue();
   await tenantRepo.save(tenant);
@@ -65,7 +45,9 @@ test('Tenant Public Storefront API Flow', async (t) => {
     code: courseCode,
     shortDescription: 'Foundations of orbital trajectories and rocket propulsion.',
     level: 'BEGINNER',
-    visibility: 'PUBLIC'
+    visibility: 'PUBLIC',
+    priceCents: 0,
+    status: 'PUBLISHED'
   }).getValue();
   await courseRepo.save(course);
 
@@ -109,6 +91,13 @@ test('Tenant Public Storefront API Flow', async (t) => {
     assert.equal(body.course.modules[0].contentUrl, 'https://cdn.educationos.dev/demo/kepler.m3u8');
   });
 
+  await t.test('resolves a published course by its normalized slug in the same storefront', async () => {
+    const url = `/api/v1/public/storefront/${testSlugStr}/courses/${course.slug.toUpperCase()}`;
+    const response = await app.inject(url);
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(response.json().course.id, course.id);
+  });
+
   // 4. Test POST /storefront/:slug/enroll
   await t.test('POST /storefront/:slug/enroll provisions student and enrolls', async () => {
     const studentEmail = `student_${Date.now()}@example.org`;
@@ -121,9 +110,11 @@ test('Tenant Public Storefront API Flow', async (t) => {
         name: 'Neil Armstrong'
       }
     });
-    assert.equal(res.statusCode, 201);
+    assert.equal(res.statusCode, 202);
     const body = JSON.parse(res.payload);
     assert.equal(body.success, true);
-    assert.ok(body.enrollment);
+    assert.equal(body.enrollment, undefined);
+    const { rows } = await databaseClient.query("SELECT status FROM enrollments WHERE course_id = $1", [course.id]);
+    assert.equal(rows[0].status, "ACTIVE");
   });
 });

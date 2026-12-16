@@ -1,7 +1,9 @@
+const { tenantSettingsSchema } = require('../tenantSettings');
 const academicsRoutes = require('./academics');
 const learningRoutes = require('./learning');
 const mediaRoutes = require('./media');
 const usersRoutes = require('./users');
+const teamRoutes = require('./team');
 const { authenticateJWT } = require('../../../middleware/auth');
 const { authorize } = require('../../../middleware/authorize');
 const {
@@ -26,6 +28,7 @@ async function internalRoutes(fastify, options) {
   await fastify.register(learningRoutes, { prefix: '/learning', container });
   await fastify.register(mediaRoutes, { prefix: '/media', container });
   await fastify.register(usersRoutes, { prefix: '/users', container });
+  await fastify.register(teamRoutes, { prefix: '/team', container });
 
   fastify.get('/health', async (request, reply) => {
     const healthService = container.resolve('HealthService');
@@ -33,14 +36,27 @@ async function internalRoutes(fastify, options) {
   });
 
   fastify.get('/me', async (request, reply) => {
-    const roleAssignmentRepository = container.resolve('RoleAssignmentRepository');
-    const tenants = await roleAssignmentRepository.findTenantsWithRolesForUser(
-      request.user.userId || request.user.sub
-    );
-
+    const userId = request.user.userId || request.user.sub;
+    const [user, tenants] = await Promise.all([
+      container.resolve('UserRepository').findById(userId),
+      container.resolve('RoleAssignmentRepository').findTenantsWithRolesForUser(userId)
+    ]);
+    if (user?.status !== 'ACTIVE') {
+      return reply.code(401).send({ success: false, error: 'An active account is required.' });
+    }
+    let isPlatformAdmin = false;
+    try {
+      const db = container.resolve('DatabaseClient');
+      if (db?.query) {
+        const { rows } = await db.query('SELECT is_platform_admin FROM users WHERE id = $1 LIMIT 1', [userId]);
+        isPlatformAdmin = Boolean(rows[0]?.is_platform_admin);
+      }
+    } catch {
+      isPlatformAdmin = false;
+    }
     return {
       success: true,
-      user: request.user,
+      user: { id: user.id, userId: user.id, email: user.email.value || user.email, name: user.name, status: user.status, isPlatformAdmin },
       tenants
     };
   });
@@ -78,14 +94,22 @@ async function internalRoutes(fastify, options) {
       body: {
         type: 'object',
         properties: {
+          tenantId: { type: 'string', format: 'uuid' },
           name: { type: 'string', minLength: 1 },
-          settingsJson: { type: 'object' }
+          settingsJson: tenantSettingsSchema
         }
       }
     },
     handler: async (request, reply) => {
       if (!requireTenant(request, reply)) {
         return;
+      }
+
+      if (request.body.tenantId && request.body.tenantId !== request.tenantId) {
+        return reply.status(409).send({
+          success: false,
+          error: 'Settings target does not match the authorized workspace.'
+        });
       }
 
       const useCase = container.resolve('UpdateTenantSettingsUseCase');
@@ -109,6 +133,33 @@ async function internalRoutes(fastify, options) {
     }
   });
 
+  fastify.get('/tenants/current/activity', { preHandler: authorize('tenant.manage') }, async (request, reply) => {
+    if (!requireTenant(request, reply)) return;
+    const db = container.resolve('DatabaseClient');
+    const { rows } = await db.query(
+      `SELECT id, event_name, aggregate_type, aggregate_id, status, retry_count, last_error, created_at, processed_at
+       FROM outbox_events
+       WHERE payload->>'tenantId' = $1
+       ORDER BY created_at DESC
+       LIMIT 50`,
+      [request.tenantId]
+    );
+    return {
+      success: true,
+      data: rows.map((r) => ({
+        id: r.id,
+        eventName: r.event_name,
+        aggregateType: r.aggregate_type,
+        aggregateId: r.aggregate_id,
+        status: r.status,
+        retryCount: r.retry_count || 0,
+        lastError: r.last_error || null,
+        createdAt: r.created_at,
+        processedAt: r.processed_at
+      }))
+    };
+  });
+
   fastify.post(
     '/tenants',
     {
@@ -118,7 +169,7 @@ async function internalRoutes(fastify, options) {
           required: ['name', 'slug'],
           properties: {
             name: { type: 'string', minLength: 1 },
-            slug: { type: 'string', minLength: 3 },
+            slug: { type: 'string', minLength: 3, maxLength: 63 },
             orgName: { type: 'string' },
             orgCode: { type: 'string' }
           }

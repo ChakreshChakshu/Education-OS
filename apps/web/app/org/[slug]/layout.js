@@ -25,47 +25,47 @@ export default async function StorefrontLayout({ children, params }) {
   const tenant = storefrontRes.tenant;
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
+    <div className="min-h-[100dvh] bg-background text-foreground flex flex-col font-sans selection:bg-primary selection:text-primary-foreground">
       {/* Top Banner / Announcement */}
-      <div className="bg-gradient-to-r from-indigo-900/40 via-zinc-900 to-emerald-950/30 border-b border-zinc-800/80 px-4 py-2 text-xs text-center text-zinc-300 flex items-center justify-center gap-2">
-        <span className="flex h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-        <span>Open Enrollment: <strong>Get lifetime access with verifiable completion certificates</strong></span>
+      <div className="bg-muted/60 border-b border-border px-4 py-2 text-xs text-center text-muted-foreground flex items-center justify-center gap-2">
+        <span className="flex h-2 w-2 rounded-full bg-emerald-500" />
+        <span>Open Enrollment: <strong className="text-foreground">Get lifetime access with verifiable completion certificates</strong></span>
       </div>
 
       {/* Main Navigation */}
-      <header className="sticky top-0 z-50 backdrop-blur-md bg-zinc-950/80 border-b border-zinc-800/80">
+      <header className="sticky top-0 z-50 backdrop-blur-md bg-background/85 border-b border-border">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <Link href={`/`} className="flex items-center gap-3 group">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-indigo-700 flex items-center justify-center shadow-lg shadow-indigo-500/20 group-hover:scale-105 transition-transform">
-              <GraduationCap size={22} weight="bold" className="text-white" />
+            <div className="w-10 h-10 rounded-xl bg-primary flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
+              <GraduationCap size={22} weight="bold" className="text-primary-foreground" />
             </div>
             <div>
-              <span className="font-bold text-base tracking-tight text-white block leading-tight">
+              <span className="font-heading font-bold text-base tracking-tight text-foreground block leading-tight">
                 {tenant.name}
               </span>
-              <span className="text-[11px] font-medium text-emerald-400 tracking-wider uppercase block">
+              <span className="text-[11px] font-medium text-emerald-600 tracking-wider uppercase block">
                 Official Academy
               </span>
             </div>
           </Link>
 
-          <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-zinc-400">
-            <Link href="#courses" className="hover:text-white transition-colors">Courses</Link>
-            <Link href="#curriculum" className="hover:text-white transition-colors">Curriculum</Link>
-            <Link href="#reviews" className="hover:text-white transition-colors">Reviews</Link>
-            <Link href="#faq" className="hover:text-white transition-colors">FAQ</Link>
+          <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-muted-foreground">
+            <Link href="#courses" className="hover:text-foreground transition-colors">Courses</Link>
+            <Link href="#curriculum" className="hover:text-foreground transition-colors">Curriculum</Link>
+            <Link href="#reviews" className="hover:text-foreground transition-colors">Reviews</Link>
+            <Link href="#faq" className="hover:text-foreground transition-colors">FAQ</Link>
           </nav>
 
           <div className="flex items-center gap-3">
             <Link
               href="/login"
-              className="text-xs font-semibold px-4 py-2 rounded-lg text-zinc-300 hover:text-white hover:bg-zinc-900 transition-colors"
+              className="text-xs font-semibold px-4 py-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
             >
               Student Portal
             </Link>
             <Link
               href="#courses"
-              className="text-xs font-semibold px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/20 active:scale-95 transition-all flex items-center gap-1.5"
+              className="text-xs font-semibold px-4 py-2 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground active:scale-95 transition-all flex items-center gap-1.5"
             >
               Explore Courses
               <ArrowRight size={14} weight="bold" />
@@ -80,24 +80,24 @@ export default async function StorefrontLayout({ children, params }) {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-zinc-800/80 bg-zinc-950 py-12 px-4 sm:px-6 lg:px-8 text-zinc-500 text-xs">
+      <footer className="border-t border-border bg-card/40 py-12 px-4 sm:px-6 lg:px-8 text-muted-foreground text-xs">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6">
           <div className="flex items-center gap-3">
-            <GraduationCap size={20} className="text-indigo-400" />
-            <span className="text-zinc-400 font-semibold">{tenant.name}</span>
+            <GraduationCap size={20} className="text-primary" />
+            <span className="text-foreground font-semibold">{tenant.name}</span>
             <span>· Verified EducationOS Storefront</span>
           </div>
 
           <div className="flex items-center gap-6">
-            <span className="flex items-center gap-1.5 text-zinc-400">
-              <ShieldCheck size={16} className="text-emerald-400" />
+            <span className="flex items-center gap-1.5 text-foreground">
+              <ShieldCheck size={16} className="text-emerald-600" />
               256-bit Encrypted Checkout
             </span>
             <span>30-Day Refund Guarantee</span>
             <span>Self-Paced Learning</span>
           </div>
 
-          <p className="text-zinc-600">
+          <p className="text-muted-foreground">
             © {new Date().getFullYear()} {tenant.name}. All rights reserved.
           </p>
         </div>

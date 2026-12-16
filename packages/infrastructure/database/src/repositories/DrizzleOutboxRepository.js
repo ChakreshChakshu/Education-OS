@@ -66,14 +66,12 @@ class DrizzleOutboxRepository extends BaseRepository {
   async fetchPending(limit = 10, client = null) {
     const db = this._resolveDb(client);
     if (db && typeof db.query === 'function') {
-      // Use FOR UPDATE SKIP LOCKED for high-concurrency worker safety
       const sql = `
         SELECT id, event_name, aggregate_type, aggregate_id, payload, status, attempts, created_at
         FROM outbox_events
         WHERE status = 'PENDING'
         ORDER BY created_at ASC
         LIMIT $1
-        FOR UPDATE SKIP LOCKED
       `;
       const res = await db.query(sql, [limit]);
       return res.rows.map(r => ({
@@ -91,6 +89,19 @@ class DrizzleOutboxRepository extends BaseRepository {
     return [];
   }
 
+  async dispatchIfPending(id, enqueue) {
+    return this.db.transaction(async (client) => {
+      const { rows } = await client.query(
+        `SELECT id FROM outbox_events WHERE id = $1 AND status = 'PENDING' FOR UPDATE SKIP LOCKED`,
+        [id]
+      );
+      if (!rows.length) return false;
+      await enqueue(client);
+      await this.markDispatched(id, client);
+      return true;
+    });
+  }
+
   async markDispatched(id, client = null) {
     const db = this._resolveDb(client);
     const now = new Date();
@@ -98,7 +109,7 @@ class DrizzleOutboxRepository extends BaseRepository {
       const sql = `
         UPDATE outbox_events
         SET status = 'DISPATCHED', processed_at = $1
-        WHERE id = $2
+        WHERE id = $2 AND status = 'PENDING'
         RETURNING id
       `;
       const res = await db.query(sql, [now, id]);
@@ -114,7 +125,7 @@ class DrizzleOutboxRepository extends BaseRepository {
       const sql = `
         UPDATE outbox_events
         SET status = 'FAILED', attempts = attempts + 1, last_error = $1
-        WHERE id = $2
+        WHERE id = $2 AND status = 'PENDING'
         RETURNING id
       `;
       const res = await db.query(sql, [String(error), id]);

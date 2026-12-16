@@ -1,9 +1,11 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { DeviceMobile, DownloadSimple, AppleLogo, GooglePlayLogo } from "@phosphor-icons/react";
 
 export function MobileAppBanner() {
+  const [showMdmInfo, setShowMdmInfo] = useState(false);
+
   return (
     <div className="mx-3 my-2 p-4 rounded-2xl bg-muted/40 border border-border/70 text-center space-y-3">
       {/* Icon Badge */}
@@ -26,11 +28,17 @@ export function MobileAppBanner() {
       </div>
 
       <button
-        onClick={() => alert("EducationOS Mobile Companion is available on iOS & Android via Enterprise MDM.")}
+        type="button"
+        onClick={() => setShowMdmInfo((prev) => !prev)}
         className="w-full py-1.5 px-3 rounded-xl bg-slate-900 text-white dark:bg-primary dark:text-primary-foreground font-bold text-[11px] shadow-2xs hover:bg-slate-800 transition-colors cursor-pointer"
       >
-        Download Now
+        {showMdmInfo ? "Hide Info" : "Download Now"}
       </button>
+      {showMdmInfo && (
+        <p role="status" className="text-[10px] text-muted-foreground leading-relaxed pt-1">
+          Available on iOS &amp; Android via Enterprise MDM.
+        </p>
+      )}
     </div>
   );
 }

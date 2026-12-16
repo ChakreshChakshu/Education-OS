@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { FALLBACK_COURSES } from "@/lib/catalog-data";
 import { resolveCourseThumbnail, handleCourseImageError } from "@/lib/course-media";
 import { CourseCreationWizard } from "@/components/dashboard/course-creation-wizard";
 import { 
@@ -46,17 +45,17 @@ function CoursesContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const newlyEnrolledParam = searchParams ? searchParams.get("enrolled") : null;
-  const { user, activeTenant } = useAuth();
+  const { user, activeTenant, dashboardAccess } = useAuth();
+  const { portalMode } = dashboardAccess;
   const [search, setSearch] = useState("");
   const [highlightCourseId, setHighlightCourseId] = useState(null);
   const [enrollmentBanner, setEnrollmentBanner] = useState(false);
+  const [actionError, setActionError] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [dataLoading, setDataLoading] = useState(true);
   const [loading, setLoading] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
 
-  // Portal mode: 'STUDENT' | 'ADMIN'
-  const [portalMode, setPortalMode] = useState("ADMIN");
   const [activeTab, setActiveTab] = useState("ALL"); // 'ALL' | 'ENROLLED'
   const [enrolledMap, setEnrolledMap] = useState({});
   const [enrollingId, setEnrollingId] = useState(null);
@@ -78,54 +77,30 @@ function CoursesContent() {
 
   const fileInputRef = useRef(null);
 
-  // Sync portal mode
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const isStudentRole = user?.role === "STUDENT" || activeTenant?.role === "STUDENT";
-      const savedMode = localStorage.getItem("eos_portal_mode");
-      if (savedMode) {
-        setPortalMode(savedMode);
-      } else if (isStudentRole) {
-        setPortalMode("STUDENT");
-      } else {
-        setPortalMode("ADMIN");
-      }
-
-      const handleModeChange = (e) => {
-        if (e.detail) setPortalMode(e.detail);
-      };
-      window.addEventListener("eos_portal_mode_change", handleModeChange);
-      return () => window.removeEventListener("eos_portal_mode_change", handleModeChange);
+    if (portalMode === "ADMIN" && searchParams.get("action") === "new") {
+      setIsModalOpen(true);
+      router.replace("/dashboard/courses");
     }
-  }, [user, activeTenant]);
+  }, [portalMode, router, searchParams]);
 
   useEffect(() => {
-    if (newlyEnrolledParam) {
-      setActiveTab("ENROLLED");
-      setHighlightCourseId(newlyEnrolledParam);
-      setEnrollmentBanner(true);
-      setEnrolledMap((prev) => ({
-        ...prev,
-        [newlyEnrolledParam]: {
-          isEnrolled: true,
-          progressPercent: 0,
-          batchName: "Standard"
-        }
-      }));
-    }
-  }, [newlyEnrolledParam]);
-
-  useEffect(() => {
+    let current = true;
+    setEnrolledMap({});
+    setHighlightCourseId(null);
+    setEnrollmentBanner(false);
     async function loadData() {
       setDataLoading(true);
       try {
         const studentId = user?.id || user?.userId;
         const [res, enrollRes] = await Promise.all([
-          ApiClient.getCourses(),
-          studentId ? ApiClient.getEnrollments({ studentUserId: studentId }) : Promise.resolve({ success: true, data: [] })
+          activeTenant?.id ? ApiClient.getCourses({ tenantId: activeTenant.id }) : Promise.resolve(null),
+          studentId && activeTenant?.id ? ApiClient.getEnrollments({ studentUserId: studentId, tenantId: activeTenant.id, status: "ACTIVE" }) : Promise.resolve({ success: true, data: [] })
         ]);
 
-        if (res.success && Array.isArray(res.data) && res.data.length > 0) {
+        if (!current) return;
+
+        if (res?.success && Array.isArray(res.data)) {
           setCourses(res.data.map(c => ({
             ...c,
             enrolled: c.enrolled || 0,
@@ -135,25 +110,10 @@ function CoursesContent() {
             slug: c.slug || c.code?.toLowerCase() || ""
           })));
         } else {
-          setCourses(FALLBACK_COURSES.map(c => ({
-            ...c,
-            instructor: c.teacher?.name || "Academic Faculty"
-          })));
+          setCourses([]);
         }
 
         const map = {};
-        // Also pick up any local storage enrollments from the public storefront
-        try {
-          const localEnrolled = JSON.parse(localStorage.getItem("eos_enrolled_courses") || "[]");
-          localEnrolled.forEach((cid) => {
-            map[cid] = {
-              isEnrolled: true,
-              progressPercent: 0,
-              batchName: "Standard"
-            };
-          });
-        } catch (e) {}
-
         if (enrollRes?.success && Array.isArray(enrollRes.data)) {
           for (const enr of enrollRes.data) {
             map[enr.courseId] = {
@@ -165,22 +125,21 @@ function CoursesContent() {
           }
         }
 
-        if (newlyEnrolledParam) {
-          map[newlyEnrolledParam] = {
-            isEnrolled: true,
-            progressPercent: 0,
-            batchName: "Standard"
-          };
+        if (newlyEnrolledParam && map[newlyEnrolledParam]) {
+          setActiveTab("ENROLLED");
+          setHighlightCourseId(newlyEnrolledParam);
+          setEnrollmentBanner(true);
         }
-
         setEnrolledMap(map);
       } catch (err) {
+        if (current) setCourses([]);
         console.error("Failed to load courses:", err);
       } finally {
-        setDataLoading(false);
+        if (current) setDataLoading(false);
       }
     }
     loadData();
+    return () => { current = false; };
   }, [activeTenant, user, newlyEnrolledParam]);
 
   const handleEnrollCourse = async (courseId) => {
@@ -191,12 +150,7 @@ function CoursesContent() {
         router.push("/login");
         return;
       }
-      const res = await ApiClient.enrollStudent({
-        courseId,
-        studentUserId: studentId,
-        studentEmail: user?.email,
-        studentName: user?.name || "Student"
-      });
+      const res = await ApiClient.selfEnrollCourse(courseId);
 
       if (res.success) {
         setEnrolledMap(prev => ({
@@ -207,10 +161,10 @@ function CoursesContent() {
         const firstLessonId = modRes.data?.[0]?.id || "first";
         router.push(`/dashboard/courses/${courseId}/lesson/${firstLessonId}`);
       } else {
-        alert(res.error || "Failed to enroll in course");
+        setActionError(res.error || "Failed to enroll in course");
       }
     } catch (err) {
-      alert(err.message || "Failed to enroll in course");
+      setActionError(err.message || "Failed to enroll in course");
     } finally {
       setEnrollingId(null);
     }
@@ -230,7 +184,7 @@ function CoursesContent() {
   const handleFileUpload = async (file) => {
     if (!file) return;
     if (!file.type.startsWith("image/")) {
-      alert("Please upload a valid image file (PNG, JPG, WebP)");
+      setActionError("Please upload a valid image file (PNG, JPG, WebP)");
       return;
     }
 
@@ -305,7 +259,7 @@ function CoursesContent() {
     const res = await ApiClient.createCourse(payload);
 
     if (!res.success || !res.data) {
-      alert(res.error || "Failed to create course. Please verify your inputs.");
+      setActionError(res.error || "Failed to create course. Please verify your inputs.");
       setLoading(false);
       return;
     }
@@ -345,6 +299,12 @@ function CoursesContent() {
 
   return (
     <div className="space-y-6">
+      {actionError && (
+        <div role="alert" className="p-3 rounded-xl border border-destructive/30 bg-destructive/10 text-destructive text-xs font-semibold flex items-center justify-between gap-2">
+          <span>{actionError}</span>
+          <button type="button" onClick={() => setActionError("")} className="underline cursor-pointer">Dismiss</button>
+        </div>
+      )}
       {/* Header Bar */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-6 md:p-8 rounded-2xl border border-border/80 shadow-xs">
         <div>
@@ -564,14 +524,19 @@ function CoursesContent() {
                   {/* Actions: Classroom vs. 1-Click Enroll vs. Curriculum Builder */}
                   <div className="pt-1">
                     {isEnrolled ? (
-                      <Link href={`/dashboard/courses/${course.id}/lesson/${enrollment.firstLessonId || 'first'}`} className="block">
-                        <Button size="sm" className="w-full gap-2 font-bold text-xs h-9 rounded-xl justify-between shadow-2xs cursor-pointer">
-                          <span className="flex items-center gap-1.5">
-                            <PlayCircle size={16} weight="bold" /> Enter Classroom
-                          </span>
-                          <ArrowRight size={14} weight="bold" />
+                      <div className="space-y-2">
+                        <Button asChild size="sm" className="w-full gap-2 font-bold text-xs h-9 rounded-xl justify-between shadow-2xs cursor-pointer">
+                          <Link href={`/dashboard/courses/${course.id}/lesson/${enrollment.firstLessonId || 'first'}`}>
+                            <span className="flex items-center gap-1.5">
+                              <PlayCircle size={16} weight="bold" /> Enter Classroom
+                            </span>
+                            <ArrowRight size={14} weight="bold" />
+                          </Link>
                         </Button>
-                      </Link>
+                        <Button asChild variant="outline" size="sm" className="w-full">
+                          <Link href={`/dashboard/courses/${course.id}/live`}>Live Classes</Link>
+                        </Button>
+                      </div>
                     ) : portalMode === "STUDENT" ? (
                       <Button 
                         onClick={() => handleEnrollCourse(course.id)}
@@ -606,14 +571,16 @@ function CoursesContent() {
       )}
 
       {/* Course Studio Creation Wizard */}
-      <CourseCreationWizard
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        activeTenant={activeTenant}
-        onCourseCreated={(newCourse) => {
-          setCourses((prev) => [newCourse, ...prev]);
-        }}
-      />
+      {portalMode === "ADMIN" && (
+        <CourseCreationWizard
+          isOpen={isModalOpen}
+          onClose={() => setIsModalOpen(false)}
+          activeTenant={activeTenant}
+          onCourseCreated={(newCourse) => {
+            setCourses((prev) => [newCourse, ...prev]);
+          }}
+        />
+      )}
     </div>
   );
 }

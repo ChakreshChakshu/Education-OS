@@ -38,6 +38,7 @@ const coursesTable = pgTable(
     level: varchar('level', { length: 50 }).notNull().default('ALL_LEVELS'),
     language: varchar('language', { length: 10 }).notNull().default('en'),
     visibility: varchar('visibility', { length: 50 }).notNull().default('PUBLIC'),
+    priceCents: integer('price_cents').notNull().default(4900),
     credits: integer('credits').notNull().default(3),
     status: varchar('status', { length: 50 }).notNull().default('DRAFT'),
     ...auditColumns

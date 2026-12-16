@@ -36,7 +36,8 @@ export function ParallaxComponent({
 
     const triggerElement = parallaxRef.current?.querySelector('[data-parallax-layers]');
 
-    if (triggerElement) {
+    if (!triggerElement) return;
+    const context = gsap.context(() => {
       const tl = gsap.timeline({
         scrollTrigger: {
           trigger: triggerElement,
@@ -62,14 +63,8 @@ export function ParallaxComponent({
           idx === 0 ? undefined : "<"
         );
       });
-    }
-
-    return () => {
-      ScrollTrigger.getAll().forEach((st: ScrollTrigger) => st.kill());
-      if (triggerElement) {
-        gsap.killTweensOf(triggerElement);
-      }
-    };
+    }, parallaxRef);
+    return () => context.revert();
   }, []);
 
   return (
@@ -115,7 +110,7 @@ export function ParallaxComponent({
 
           <h1 className="text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight font-heading max-w-5xl leading-[1.08] text-foreground drop-shadow-xs">
             {title}{" "}
-            <span className="bg-gradient-to-r from-electric-indigo-600 via-medium-slate-blue-600 to-purple-600 dark:from-electric-indigo-400 dark:via-medium-slate-blue-300 dark:to-lavender-mist-300 bg-clip-text text-transparent block sm:inline">
+            <span className="text-primary block sm:inline">
               {subtitle}
             </span>
           </h1>

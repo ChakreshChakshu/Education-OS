@@ -12,15 +12,15 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import {
-  Building2,
-  Video,
-  FileCheck2,
+  Buildings as Building2,
+  VideoCamera as Video,
+  ClipboardText as FileCheck2,
   ShieldCheck,
-  CheckCircle2,
+  CheckCircle as CheckCircle2,
   ArrowRight,
-  Sparkles,
-  ExternalLink,
-} from "lucide-react";
+  Sparkle as Sparkles,
+  ArrowSquareOut as ExternalLink,
+} from "@phosphor-icons/react";
 
 export interface ArchitectureItem {
   id: string;
@@ -193,7 +193,7 @@ export default function CoreArchitectureMarquee() {
                   key={item.id}
                   type="button"
                   onClick={() => setSelectedPillar(item)}
-                  className="group flex flex-col justify-between p-5 rounded-2xl sm:rounded-3xl bg-card/85 hover:bg-card backdrop-blur-md border border-border/70 hover:border-primary/50 shadow-xs hover:shadow-md transition-all duration-200 text-left cursor-pointer hover:-translate-y-0.5"
+                  className="group flex flex-col justify-between p-5 rounded-2xl bg-card/85 hover:bg-card backdrop-blur-md border border-border/70 hover:border-primary/50 shadow-xs hover:shadow-md transition-all duration-200 text-left cursor-pointer hover:-translate-y-0.5"
                 >
                   <div className="space-y-1.5">
                     <span className="text-[11px] font-mono font-medium text-muted-foreground uppercase tracking-wider block">

@@ -24,7 +24,8 @@ import {
 function ResetPasswordContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const token = searchParams.get("token");
+  const legacyToken = searchParams.get("token");
+  const [token, setToken] = useState(null);
 
   const [verifying, setVerifying] = useState(true);
   const [tokenData, setTokenData] = useState(null);
@@ -38,31 +39,42 @@ function ResetPasswordContent() {
   const [resetSuccess, setResetSuccess] = useState(false);
 
   useEffect(() => {
+    const readToken = () => {
+      const fragmentToken = new URLSearchParams(window.location.hash.slice(1)).get("token");
+      setToken(fragmentToken || legacyToken || "");
+    };
+    readToken();
+    window.addEventListener("hashchange", readToken);
+    return () => window.removeEventListener("hashchange", readToken);
+  }, [legacyToken]);
+
+  useEffect(() => {
+    if (token === null) return;
+    setTokenData(null);
+    setTokenError("");
+    setVerifying(true);
+
     if (!token) {
       setTokenError("Missing password reset token in URL. Please check your reset email or request a new link.");
       setVerifying(false);
       return;
     }
 
-    ApiClient.verifyResetToken(token)
-      .then((res) => {
-        if (res.success) {
-          setTokenData(res);
-        } else {
-          setTokenError(res.error || "Password reset link is invalid or has expired.");
-        }
-      })
-      .catch((err) => {
-        setTokenError(err.message || "Failed to verify reset link.");
-      })
-      .finally(() => {
-        setVerifying(false);
-      });
+    let current = true;
+    ApiClient.verifyResetToken(token).then((res) => {
+      if (!current) return;
+      if (res.success) {
+        setTokenData(res);
+      } else {
+        setTokenError(res.error || "Password reset link is invalid or has expired.");
+      }
+    }).finally(() => {
+      if (current) setVerifying(false);
+    });
+    return () => { current = false; };
   }, [token]);
 
   const hasMinLength = password.length >= 8;
-  const hasLetter = /[a-zA-Z]/.test(password);
-  const hasNumber = /[0-9]/.test(password);
   const passwordsMatch = password && confirmPassword && password === confirmPassword;
 
   const handleResetSubmit = async (e) => {
@@ -111,7 +123,7 @@ function ResetPasswordContent() {
               <GraduationCap size={24} weight="fill" className="text-primary-foreground" />
             </div>
             <div className="flex flex-col">
-              <span className="font-black text-xl tracking-tight bg-gradient-to-r from-foreground to-foreground/80 bg-clip-text text-transparent">
+              <span className="font-black text-xl tracking-tight text-foreground">
                 EducationOS
               </span>
               <span className="text-[10px] uppercase font-bold tracking-widest text-primary">
@@ -267,10 +279,6 @@ function ResetPasswordContent() {
                   <div className={`flex items-center gap-1.5 ${hasMinLength ? "text-emerald-600 font-semibold" : ""}`}>
                     <Check size={13} weight="bold" className={hasMinLength ? "text-emerald-600" : "text-muted-foreground/50"} />
                     <span>At least 8 characters</span>
-                  </div>
-                  <div className={`flex items-center gap-1.5 ${hasLetter && hasNumber ? "text-emerald-600 font-semibold" : ""}`}>
-                    <Check size={13} weight="bold" className={hasLetter && hasNumber ? "text-emerald-600" : "text-muted-foreground/50"} />
-                    <span>Contains letters and numbers</span>
                   </div>
                   {confirmPassword && (
                     <div className={`flex items-center gap-1.5 ${passwordsMatch ? "text-emerald-600 font-semibold" : "text-destructive font-semibold"}`}>

@@ -1,6 +1,6 @@
 const { StorageProvider } = require('./StorageProvider');
 
-let S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, getSignedUrl;
+let S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, getSignedUrl;
 
 try {
   const s3 = require('@aws-sdk/client-s3');
@@ -8,6 +8,7 @@ try {
   S3Client = s3.S3Client;
   PutObjectCommand = s3.PutObjectCommand;
   GetObjectCommand = s3.GetObjectCommand;
+  HeadObjectCommand = s3.HeadObjectCommand;
   DeleteObjectCommand = s3.DeleteObjectCommand;
   getSignedUrl = presigner.getSignedUrl;
 } catch (e) {
@@ -22,7 +23,8 @@ class R2StorageProvider extends StorageProvider {
       accessKeyId: config.accessKeyId || process.env.R2_ACCESS_KEY_ID || '',
       secretAccessKey: config.secretAccessKey || process.env.R2_SECRET_ACCESS_KEY || '',
       bucketName: config.bucketName || process.env.R2_BUCKET_NAME || 'education-os-media',
-      publicDomain: config.publicDomain || process.env.R2_PUBLIC_DOMAIN || ''
+      publicDomain: config.privateUrls ? '' : (config.publicDomain || process.env.R2_PUBLIC_DOMAIN || ''),
+      privateUrls: config.privateUrls === true
     };
 
     if (S3Client && this.config.accessKeyId && this.config.secretAccessKey && this.config.accountId) {
@@ -38,6 +40,7 @@ class R2StorageProvider extends StorageProvider {
   }
 
   getPublicUrl(key) {
+    if (this.config.privateUrls) throw new Error('Private storage has no public URL.');
     if (this.config.publicDomain) {
       const domain = this.config.publicDomain.replace(/\/$/, '');
       return `${domain}/${key}`;
@@ -61,7 +64,7 @@ class R2StorageProvider extends StorageProvider {
         ContentType: mimeType
       });
       await this.client.send(command);
-      const url = await this.getDownloadUrl(key);
+      const url = this.config.privateUrls ? null : await this.getDownloadUrl(key);
       return { key, url };
     }
 
@@ -111,17 +114,34 @@ class R2StorageProvider extends StorageProvider {
     return true;
   }
 
-  async getSignedUrl(key, expiresInSeconds = 3600) {
+  async getSignedUrl(key, expiresInSeconds = 3600, { contentType, sizeBytes } = {}) {
     if (this.client && this.client.config && PutObjectCommand && getSignedUrl) {
       const command = new PutObjectCommand({
         Bucket: this.config.bucketName,
-        Key: key
+        Key: key,
+        ContentType: contentType,
+        ContentLength: sizeBytes
       });
-      return await getSignedUrl(this.client, command, { expiresIn: expiresInSeconds });
+      const signableHeaders = new Set();
+      if (contentType) signableHeaders.add('content-type');
+      if (sizeBytes) signableHeaders.add('content-length');
+      return await getSignedUrl(this.client, command, { expiresIn: expiresInSeconds, signableHeaders });
     }
 
+    if (this.config.privateUrls) throw new Error('Private upload signing is unavailable.');
     const publicUrl = this.getPublicUrl(key);
     return `${publicUrl}?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=${expiresInSeconds}`;
+  }
+
+  async metadata(key) {
+    if (!this.client || !HeadObjectCommand) throw new Error('Storage metadata is unavailable.');
+    try {
+      const response = await this.client.send(new HeadObjectCommand({ Bucket: this.config.bucketName, Key: key }));
+      return { contentType: response.ContentType, sizeBytes: response.ContentLength };
+    } catch (error) {
+      if (error.$metadata?.httpStatusCode === 404) return null;
+      throw error;
+    }
   }
 
   async getSignedGetUrl(key, expiresInSeconds = 86400) {

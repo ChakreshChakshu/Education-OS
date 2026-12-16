@@ -1,5 +1,7 @@
 "use client";
 
+import { safeAssetUrl } from "@/lib/safe-asset-url";
+
 import React, { useState, useEffect, use } from "react";
 import Link from "next/link";
 import { useAuth } from "@/providers/auth-context";
@@ -10,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import HlsVideoPlayer from "@/components/media/HlsVideoPlayer";
 import { McqQuizPlayer } from "@/components/assessments/mcq-quiz-player";
 import { AssignmentSubmissionPlayer } from "@/components/assessments/assignment-submission-player";
+import { LiveClasses } from "@/components/dashboard/live-classes";
 import { 
   ArrowLeft, 
   Video, 
@@ -28,6 +31,8 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
   const params = use(paramsPromise);
   const courseId = params.id;
   const { activeTenant, user } = useAuth();
+  const studentId = user?.id || user?.userId;
+  const tenantId = activeTenant?.id;
 
   const [course, setCourse] = useState(null);
   const [modules, setModules] = useState([]);
@@ -36,6 +41,7 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
   const [courseScores, setCourseScores] = useState({ items: [], summary: null });
   const [loading, setLoading] = useState(true);
 
+<<<<<<< HEAD
   const refreshScoresAndProgress = async () => {
     try {
       const [progRes, scoresRes] = await Promise.all([
@@ -66,132 +72,61 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
           duration: "4 Weeks"
         });
       }
+=======
+  const [loadError, setLoadError] = useState("");
+  const [completionError, setCompletionError] = useState("");
+>>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
 
-      const modulesRes = await ApiClient.getCourseModules(courseId);
-      if (modulesRes.success && Array.isArray(modulesRes.data) && modulesRes.data.length > 0) {
-        setModules(modulesRes.data);
+  useEffect(() => {
+    let current = true;
+    setLoading(true);
+    setLoadError("");
+    setModules([]);
+    setCompletedModuleIds(new Set());
+    setActiveModuleIndex(0);
+    if (!studentId || !tenantId) return;
+    Promise.all([
+      ApiClient.getCourseById(courseId),
+      ApiClient.getCourseModules(courseId, { tenantId }),
+      ApiClient.getCourseProgress(courseId, studentId, { tenantId })
+    ]).then(([courseRes, modulesRes, progressRes]) => {
+      if (!current) return;
+      if (!courseRes.success || !modulesRes.success) {
+        setLoadError(modulesRes.error || courseRes.error || "Could not load this course.");
       } else {
-        // Sample demonstration modules if clean course has no modules yet
-        setModules([
-          {
-            id: "mod_demo_1",
-            title: "Lecture 1: Introduction to Clean Domain Aggregates",
-            contentType: "VIDEO",
-            contentUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
-            order: 1
-          },
-          {
-            id: "mod_demo_2",
-            title: "Reading: Domain-Driven Design Reference Guide (PDF)",
-            contentType: "DOCUMENT",
-            contentUrl: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-            order: 2
-          },
-          {
-            id: "mod_demo_3",
-            title: "Knowledge Check: Architecture Assessment Quiz (Type A)",
-            contentType: "QUIZ",
-            quiz: {
-              title: "Architecture Core Knowledge Check",
-              timeLimitMinutes: 15,
-              passingScore: 70,
-              maxAttempts: 3,
-              shuffleQuestions: true,
-              questions: [
-                {
-                  id: "q1",
-                  questionType: "SINGLE_CHOICE",
-                  title: "What is the primary boundary for consistency in Domain-Driven Design?",
-                  points: 10,
-                  explanation: "The Domain Aggregate Root encapsulates entities and enforces business invariants atomically.",
-                  options: [
-                    { id: "A", key: "A", label: "Domain Aggregate Root", isCorrect: true },
-                    { id: "B", key: "B", label: "Database ORM Model", isCorrect: false },
-                    { id: "C", key: "C", label: "REST API Endpoint Route", isCorrect: false },
-                    { id: "D", key: "D", label: "Microservice Container", isCorrect: false }
-                  ]
-                },
-                {
-                  id: "q2",
-                  questionType: "TRUE_FALSE",
-                  title: "In clean architecture, the domain layer may directly import external database ORM libraries.",
-                  points: 10,
-                  explanation: "The domain layer must remain pure and free from infrastructure or database coupling.",
-                  options: [
-                    { id: "A", key: "A", label: "True", isCorrect: false },
-                    { id: "B", key: "B", label: "False", isCorrect: true }
-                  ]
-                }
-              ]
-            },
-            order: 3
-          },
-          {
-            id: "mod_demo_4",
-            title: "Homework: Distributed Sagas Problem Set (Type B)",
-            contentType: "ASSIGNMENT",
-            quiz: {
-              title: "Distributed Sagas & Idempotency Lab Report",
-              instructions: "Download the problem set template. Analyze two-phase commit vs saga orchestrator patterns, and upload your PDF submission.",
-              templatePdfUrl: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-              templateFileName: "Sagas_Problem_Set_Handout.pdf",
-              dueDate: new Date(Date.now() + 86400000 * 7).toISOString(),
-              passingScore: 70,
-              maxFileSizeMB: 25,
-              rubricCriteria: [
-                { id: "c1", name: "Methodology & Architecture", maxPoints: 15, description: "Clear decomposition of compensation steps." },
-                { id: "c2", name: "Failure Mode Proofs", maxPoints: 15, description: "Validation under network partition." },
-                { id: "c3", name: "PDF Standard Formatting", maxPoints: 5, description: "Compliance with university standards." }
-              ]
-            },
-            order: 4
-          }
-        ]);
+        setCourse(courseRes.data);
+        setModules(modulesRes.data);
+        setCompletedModuleIds(new Set(progressRes.data?.completedLessonIds || []));
       }
       await refreshScoresAndProgress();
       setLoading(false);
-    }
-
-    loadData();
-  }, [courseId]);
+    });
+    return () => { current = false; };
+  }, [courseId, tenantId, studentId]);
 
   const activeModule = modules[activeModuleIndex] || null;
+  const documentUrl = safeAssetUrl(activeModule?.contentUrl);
 
-  const toggleComplete = async (modId) => {
-    const next = new Set(completedModuleIds);
-    const isNowDone = !next.has(modId);
-    if (isNowDone) {
-      next.add(modId);
-    } else {
-      next.delete(modId);
-    }
-    setCompletedModuleIds(next);
-
-    if (isNowDone && user?.id) {
-      await ApiClient.completeLesson({
-        studentUserId: user.id,
-        lessonModuleId: modId,
-        batchId: course?.batchId
-      });
-    }
+  const isAssessment = ["QUIZ", "ASSIGNMENT"].includes(activeModule?.contentType);
+  const markComplete = async (moduleId) => {
+    if (completedModuleIds.has(moduleId) || isAssessment) return;
+    setCompletionError("");
+    const result = await ApiClient.completeLesson({ lessonModuleId: moduleId });
+    if (result.success) setCompletedModuleIds((previous) => new Set([...previous, moduleId]));
+    else setCompletionError(result.error || "Could not save lesson progress.");
   };
 
-  const handleAssessmentCompleted = (result) => {
-    if (activeModule?.id) {
-      setCompletedModuleIds(new Set([...completedModuleIds, activeModule.id]));
-      if (user?.id) {
-        ApiClient.completeLesson({
-          studentUserId: user.id,
-          lessonModuleId: activeModule.id,
-          batchId: course?.batchId
-        });
-      }
-    }
+  const handleQuizCompleted = ({ lessonModuleId }) => {
+    setCompletedModuleIds((previous) => new Set([...previous, lessonModuleId]));
   };
+
+
 
   if (loading) {
     return <div className="p-8 text-center text-muted-foreground font-medium">Loading Student Classroom...</div>;
   }
+
+  if (loadError) return <p role="alert" className="p-6">{loadError}</p>;
 
   const progressPercent = modules.length > 0 
     ? Math.round((completedModuleIds.size / modules.length) * 100) 
@@ -199,6 +134,7 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
 
   return (
     <div className="space-y-6">
+      {completionError && <p role="alert" className="text-sm text-destructive">{completionError}</p>}
       {/* Top Header Navigation */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-6 rounded-2xl border border-border">
         <div className="space-y-1">
@@ -206,7 +142,7 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
             <ArrowLeft size={16} weight="bold" /> Back to Course Builder
           </Link>
           <div className="flex items-center gap-3">
-            <Badge variant="outline" className="font-mono text-xs font-bold px-2.5 py-0.5">{course?.code || "CS-101"}</Badge>
+            <Badge variant="outline" className="font-mono text-xs font-bold px-2.5 py-0.5">{course?.code}</Badge>
             <h1 className="text-2xl font-extrabold tracking-tight text-foreground">{course?.title}</h1>
           </div>
         </div>
@@ -260,13 +196,14 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
 
               {activeModule && (
                 <Button
-                  onClick={() => toggleComplete(activeModule.id)}
+                  disabled={isAssessment || completedModuleIds.has(activeModule.id)}
+                  onClick={() => markComplete(activeModule.id)}
                   variant={completedModuleIds.has(activeModule.id) ? "success" : "outline"}
                   size="sm"
                   className="gap-2 font-bold shrink-0 cursor-pointer"
                 >
                   <CheckCircle size={18} weight="bold" />
-                  {completedModuleIds.has(activeModule.id) ? "Completed" : "Mark Complete"}
+                  {completedModuleIds.has(activeModule.id) ? "Completed" : isAssessment ? "Pass to complete" : "Mark Complete"}
                 </Button>
               )}
             </CardHeader>
@@ -276,14 +213,14 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
               {activeModule?.contentType === "VIDEO" && (
                 <div className="space-y-4">
                   <HlsVideoPlayer
-                    src={activeModule.hlsUrl || activeModule.contentUrl || "http://localhost:3001/uploads/hls/3300f639-98b8-491d-bac2-769503c599ea/master.m3u8"}
+                    src={safeAssetUrl(activeModule.hlsUrl || activeModule.contentUrl)}
                     title={activeModule.title}
                     chapters={[
                       { time: 0, title: "Introduction" },
                       { time: 60, title: "Architecture Core" },
                       { time: 180, title: "Implementation Summary" }
                     ]}
-                    onEnded={() => toggleComplete(activeModule.id)}
+                    onEnded={() => markComplete(activeModule.id)}
                   />
 
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 rounded-xl border border-border bg-card">
@@ -311,11 +248,11 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
                       <h3 className="text-xl font-bold">{activeModule.title}</h3>
                       <p className="text-xs font-mono text-muted-foreground">{activeModule.contentUrl}</p>
                     </div>
-                    <a href={activeModule.contentUrl} target="_blank" rel="noreferrer">
+                    {documentUrl && <a href={documentUrl} target="_blank" rel="noopener noreferrer">
                       <Button size="lg" className="gap-2 font-bold cursor-pointer">
                         Download / Read PDF Document
                       </Button>
-                    </a>
+                    </a>}
                   </div>
                 </div>
               )}
@@ -323,12 +260,17 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
               {/* TYPE A: MCQ-STYLE QUIZ PLAYER */}
               {activeModule?.contentType === "QUIZ" && (
                 <McqQuizPlayer
-                  quizConfig={activeModule.quiz || activeModule}
+                  key={activeModule.id}
+                  quizConfig={activeModule.quiz}
                   moduleId={activeModule.id}
+<<<<<<< HEAD
                   batchId={course?.batchId}
                   studentUser={user}
                   onAttemptRecorded={refreshScoresAndProgress}
                   onCompleted={handleAssessmentCompleted}
+=======
+                  onCompleted={handleQuizCompleted}
+>>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
                 />
               )}
 
@@ -336,14 +278,16 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
               {activeModule?.contentType === "ASSIGNMENT" && (
                 <AssignmentSubmissionPlayer
                   assignmentConfig={activeModule.quiz || activeModule}
-                  courseId={courseId}
+                  key={activeModule.id}
                   moduleId={activeModule.id}
                   studentUser={user}
-                  onCompleted={handleAssessmentCompleted}
+                  onCompleted={handleQuizCompleted}
                 />
               )}
             </CardContent>
           </Card>
+
+          <LiveClasses key={`${tenantId}/${courseId}`} courseId={courseId} tenantId={tenantId} />
         </div>
 
         {/* RIGHT COLUMN: MODULE NAVIGATION SIDEBAR */}
@@ -394,6 +338,8 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
               })}
             </CardContent>
           </Card>
+
+          <LiveClasses key={`${tenantId}/${courseId}`} courseId={courseId} tenantId={tenantId} />
         </div>
       </div>
     </div>

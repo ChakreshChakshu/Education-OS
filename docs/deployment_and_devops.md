@@ -62,6 +62,29 @@ Prometheus scrapes metrics continuously from API, Worker, PostgreSQL, and Nginx.
 
 ---
 
+# Private media rollout
+
+Apply migrations with `pnpm --filter @eos/api migrate` against the intended staging database before starting the updated API and worker. The migrations add assignment submissions and worker leases. Duplicate progress rows are copied to `student_progress_archive` before enforcing uniqueness.
+
+1. Set the web deployment’s `API_ORIGIN` to the Fastify origin. Set `R2_PRIVATE_BUCKET_NAME` for the API and worker and configure their bucket-scoped credentials. Set the shared HTTPS `APP_URL` for activation and recovery emails.
+2. Disable the private bucket’s public development URL and custom domains. Exclude protected media responses from CDN caching. Keep service account access to the legacy bucket while the API still serves existing objects. [Cloudflare public bucket controls](https://developers.cloudflare.com/r2/buckets/public-buckets/)
+3. Inventory existing objects and media records. Import unregistered files and verify course ownership before updating references or closing legacy public origins. After the new paths work, retire the legacy public endpoints and invalidate cached URLs.
+4. In staging, verify source uploads, media confirmation, HLS transcoding and playback, assignment uploads and downloads, and access checks with users from two workspaces. Verify email delivery and confirm that authorized course thumbnails still load.
+
+For a reverse proxy, set the request body limit for PDF submission routes to at least 50 MiB and the limit for the legacy base64 media upload route to 100 MiB. Leave other API routes at their smaller request limit. Presigned R2 clients must use the required headers returned by the API, including the declared content type. [Cloudflare presigned upload guidance](https://developers.cloudflare.com/r2/api/s3/presigned-urls/)
+
+---
+
+# Google Calendar for Live Classes
+
+Enable the Google Calendar API and Google Meet REST API in the EducationOS Google Cloud project. Create a Web application OAuth client and register the exact web redirect URI, such as `https://educationos.example/google-calendar/callback` or `http://localhost:3000/google-calendar/callback` for local development. Configure the Google consent screen and add pilot instructors as test users when using an external app in testing. [Google OAuth configuration](https://developers.google.com/workspace/guides/configure-oauth-consent)
+
+Set `GOOGLE_CALENDAR_CLIENT_ID`, `GOOGLE_CALENDAR_CLIENT_SECRET`, `GOOGLE_CALENDAR_REDIRECT_URI`, and `GOOGLE_CALENDAR_TOKEN_KEY` on the API. Generate the token key from 32 random bytes and store it as 64 hex characters. Use the same secret key across API instances and deployments so saved connections can be read. Run the versioned database migrations before enabling the integration.
+
+From **Curriculum Builder → Live Classes**, an institute admin enables Google Calendar. Each instructor then connects their own Google Workspace account from the configured web origin. EducationOS invites active batch members using their account email at scheduling time. Instructors can update the guest list in Calendar when the batch roster changes. Meet's Restricted mode requires uninvited callers to request admission. [Google Meet access controls](https://support.google.com/meet/answer/9302870)
+
+---
+
 # Reverse Proxy Configuration (Nginx)
 
 Nginx handles edge concerns, leaving Fastify to process pure application logic:

@@ -1,5 +1,7 @@
 "use client";
 
+import { safeAssetUrl } from "@/lib/safe-asset-url";
+
 import React, { useState, useEffect } from "react";
 import { Buildings, GraduationCap, ShieldCheck } from "@phosphor-icons/react";
 
@@ -28,11 +30,12 @@ export function TenantLogo({
   const [imgError, setImgError] = useState(false);
 
   // Resolve logo URL across any nested structure
-  const rawLogo = 
+  const rawLogo = safeAssetUrl(
     tenant?.logoUrl || 
     tenant?.settings?.branding?.logoUrl || 
     tenant?.settings?.logoUrl || 
-    "";
+    ""
+  );
 
   const name = tenant?.name || "Institution";
   const initials = getInitials(name);

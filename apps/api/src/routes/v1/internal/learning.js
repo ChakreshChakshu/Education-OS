@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 const { randomUUID } = require('crypto');
 const { authorize } = require('../../../middleware/authorize');
 const {
@@ -9,6 +10,12 @@ const {
 const { learningDomain } = require('../../../bootstrap/domain-bridge');
 const { QuizSubmission, Score } = learningDomain.domain;
 const { ScoringService } = learningDomain.application;
+=======
+const { isDevAuthBypassEnabled, isUuid } = require('../../../middleware/tenantScope');
+const { authorize } = require('../../../middleware/authorize');
+const assignmentRoutes = require('./assignments');
+const { requireActiveEnrollment } = require('../courseEnrollment');
+>>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
 
 const DEV_BYPASS_STUDENT_ID = '018f92ab-1234-7890-a1b2-c3d4e5f6a7b8';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -32,30 +39,28 @@ function resolveStudentUserId(request, ...devHints) {
   return tokenUserId || request.headers['x-user-id'] || DEV_BYPASS_STUDENT_ID;
 }
 
-async function assertCourseInTenant(request, reply, container, courseId) {
-  if (isDevAuthBypassEnabled() || !request.tenantId || !courseId) {
-    return true;
+async function getCourseEnrollment(request, reply, container, studentUserId, courseId) {
+  if (isDevAuthBypassEnabled()) {
+    return requireActiveEnrollment(request, reply, container, studentUserId, courseId);
   }
-  const courseRepo = container.resolve('CourseRepository');
-  const course = await courseRepo.findById(courseId);
-  if (!course || course.tenantId !== request.tenantId) {
+  const course = isUuid(courseId) && await container.resolve('CourseRepository').findById(courseId);
+  if (!request.tenantId || !course || course.tenantId !== request.tenantId) {
     reply.status(404).send({ success: false, error: 'Resource not found' });
-    return false;
+    return null;
   }
-  return true;
+  return requireActiveEnrollment(request, reply, container, studentUserId, courseId);
 }
 
-async function assertLessonInTenant(request, reply, container, lessonModuleId) {
-  if (isDevAuthBypassEnabled() || !request.tenantId || !lessonModuleId) {
-    return true;
+async function getLessonEnrollment(request, reply, container, studentUserId, lessonModuleId) {
+  if (isDevAuthBypassEnabled()) {
+    return requireActiveEnrollment(request, reply, container, studentUserId);
   }
-  const moduleRepo = container.resolve('LessonModuleRepository');
-  const lessonModule = await moduleRepo.findById(lessonModuleId);
-  if (!lessonModule) {
+  const lesson = isUuid(lessonModuleId) && await container.resolve('LessonModuleRepository').findById(lessonModuleId);
+  if (!lesson) {
     reply.status(404).send({ success: false, error: 'Resource not found' });
-    return false;
+    return null;
   }
-  return assertCourseInTenant(request, reply, container, lessonModule.courseId);
+  return getCourseEnrollment(request, reply, container, studentUserId, lesson.courseId);
 }
 
 async function ensureQuizGradeItem(container, course, lessonModule) {
@@ -99,9 +104,16 @@ async function applyCompletionRuleIfMet(container, { gradeItem, studentUserId, b
 
 async function learningRoutes(fastify, options) {
   const container = options.container;
+  await fastify.register(assignmentRoutes, { prefix: '/assignments', container });
 
   fastify.post(
     '/lessons/complete',
+    {
+      preHandler: authorize('lesson.read'),
+      schema: { body: { type: 'object', required: ['lessonModuleId'], properties: {
+        lessonModuleId: { type: 'string', format: 'uuid' }
+      } } }
+    },
     async (request, reply) => {
       const studentUserId = resolveStudentUserId(request, request.body?.studentUserId);
       if (!studentUserId) {
@@ -113,14 +125,13 @@ async function learningRoutes(fastify, options) {
         return reply.status(400).send({ success: false, error: 'lessonModuleId is required' });
       }
 
-      if (!(await assertLessonInTenant(request, reply, container, lessonModuleId))) {
-        return;
-      }
+      const enrollment = await getLessonEnrollment(request, reply, container, studentUserId, lessonModuleId);
+      if (!enrollment) return;
 
       const useCase = container.resolve('MarkLessonCompleteUseCase');
       const result = await useCase.execute({
         studentUserId,
-        batchId: request.body?.batchId,
+        batchId: enrollment.batchId,
         lessonModuleId
       });
 
@@ -138,67 +149,85 @@ async function learningRoutes(fastify, options) {
     }
   );
 
+  fastify.post('/quizzes/start', {
+    preHandler: authorize('assessment.submit'),
+    schema: {
+      body: {
+        type: 'object',
+        required: ['lessonModuleId'],
+        properties: { lessonModuleId: { type: 'string', format: 'uuid' } }
+      }
+    }
+  }, async (request, reply) => {
+    const studentUserId = resolveStudentUserId(request);
+    if (!studentUserId) return reply.code(401).send({ success: false, error: 'Unauthorized' });
+    const { lessonModuleId } = request.body;
+    if (!(await getLessonEnrollment(request, reply, container, studentUserId, lessonModuleId))) return;
+
+    const result = await container.resolve('SubmitQuizUseCase').start({ studentUserId, lessonModuleId });
+    if (result.isFailure) return reply.code(400).send({ success: false, error: result.error });
+    return reply.send({ success: true, data: result.getValue() });
+  });
+
   fastify.post(
     '/quizzes/submit',
+    {
+      preHandler: authorize('assessment.submit'),
+      schema: {
+        body: {
+          type: 'object',
+          required: ['lessonModuleId', 'attemptId', 'answers'],
+          additionalProperties: false,
+          properties: {
+            lessonModuleId: { type: 'string', format: 'uuid' },
+            attemptId: { type: 'string', format: 'uuid' },
+            answers: {
+              type: 'object',
+              additionalProperties: {
+                type: 'array',
+                items: { type: 'string', minLength: 1 },
+                uniqueItems: true
+              }
+            }
+          }
+        }
+      }
+    },
     async (request, reply) => {
-      const studentUserId = resolveStudentUserId(request, request.body?.studentUserId);
+      const studentUserId = resolveStudentUserId(request);
       if (!studentUserId) {
         return reply.status(401).send({ success: false, error: 'Unauthorized' });
       }
 
-      const { lessonModuleId, score, passingScore } = request.body || {};
-      if (!lessonModuleId || score === undefined) {
-        return reply.status(400).send({ success: false, error: 'lessonModuleId and score are required' });
-      }
+      const { lessonModuleId, attemptId, answers } = request.body;
+      const enrollment = await getLessonEnrollment(request, reply, container, studentUserId, lessonModuleId);
+      if (!enrollment) return;
 
-      if (!(await assertLessonInTenant(request, reply, container, lessonModuleId))) {
-        return;
-      }
-
-      const useCase = container.resolve('SubmitQuizUseCase');
-      const result = await useCase.execute({
+      const result = await container.resolve('SubmitQuizUseCase').execute({
         studentUserId,
         lessonModuleId,
-        score,
-        passingScore: passingScore || 70
+        attemptId,
+        answers,
+        batchId: enrollment.batchId
       });
-
       if (result.isFailure) {
-        return reply.status(400).send({
-          success: false,
-          error: result.error
-        });
+        return reply.status(400).send({ success: false, error: result.error });
       }
 
-      const submissionData = result.getValue();
-      if (submissionData.passed) {
-        try {
-          const markCompleteUseCase = container.resolve('MarkLessonCompleteUseCase');
-          await markCompleteUseCase.execute({
-            studentUserId,
-            lessonModuleId,
-            batchId: request.body?.batchId
-          });
-        } catch (e) {
-        }
-      }
-
-      return reply.status(201).send({
-        success: true,
-        data: submissionData
-      });
+      return reply.status(201).send({ success: true, data: result.getValue() });
     }
   );
 
   fastify.get(
     '/courses/:courseId/progress',
+    { preHandler: authorize('lesson.read') },
     async (request, reply) => {
       const studentUserId = resolveStudentUserId(request, request.query?.studentUserId);
       if (!studentUserId) {
         return reply.status(401).send({ success: false, error: 'Unauthorized' });
       }
 
-      if (!(await assertCourseInTenant(request, reply, container, request.params.courseId))) {
+      if (!(await getCourseEnrollment(request, reply, container, studentUserId, request.params.courseId))) {
         return;
       }
 
@@ -212,7 +241,7 @@ async function learningRoutes(fastify, options) {
 
       const courseModuleIds = new Set(courseModules.map((m) => m.id));
       const completedModules = studentProgress.filter((p) => courseModuleIds.has(p.lessonModuleId) && p.status === 'COMPLETED');
-      const completedLessonIds = completedModules.map((p) => p.lessonModuleId);
+      const completedLessonIds = [...new Set(completedModules.map((p) => p.lessonModuleId))];
       const totalModules = courseModules.length;
       const progressPercent = totalModules > 0 ? Math.round((completedLessonIds.length / totalModules) * 100) : 0;
 
@@ -233,12 +262,13 @@ async function learningRoutes(fastify, options) {
   fastify.get(
     '/lessons/:lessonId/notes',
     {
+      preHandler: authorize('lesson.read'),
       schema: {
         params: {
           type: 'object',
           required: ['lessonId'],
           properties: {
-            lessonId: { type: 'string' }
+            lessonId: { type: 'string', format: 'uuid' }
           }
         }
       }
@@ -247,6 +277,10 @@ async function learningRoutes(fastify, options) {
       const studentUserId = resolveStudentUserId(request);
       if (!studentUserId) {
         return reply.status(401).send({ success: false, error: 'Unauthorized' });
+      }
+
+      if (!(await getLessonEnrollment(request, reply, container, studentUserId, request.params.lessonId))) {
+        return;
       }
 
       const useCase = container.resolve('GetLessonNoteUseCase');
@@ -272,12 +306,13 @@ async function learningRoutes(fastify, options) {
   fastify.put(
     '/lessons/:lessonId/notes',
     {
+      preHandler: authorize('lesson.read'),
       schema: {
         params: {
           type: 'object',
           required: ['lessonId'],
           properties: {
-            lessonId: { type: 'string' }
+            lessonId: { type: 'string', format: 'uuid' }
           }
         },
         body: {
@@ -294,6 +329,10 @@ async function learningRoutes(fastify, options) {
       const studentUserId = resolveStudentUserId(request);
       if (!studentUserId) {
         return reply.status(401).send({ success: false, error: 'Unauthorized' });
+      }
+
+      if (!(await getLessonEnrollment(request, reply, container, studentUserId, request.params.lessonId))) {
+        return;
       }
 
       const useCase = container.resolve('SaveLessonNoteUseCase');
@@ -320,12 +359,13 @@ async function learningRoutes(fastify, options) {
   fastify.get(
     '/lessons/:lessonId/bookmarks',
     {
+      preHandler: authorize('lesson.read'),
       schema: {
         params: {
           type: 'object',
           required: ['lessonId'],
           properties: {
-            lessonId: { type: 'string' }
+            lessonId: { type: 'string', format: 'uuid' }
           }
         }
       }
@@ -334,6 +374,10 @@ async function learningRoutes(fastify, options) {
       const studentUserId = resolveStudentUserId(request);
       if (!studentUserId) {
         return reply.status(401).send({ success: false, error: 'Unauthorized' });
+      }
+
+      if (!(await getLessonEnrollment(request, reply, container, studentUserId, request.params.lessonId))) {
+        return;
       }
 
       const useCase = container.resolve('GetLessonBookmarksUseCase');
@@ -359,12 +403,13 @@ async function learningRoutes(fastify, options) {
   fastify.post(
     '/lessons/:lessonId/bookmarks',
     {
+      preHandler: authorize('lesson.read'),
       schema: {
         params: {
           type: 'object',
           required: ['lessonId'],
           properties: {
-            lessonId: { type: 'string' }
+            lessonId: { type: 'string', format: 'uuid' }
           }
         },
         body: {
@@ -382,6 +427,10 @@ async function learningRoutes(fastify, options) {
       const studentUserId = resolveStudentUserId(request);
       if (!studentUserId) {
         return reply.status(401).send({ success: false, error: 'Unauthorized' });
+      }
+
+      if (!(await getLessonEnrollment(request, reply, container, studentUserId, request.params.lessonId))) {
+        return;
       }
 
       const useCase = container.resolve('CreateLessonBookmarkUseCase');
@@ -410,13 +459,14 @@ async function learningRoutes(fastify, options) {
   fastify.delete(
     '/lessons/:lessonId/bookmarks/:bookmarkId',
     {
+      preHandler: authorize('lesson.read'),
       schema: {
         params: {
           type: 'object',
           required: ['lessonId', 'bookmarkId'],
           properties: {
-            lessonId: { type: 'string' },
-            bookmarkId: { type: 'string' }
+            lessonId: { type: 'string', format: 'uuid' },
+            bookmarkId: { type: 'string', format: 'uuid' }
           }
         }
       }
@@ -427,9 +477,14 @@ async function learningRoutes(fastify, options) {
         return reply.status(401).send({ success: false, error: 'Unauthorized' });
       }
 
+      if (!(await getLessonEnrollment(request, reply, container, studentUserId, request.params.lessonId))) {
+        return;
+      }
+
       const useCase = container.resolve('DeleteLessonBookmarkUseCase');
       const result = await useCase.execute({
         bookmarkId: request.params.bookmarkId,
+        lessonModuleId: request.params.lessonId,
         studentUserId
       });
 

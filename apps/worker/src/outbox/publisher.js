@@ -69,8 +69,21 @@ class OutboxPublisher {
             name: payload.studentName || payload.name || 'Student',
             courseTitle: payload.courseTitle || 'Enrolled Course',
             courseCode: payload.courseCode || '',
-            temporaryPassword: payload.temporaryPassword || null,
-            activationToken: payload.activationToken || null,
+            activationUrl: payload.activationUrl || null
+          }
+        };
+
+      case 'TeamMemberInvited':
+        return {
+          jobName: JOBS.EMAIL_SEND,
+          queueName: 'email',
+          payload: {
+            to: payload.email,
+            subject: `Team Invitation: Join ${payload.tenantName || 'EducationOS'}`,
+            template: 'team_invitation',
+            name: payload.name || 'Instructor',
+            tenantName: payload.tenantName || 'EducationOS',
+            role: payload.role || 'INSTRUCTOR',
             activationUrl: payload.activationUrl || null
           }
         };
@@ -94,6 +107,7 @@ class OutboxPublisher {
             subject: 'Reset Your EducationOS Password',
             template: 'password_reset',
             name: payload.name || 'User',
+            resetToken: payload.resetToken,
             resetUrl: payload.resetUrl
           }
         };
@@ -118,13 +132,12 @@ class OutboxPublisher {
       for (const event of pendingEvents) {
         try {
           const jobSpec = this.translateEventToJob(event);
-          await this.queue.enqueue(jobSpec.jobName, jobSpec.payload, {
-            queueName: jobSpec.queueName,
-            priority: 0
-          });
-
-          await this.outboxRepo.markDispatched(event.id);
-          console.log(`[OutboxPublisher] Dispatched outbox event '${event.eventName}' (${event.id}) -> Job '${jobSpec.jobName}'`);
+          const dispatched = await this.outboxRepo.dispatchIfPending(event.id, (client) => (
+            this.queue.enqueue(jobSpec.jobName, jobSpec.payload, { queueName: jobSpec.queueName, priority: 0, client })
+          ));
+          if (dispatched) {
+            console.log(`[OutboxPublisher] Dispatched outbox event '${event.eventName}' (${event.id}) -> Job '${jobSpec.jobName}'`);
+          }
         } catch (dispatchErr) {
           console.error(`[OutboxPublisher] Error dispatching event ${event.id}:`, dispatchErr.message);
           await this.outboxRepo.markFailed(event.id, dispatchErr.message);

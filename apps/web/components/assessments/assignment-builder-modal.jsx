@@ -21,15 +21,18 @@ import {
   Info
 } from "@phosphor-icons/react";
 
-export function AssignmentBuilderModal({
-  isOpen,
+export function AssignmentBuilderModal({ isOpen, ...props }) {
+  return isOpen ? <AssignmentBuilderForm {...props} /> : null;
+}
+
+function AssignmentBuilderForm({
   onClose,
   initialAssignment,
   onSave,
+  saving = false,
+  error,
   moduleTitle = ""
 }) {
-  if (!isOpen) return null;
-
   // Active tab: "briefing" | "rubric" | "settings"
   const [activeTab, setActiveTab] = useState("briefing");
 
@@ -54,16 +57,15 @@ export function AssignmentBuilderModal({
 
   // Deadline & Policies
   const [dueDate, setDueDate] = useState(() => {
-    if (initialAssignment?.dueDate) return initialAssignment.dueDate;
-    // Default 7 days from now
-    const d = new Date();
-    d.setDate(d.getDate() + 7);
-    return d.toISOString().slice(0, 16);
+    const configured = initialAssignment?.dueDate;
+    const date = configured ? new Date(configured) : new Date(Date.now() + 7 * 86400_000);
+    if (Number.isNaN(date.getTime())) return "";
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
   });
   const [allowLateSubmissions, setAllowLateSubmissions] = useState(
     initialAssignment?.allowLateSubmissions !== undefined ? initialAssignment.allowLateSubmissions : true
   );
-  const [maxFileSizeMB, setMaxFileSizeMB] = useState(initialAssignment?.maxFileSizeMB || 25);
+  const [maxFileSizeMB, setMaxFileSizeMB] = useState(Math.min(50, initialAssignment?.maxFileSizeMB || 25));
 
   // Rubric Criteria
   const [rubricCriteria, setRubricCriteria] = useState(() => {
@@ -93,6 +95,7 @@ export function AssignmentBuilderModal({
   });
 
   const [passingScore, setPassingScore] = useState(initialAssignment?.passingScore || 70);
+  const [localError, setLocalError] = useState("");
 
   const totalPoints = rubricCriteria.reduce((sum, c) => sum + (Number(c.maxPoints) || 0), 0);
 
@@ -110,9 +113,10 @@ export function AssignmentBuilderModal({
 
   const handleRemoveCriterion = (idx) => {
     if (rubricCriteria.length <= 1) {
-      alert("An assignment must have at least one rubric criterion.");
+      setLocalError("An assignment must have at least one rubric criterion.");
       return;
     }
+    setLocalError("");
     setRubricCriteria(rubricCriteria.filter((_, i) => i !== idx));
   };
 
@@ -128,16 +132,17 @@ export function AssignmentBuilderModal({
   const handleSave = (e) => {
     e.preventDefault();
     if (!title.trim()) {
-      alert("Please provide an assignment title.");
+      setLocalError("Please provide an assignment title.");
       return;
     }
+    setLocalError("");
 
     const payload = {
       title,
       instructions,
       templatePdfUrl,
       templateFileName,
-      dueDate,
+      dueDate: dueDate ? new Date(dueDate).toISOString() : null,
       allowLateSubmissions,
       maxFileSizeMB: Number(maxFileSizeMB) || 25,
       rubricCriteria,
@@ -147,7 +152,7 @@ export function AssignmentBuilderModal({
       contentUrl: templatePdfUrl
     };
 
-    onSave(payload);
+    if (!saving) onSave(payload);
   };
 
   return (
@@ -177,6 +182,7 @@ export function AssignmentBuilderModal({
             <X size={20} />
           </button>
         </CardHeader>
+        {(localError || error) && <p role="alert" className="px-6 pt-4 text-sm text-destructive">{localError || error}</p>}
 
         {/* Tab Switcher */}
         <div className="flex border-b border-border bg-muted/20 px-5 text-sm font-bold gap-6 shrink-0">
@@ -338,7 +344,7 @@ export function AssignmentBuilderModal({
                           <Input
                             type="number"
                             min="1"
-                            max="100"
+                            max="50"
                             className="h-9 w-20 text-center font-mono font-bold text-xs"
                             value={crit.maxPoints}
                             onChange={(e) => handleUpdateCriterion(idx, "maxPoints", e.target.value)}
@@ -398,7 +404,7 @@ export function AssignmentBuilderModal({
                   <Input
                     type="number"
                     min="1"
-                    max="100"
+                    max="50"
                     className="h-10 text-base font-bold font-mono"
                     value={passingScore}
                     onChange={(e) => setPassingScore(parseInt(e.target.value) || 70)}
@@ -418,14 +424,14 @@ export function AssignmentBuilderModal({
                     <div className="space-y-0.5">
                       <p className="text-sm font-bold text-foreground">Maximum PDF File Size</p>
                       <p className="text-xs text-muted-foreground">
-                        Enforces client-side validation against oversized file abuse.
+                        Enforces the upload size limit for this assignment.
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <Input
                         type="number"
                         min="1"
-                        max="100"
+                        max="50"
                         className="h-9 w-20 text-center font-bold font-mono text-xs"
                         value={maxFileSizeMB}
                         onChange={(e) => setMaxFileSizeMB(parseInt(e.target.value) || 25)}
@@ -467,6 +473,7 @@ export function AssignmentBuilderModal({
               type="button"
               size="md"
               className="font-bold bg-primary text-primary-foreground cursor-pointer shadow-xs"
+              disabled={saving}
               onClick={handleSave}
             >
               Save Assignment

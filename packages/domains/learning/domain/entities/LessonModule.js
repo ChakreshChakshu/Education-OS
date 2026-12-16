@@ -10,7 +10,8 @@ class LessonModule extends AggregateRoot {
       contentType: props.contentType || 'VIDEO',
       contentUrl: props.contentUrl || '',
       hlsUrl: props.hlsUrl || null,
-      quiz: props.quiz || null,
+      isPreview: props.isPreview === true,
+      quiz: props.quiz ?? null,
       order: props.order || 1,
       status: props.status || 'PUBLISHED',
       createdAt: props.createdAt || new Date(),
@@ -32,10 +33,6 @@ class LessonModule extends AggregateRoot {
 
   get contentUrl() {
     return this.props.contentUrl;
-  }
-
-  get hlsUrl() {
-    return this.props.hlsUrl;
   }
 
   get quiz() {
@@ -65,7 +62,8 @@ class LessonModule extends AggregateRoot {
         contentType: props.contentType || 'VIDEO',
         contentUrl: props.contentUrl || '',
         hlsUrl: props.hlsUrl || null,
-        quiz: props.quiz || null,
+        isPreview: props.isPreview === true,
+        quiz: props.quiz ?? null,
         order: props.order || 1,
         status: props.status || 'PUBLISHED',
         createdAt: props.createdAt || new Date(),

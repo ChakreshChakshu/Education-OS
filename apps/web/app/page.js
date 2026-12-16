@@ -10,7 +10,6 @@ import CoreArchitectureMarquee from "@/components/core-architecture-marquee";
 import ComparisonSection from "@/components/comparison-section";
 import RapidOnboardingTimeline from "@/components/rapid-onboarding-timeline";
 import InteractiveSpotlightBento from "@/components/interactive-spotlight-bento";
-import Pricing5Demo from "@/components/ui/pricing-5";
 import SiteFooter from "@/components/site-footer";
 import {
   GraduationCap,
@@ -65,7 +64,6 @@ export default function Home() {
               <a href="#overview" className="hover:text-foreground transition-colors">Overview</a>
               <a href="#features" className="hover:text-foreground transition-colors">Pillars</a>
               <a href="#architecture" className="hover:text-foreground transition-colors">Architecture</a>
-              <a href="#pricing" className="hover:text-foreground transition-colors">Pricing</a>
               <a href="#setup" className="hover:text-foreground transition-colors">Setup</a>
             </nav>
           </div>
@@ -76,9 +74,9 @@ export default function Home() {
                 Sign In
               </Button>
             </Link>
-            <Link href="/dashboard">
+            <Link href="/courses">
               <Button size="sm" className="text-xs sm:text-sm font-bold gap-1.5 cursor-pointer shadow-xs">
-                <span>Live Campus Demo</span>
+                <span>Course Catalog</span>
                 <ArrowRight size={14} weight="bold" />
               </Button>
             </Link>
@@ -104,11 +102,6 @@ export default function Home() {
                 <span>Browse Course Catalog</span>
                 <ArrowRight size={16} weight="bold" />
               </Button> 
-            </Link>
-            <Link href="/dashboard" className="w-full sm:w-auto">
-              <Button variant="outline" size="lg" className="w-full sm:w-auto text-sm sm:text-base font-bold px-7 h-12 rounded-xl bg-card/80 backdrop-blur-sm border-border hover:bg-muted transition-all cursor-pointer">
-                Live Campus Demo
-              </Button>
             </Link>
             <Link href="/register" className="w-full sm:w-auto">
               <SpecularButton
@@ -167,11 +160,6 @@ export default function Home() {
         {/* Section 4: Rapid Onboarding Delivery Framework */}
         <RapidOnboardingTimeline />
 
-        {/* Section 5: Pricing Plans */}
-        <section id="pricing" className="border-t border-border overflow-hidden">
-          <Pricing5Demo />
-        </section>
-
         {/* Section 6: High-Impact Callout */}
         <section className="py-20 border-t border-border bg-gradient-to-b from-card to-background">
           <div className="max-w-4xl mx-auto px-6 text-center space-y-6">
@@ -179,12 +167,12 @@ export default function Home() {
               Ready to modernize your university network?
             </h2>
             <p className="text-sm sm:text-base text-muted-foreground max-w-xl mx-auto leading-relaxed">
-              Test the platform directly with our interactive demo campus, or register your institution to begin setting up your autonomous branches.
+              Browse published courses or register your institution to set up a workspace.
             </p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5 pt-2">
-              <Link href="/dashboard" className="w-full sm:w-auto">
+              <Link href="/courses" className="w-full sm:w-auto">
                 <Button size="lg" className="w-full sm:w-auto font-bold px-8 h-12 rounded-xl gap-2 shadow-lg shadow-primary/25 cursor-pointer">
-                  <span>Explore Demo Campus</span>
+                  <span>Browse Courses</span>
                   <ArrowRight size={18} weight="bold" />
                 </Button>
               </Link>
