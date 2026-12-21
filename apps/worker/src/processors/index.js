@@ -31,23 +31,34 @@ function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (character) => entities[character]);
 }
 
-async function uploadDirectoryToR2(r2Provider, localDir, r2Prefix) {
-  const entries = fs.readdirSync(localDir, { withFileTypes: true });
-  for (const entry of entries) {
+function collectFilesForUpload(localDir, r2Prefix) {
+  const files = [];
+  for (const entry of fs.readdirSync(localDir, { withFileTypes: true })) {
     const fullPath = path.join(localDir, entry.name);
     const targetKey = `${r2Prefix}/${entry.name}`;
     if (entry.isDirectory()) {
-      await uploadDirectoryToR2(r2Provider, fullPath, targetKey);
+      files.push(...collectFilesForUpload(fullPath, targetKey));
     } else {
       let mime = 'application/octet-stream';
       if (entry.name.endsWith('.m3u8')) mime = 'application/vnd.apple.mpegurl';
       else if (entry.name.endsWith('.ts')) mime = 'video/mp2t';
       else if (entry.name.endsWith('.jpg') || entry.name.endsWith('.jpeg')) mime = 'image/jpeg';
       else if (entry.name.endsWith('.mp4')) mime = 'video/mp4';
-
-      const buffer = fs.readFileSync(fullPath);
-      await r2Provider.upload(targetKey, buffer, mime);
+      files.push({ fullPath, targetKey, mime });
     }
+  }
+  return files;
+}
+
+async function uploadDirectoryToR2(r2Provider, localDir, r2Prefix, concurrency = 12) {
+  const files = collectFilesForUpload(localDir, r2Prefix);
+  for (let i = 0; i < files.length; i += concurrency) {
+    const batch = files.slice(i, i + concurrency);
+    await Promise.all(
+      batch.map(({ fullPath, targetKey, mime }) =>
+        r2Provider.upload(targetKey, fs.readFileSync(fullPath), mime)
+      )
+    );
   }
 }
 
@@ -132,21 +143,18 @@ const PROCESSORS = {
       // 5. Execute Multi-bitrate HLS Transcoding via FFmpeg
       console.log(`[video.transcode] Starting FFmpeg HLS encoding into: ${hlsOutputDir}`);
       const transcodeResult = await transcoder.transcodeHLS(inputPath, hlsOutputDir, {
-        segmentDuration: 4
+        segmentDuration: 10,
+        skipUpscale: true
       });
 
       const manifestUrl = `/uploads/hls/${mediaAssetId}/master.m3u8`;
       if (privateStorage) {
         await uploadDirectoryToR2(privateStorage, hlsOutputDir, `private/hls/${mediaAssetId}`);
-      }
-
-      // Mirror to API local uploads folder as local fallback
-      try {
+      } else {
+        // Mirror to API local uploads folder only when R2 is not configured
         const apiUploadsDir = path.resolve(__dirname, '../../../api/uploads/hls', mediaAssetId);
         if (!fs.existsSync(apiUploadsDir)) fs.mkdirSync(apiUploadsDir, { recursive: true });
         fs.cpSync(hlsOutputDir, apiUploadsDir, { recursive: true });
-      } catch (mirrorErr) {
-        if (!privateStorage) throw mirrorErr;
       }
 
       // Match direct uploads by their recorded URL. Explicit module links still require an owned course.

@@ -105,6 +105,9 @@ class ApiClient {
         body: JSON.stringify(payload)
       });
       const data = await res.json();
+      if (res.status >= 400 && res.status < 500) {
+        return { success: false, error: data.error || 'Registration failed' };
+      }
       if (!res.ok) throw new Error(data.error || 'Registration failed');
       return data;
     } catch (err) {
@@ -121,6 +124,9 @@ class ApiClient {
         body: JSON.stringify(payload)
       });
       const data = await res.json();
+      if (res.status >= 400 && res.status < 500) {
+        return { success: false, error: data.error || 'Login failed' };
+      }
       if (!res.ok) throw new Error(data.error || 'Login failed');
       return data;
     } catch (err) {
@@ -320,6 +326,86 @@ class ApiClient {
     }
   }
 
+  static _uploadFileToPresignedUrl(uploadUrl, file, headers = {}, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', uploadUrl);
+      for (const [key, value] of Object.entries(headers || {})) {
+        if (key.toLowerCase() !== 'content-length' && key.toLowerCase() !== 'host') {
+          xhr.setRequestHeader(key, value);
+        }
+      }
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && typeof onProgress === 'function') {
+          onProgress({
+            percent: Math.min(100, Math.round((event.loaded / event.total) * 100)),
+            loaded: event.loaded,
+            total: event.total
+          });
+        }
+      };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve();
+        } else {
+          reject(new Error(`Direct storage upload failed (${xhr.status})`));
+        }
+      };
+      xhr.onerror = () => {
+        reject(new Error('Direct storage upload failed. Verify Cloudflare R2 CORS allows PUT requests from this origin.'));
+      };
+      xhr.send(file);
+    });
+  }
+
+  static async uploadMediaPresigned({ file, mimeType, onProgress }) {
+    try {
+      const presignRes = await this._authorizedFetch(`${API_BASE_URL}/internal/media/presign`, {
+        method: 'POST',
+        body: JSON.stringify({
+          filename: file.name,
+          mimeType,
+          sizeBytes: file.size
+        })
+      });
+      const presignData = await presignRes.json().catch(() => ({}));
+      if (!presignRes.ok || !presignData.success) {
+        throw new Error(presignData.error || `Could not prepare upload (${presignRes.status})`);
+      }
+
+      const { id, uploadUrl, headers } = presignData.data;
+      await this._uploadFileToPresignedUrl(uploadUrl, file, headers, onProgress);
+
+      const confirmUpload = async () => {
+        const confirmRes = await this._authorizedFetch(`${API_BASE_URL}/internal/media/confirm`, {
+          method: 'POST',
+          body: JSON.stringify({ mediaAssetId: id })
+        });
+        const text = await confirmRes.text().catch(() => '');
+        let confirmData = {};
+        try {
+          confirmData = text ? JSON.parse(text) : {};
+        } catch {
+          confirmData = {};
+        }
+        return { confirmRes, confirmData, isJson: Boolean(confirmData && typeof confirmData === 'object' && ('success' in confirmData || 'error' in confirmData)) };
+      };
+
+      let { confirmRes, confirmData, isJson } = await confirmUpload();
+      if (!confirmRes.ok && !isJson && confirmRes.status >= 500) {
+        await new Promise((r) => setTimeout(r, 500));
+        ({ confirmRes, confirmData, isJson } = await confirmUpload());
+      }
+      if (!confirmRes.ok || !confirmData.success) {
+        throw new Error(confirmData.error || `Could not confirm upload (${confirmRes.status})`);
+      }
+      return confirmData;
+    } catch (err) {
+      console.error('API uploadMediaPresigned Error:', err.message);
+      return { success: false, error: err.message };
+    }
+  }
+
   static async uploadMediaFile({ filename, fileData, mimeType }) {
     try {
       const res = await this._authorizedFetch(`${API_BASE_URL}/internal/media/upload`, {
@@ -353,22 +439,33 @@ class ApiClient {
     }
   }
 
-  static async completeLesson({ studentUserId, lessonModuleId, batchId }) {
+  static async _learningRequest(path, { label, fallbackError, ...options } = {}) {
     try {
-      const activeUser = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('eos_user') || '{}') : {};
-      const resolvedUserId = studentUserId || activeUser.id || activeUser.userId;
-      if (!resolvedUserId) return { success: false, error: 'User not authenticated' };
-      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/lessons/complete`, {
-        method: 'POST',
-        body: JSON.stringify({ studentUserId: resolvedUserId, lessonModuleId, batchId })
-      });
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning${path}`, options);
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to complete lesson');
+      // Instructors/admins previewing a course are not enrolled as students;
+      // 403 on student learning endpoints is expected and handled by callers.
+      if (res.status === 403) {
+        return { success: false, error: data.error || fallbackError };
+      }
+      if (!res.ok) throw new Error(data.error || fallbackError);
       return data;
     } catch (err) {
-      console.error('API completeLesson Error:', err.message);
+      console.error(`API ${label} Error:`, err.message);
       return { success: false, error: err.message };
     }
+  }
+
+  static async completeLesson({ studentUserId, lessonModuleId, batchId }) {
+    const activeUser = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('eos_user') || '{}') : {};
+    const resolvedUserId = studentUserId || activeUser.id || activeUser.userId;
+    if (!resolvedUserId) return { success: false, error: 'User not authenticated' };
+    return this._learningRequest('/lessons/complete', {
+      label: 'completeLesson',
+      fallbackError: 'Failed to complete lesson',
+      method: 'POST',
+      body: JSON.stringify({ studentUserId: resolvedUserId, lessonModuleId, batchId })
+    });
   }
 
   static async getCourseProgress(courseId, studentUserId, { tenantId } = {}) {
@@ -442,31 +539,22 @@ class ApiClient {
     }
   }
 
-  static async getLessonNotes(lessonId) {
-    try {
-      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/lessons/${lessonId}/notes`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to fetch lesson notes');
-      return data;
-    } catch (err) {
-      console.error('API getLessonNotes Error:', err.message);
-      return { success: false, error: err.message };
-    }
+  static getLessonNotes(lessonId, { tenantId } = {}) {
+    return this._learningRequest(`/lessons/${lessonId}/notes`, {
+      label: 'getLessonNotes',
+      fallbackError: 'Failed to fetch lesson notes',
+      tenantId
+    });
   }
 
-  static async saveLessonNotes(lessonId, content) {
-    try {
-      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/lessons/${lessonId}/notes`, {
-        method: 'PUT',
-        body: JSON.stringify({ content })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to save lesson notes');
-      return data;
-    } catch (err) {
-      console.error('API saveLessonNotes Error:', err.message);
-      return { success: false, error: err.message };
-    }
+  static saveLessonNotes(lessonId, content, { tenantId } = {}) {
+    return this._learningRequest(`/lessons/${lessonId}/notes`, {
+      label: 'saveLessonNotes',
+      fallbackError: 'Failed to save lesson notes',
+      method: 'PUT',
+      tenantId,
+      body: JSON.stringify({ content })
+    });
   }
 
   static async getUserProfile() {
@@ -539,45 +627,31 @@ class ApiClient {
     }
   }
 
-  static async getLessonBookmarks(lessonId) {
-    try {
-      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/lessons/${lessonId}/bookmarks`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to fetch bookmarks');
-      return data;
-    } catch (err) {
-      console.error('API getLessonBookmarks Error:', err.message);
-      return { success: false, error: err.message };
-    }
+  static getLessonBookmarks(lessonId, { tenantId } = {}) {
+    return this._learningRequest(`/lessons/${lessonId}/bookmarks`, {
+      label: 'getLessonBookmarks',
+      fallbackError: 'Failed to fetch bookmarks',
+      tenantId
+    });
   }
 
-  static async createLessonBookmark(lessonId, payload) {
-    try {
-      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/lessons/${lessonId}/bookmarks`, {
-        method: 'POST',
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to create bookmark');
-      return data;
-    } catch (err) {
-      console.error('API createLessonBookmark Error:', err.message);
-      return { success: false, error: err.message };
-    }
+  static createLessonBookmark(lessonId, payload, { tenantId } = {}) {
+    return this._learningRequest(`/lessons/${lessonId}/bookmarks`, {
+      label: 'createLessonBookmark',
+      fallbackError: 'Failed to create bookmark',
+      method: 'POST',
+      tenantId,
+      body: JSON.stringify(payload)
+    });
   }
 
-  static async deleteLessonBookmark(lessonId, bookmarkId) {
-    try {
-      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/lessons/${lessonId}/bookmarks/${bookmarkId}`, {
-        method: 'DELETE'
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to delete bookmark');
-      return data;
-    } catch (err) {
-      console.error('API deleteLessonBookmark Error:', err.message);
-      return { success: false, error: err.message };
-    }
+  static deleteLessonBookmark(lessonId, bookmarkId, { tenantId } = {}) {
+    return this._learningRequest(`/lessons/${lessonId}/bookmarks/${bookmarkId}`, {
+      label: 'deleteLessonBookmark',
+      fallbackError: 'Failed to delete bookmark',
+      method: 'DELETE',
+      tenantId
+    });
   }
 
   static async getEnrollments(filters = {}) {

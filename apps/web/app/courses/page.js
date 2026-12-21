@@ -67,7 +67,7 @@ const DOMAIN_CATEGORIES = [
 
 function CoursesCatalogContent() {
   const searchParams = useSearchParams();
-  const { user } = useAuth();
+  const { user, tenants, loading: authLoading } = useAuth();
 
   const [courses, setCourses] = useState([]);
   const [institutions, setInstitutions] = useState([]);
@@ -107,31 +107,38 @@ function CoursesCatalogContent() {
   }, []);
 
   useEffect(() => {
+    if (authLoading) return;
+    let active = true;
     async function checkUserEnrollments() {
-      if (!user?.id && !user?.userId) {
-        setEnrolledMap({});
+      const studentId = user?.id || user?.userId;
+      if (!studentId || !tenants.length) {
+        if (active) setEnrolledMap({});
         return;
       }
       const map = {};
       try {
-        const studentId = user.id || user.userId;
-        const res = await ApiClient.getEnrollments({ studentUserId: studentId, status: "ACTIVE" });
-        if (res?.success && Array.isArray(res.data)) {
-          res.data.forEach((enr) => {
-            map[enr.courseId] = {
-              isEnrolled: true,
-              progressPercent: enr.progressPercentage || 0,
-              enrollmentId: enr.id,
-            };
-          });
+        const responses = await Promise.all(
+          tenants.map((t) => ApiClient.getEnrollments({ studentUserId: studentId, tenantId: t.id, status: "ACTIVE" }))
+        );
+        for (const res of responses) {
+          if (res?.success && Array.isArray(res.data)) {
+            res.data.forEach((enr) => {
+              map[enr.courseId] = {
+                isEnrolled: true,
+                progressPercent: enr.progressPercentage || 0,
+                enrollmentId: enr.id,
+              };
+            });
+          }
         }
       } catch (e) {
         console.error("Failed to load user enrollments:", e);
       }
-      setEnrolledMap(map);
+      if (active) setEnrolledMap(map);
     }
     checkUserEnrollments();
-  }, [user]);
+    return () => { active = false; };
+  }, [user, tenants, authLoading]);
 
   useEffect(() => {
     const instParam = searchParams.get("institution");

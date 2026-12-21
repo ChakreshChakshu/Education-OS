@@ -115,7 +115,7 @@ test('Video transcoding processor verifies asset ownership and updates only matc
   assert.equal(result.success, true);
   assert.equal(result.mediaAssetId, mediaAssetId);
   assert.match(result.manifestUrl, /master\.m3u8$/);
-  assert.deepEqual(result.variants, ['360p', '720p', '1080p']);
+  assert.deepEqual(result.variants, ['360p', '720p']);
   assert.equal(changes.length, 1);
   assert.deepEqual(changes[0].params, [result.manifestUrl, mediaAssetId, tenantId, null]);
   assert.match(changes[0].sql, /course.tenant_id = asset.tenant_id/);
