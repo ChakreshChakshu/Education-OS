@@ -141,7 +141,7 @@ async function mediaRoutes(fastify, options) {
             tenantId: { type: 'string' },
             filename: { type: 'string', minLength: 1, maxLength: 200 },
             mimeType: { type: 'string', minLength: 3 },
-            sizeBytes: { type: 'integer', minimum: 1, maximum: 500 * 1024 * 1024 }
+            sizeBytes: { type: 'integer', minimum: 1, maximum: 1024 * 1024 * 1024 }
           }
         }
       }
@@ -203,9 +203,14 @@ async function mediaRoutes(fastify, options) {
     });
     if (result.isFailure) return reply.code(400).send({ success: false, error: result.error });
 
+    const media = result.getValue();
     return reply.status(200).send({
       success: true,
-      data: result.getValue()
+      data: {
+        ...media,
+        url: media.storageKey ? uploadUrl(media.storageKey) : null,
+        hlsUrl: media.status === 'ENCODING' ? hlsUrl(media.id) : null
+      }
     });
   });
 

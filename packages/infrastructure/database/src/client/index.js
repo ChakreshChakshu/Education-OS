@@ -50,6 +50,9 @@ class DatabaseClient {
     if (drizzleNeon && neonPool && connStr.includes('neon.tech')) {
       try {
         this.pool = new neonPool({ connectionString: connStr });
+        this.pool.on?.('error', (err) => {
+          console.error('[DatabaseClient] Idle pool client error:', err.message);
+        });
         this.db = drizzleNeon(this.pool);
         this.connected = true;
         console.log('[DatabaseClient] Connected to Neon PostgreSQL Cloud (Serverless Driver)');
@@ -65,6 +68,9 @@ class DatabaseClient {
         connectionString: connStr,
         ssl: { rejectUnauthorized: true },
         max: (this.config && this.config.maxConnections) || 10
+      });
+      this.pool.on('error', (err) => {
+        console.error('[DatabaseClient] Idle pool client error:', err.message);
       });
 
       if (drizzleNodePg) {
@@ -100,6 +106,10 @@ class DatabaseClient {
     if (current) return work(current);
     if (!this.connected) await this.connect();
     const client = await this.pool.connect();
+    const onClientError = (err) => {
+      console.error('[DatabaseClient] Transaction client error:', err.message);
+    };
+    client.on?.('error', onClientError);
     let rollbackError;
     try {
       await client.query('BEGIN');
@@ -114,6 +124,7 @@ class DatabaseClient {
       }
       throw error;
     } finally {
+      client.off?.('error', onClientError);
       client.release(rollbackError);
     }
   }

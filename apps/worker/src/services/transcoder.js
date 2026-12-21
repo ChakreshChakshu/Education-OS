@@ -84,13 +84,24 @@ class VideoTranscoder {
       fs.mkdirSync(outputDir, { recursive: true });
     }
 
-    const profiles = [
+    const allProfiles = [
       { name: '360p', width: 640, height: 360, videoBitrate: '800k', audioBitrate: '96k', bandwidth: 896000 },
       { name: '720p', width: 1280, height: 720, videoBitrate: '2500k', audioBitrate: '128k', bandwidth: 2628000 },
       { name: '1080p', width: 1920, height: 1080, videoBitrate: '4500k', audioBitrate: '192k', bandwidth: 4692000 }
     ];
 
-    const segmentDuration = options.segmentDuration || 4;
+    let profiles = allProfiles;
+    if (options.skipUpscale) {
+      const info = await this.probe(inputPath);
+      const sourceLongEdge = Math.max(info.width, info.height);
+      const sourceShortEdge = Math.min(info.width, info.height);
+      const fitted = allProfiles.filter(
+        (p) => p.width <= sourceLongEdge && p.height <= sourceShortEdge
+      );
+      profiles = fitted.length > 0 ? fitted : [allProfiles[0]];
+    }
+
+    const segmentDuration = options.segmentDuration || 10;
     const generatedVariants = [];
 
     // 1. Transcode each resolution profile

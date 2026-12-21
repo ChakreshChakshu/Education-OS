@@ -52,7 +52,7 @@ export default function TenantCourseWebsitePage({ params }) {
   const tenantSlug = resolvedParams.slug;
   const searchInputRef = useRef(null);
 
-  const { user } = useAuth();
+  const { user, tenants, loading: authLoading } = useAuth();
 
   const [tenant, setTenant] = useState(null);
   const [courses, setCourses] = useState([]);
@@ -126,16 +126,17 @@ export default function TenantCourseWebsitePage({ params }) {
   }, [tenantSlug]);
 
   useEffect(() => {
+    if (authLoading) return;
     const studentUserId = user?.id || user?.userId;
     setEnrolledMap({});
-    if (!studentUserId || !tenant?.id) return;
+    if (!studentUserId || !tenant?.id || !tenants.some((t) => t.id === tenant.id)) return;
     let current = true;
     ApiClient.getEnrollments({ studentUserId, tenantId: tenant.id, status: "ACTIVE" }).then((response) => {
       if (!current || !response.success) return;
       setEnrolledMap(Object.fromEntries(response.data.map((entry) => [entry.courseId, { isEnrolled: true }])));
     });
     return () => { current = false; };
-  }, [tenant?.id, user]);
+  }, [tenant?.id, user, tenants, authLoading]);
 
   const levelCounts = useMemo(() => {
     const counts = { ALL: courses.length, BEGINNER: 0, INTERMEDIATE: 0, ADVANCED: 0 };
