@@ -388,14 +388,21 @@ class ApiClient {
         } catch {
           confirmData = {};
         }
-        return { confirmRes, confirmData, isJson: Boolean(confirmData && typeof confirmData === 'object' && ('success' in confirmData || 'error' in confirmData)) };
+        return {
+          confirmRes,
+          confirmData,
+          rawText: text,
+          isJson: Boolean(confirmData && typeof confirmData === 'object' && ('success' in confirmData || 'error' in confirmData))
+        };
       };
 
-      let { confirmRes, confirmData, isJson } = await confirmUpload();
-      if (!confirmRes.ok && !isJson && confirmRes.status >= 500) {
-        await new Promise((r) => setTimeout(r, 500));
-        ({ confirmRes, confirmData, isJson } = await confirmUpload());
+      const retryDelays = [1000, 2000, 3000];
+      let attemptResult = await confirmUpload();
+      for (let i = 0; i < retryDelays.length && !attemptResult.confirmRes.ok && !attemptResult.isJson && attemptResult.confirmRes.status >= 500; i++) {
+        await new Promise((r) => setTimeout(r, retryDelays[i]));
+        attemptResult = await confirmUpload();
       }
+      const { confirmRes, confirmData } = attemptResult;
       if (!confirmRes.ok || !confirmData.success) {
         throw new Error(confirmData.error || `Could not confirm upload (${confirmRes.status})`);
       }

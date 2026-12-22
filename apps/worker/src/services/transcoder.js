@@ -8,6 +8,104 @@ class VideoTranscoder {
     this.ffprobePath = options.ffprobePath || 'ffprobe';
   }
 
+  async _removeFileWithRetry(filePath) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        fs.unlinkSync(filePath);
+        return;
+      } catch (err) {
+        if (err.code === 'ENOENT') return;
+        if ((err.code === 'EBUSY' || err.code === 'EPERM') && attempt < 2) {
+          await new Promise((r) => setTimeout(r, 100));
+          continue;
+        }
+        throw err;
+      }
+    }
+  }
+
+  _listCompletedSegments(variantDir, playlistPath, includeLast = false) {
+    if (!fs.existsSync(variantDir)) return [];
+    const entries = fs.readdirSync(variantDir)
+      .filter((name) => name.endsWith('.ts'))
+      .sort((a, b) => {
+        const na = parseInt(a.match(/(\d+)/)?.[1] || '0', 10);
+        const nb = parseInt(b.match(/(\d+)/)?.[1] || '0', 10);
+        return na - nb;
+      });
+
+    if (includeLast) return entries;
+
+    const listed = new Set();
+    try {
+      if (fs.existsSync(playlistPath)) {
+        const lines = fs.readFileSync(playlistPath, 'utf-8').split(/\r?\n/);
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (trimmed.endsWith('.ts')) listed.add(trimmed);
+        }
+      }
+    } catch {
+      // Playlist may be mid-update; fall back to segment ordering below
+    }
+
+    return entries.filter((name, idx) => idx < entries.length - 1 || listed.has(name));
+  }
+
+  async _encodeSinglePassWithStreaming(args, outputDir, profiles, enqueueFile) {
+    if (!enqueueFile) {
+      await this._exec(this.ffmpegPath, args);
+      return;
+    }
+
+    const queued = new Map(profiles.map((p) => [p.name, new Set()]));
+    const scanCompleted = (includeLast = false) => {
+      for (const profile of profiles) {
+        const variantDir = path.join(outputDir, profile.name);
+        const playlistPath = path.join(variantDir, 'index.m3u8');
+        const seen = queued.get(profile.name);
+        for (const name of this._listCompletedSegments(variantDir, playlistPath, includeLast)) {
+          if (seen.has(name)) continue;
+          seen.add(name);
+          enqueueFile(path.join(variantDir, name), `${profile.name}/${name}`);
+        }
+      }
+    };
+
+    await new Promise((resolve, reject) => {
+      const child = spawn(this.ffmpegPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+      let stderr = '';
+      child.stderr.on('data', (chunk) => {
+        if (stderr.length < 64 * 1024) stderr += chunk.toString();
+      });
+
+      const timer = setInterval(() => scanCompleted(false), 300);
+      timer.unref();
+
+      child.on('error', (err) => {
+        clearInterval(timer);
+        reject(new Error(`Command ${this.ffmpegPath} failed: ${err.message}\nStderr: ${stderr}`));
+      });
+
+      child.on('close', (code) => {
+        clearInterval(timer);
+        if (code !== 0) {
+          return reject(new Error(`Command ${this.ffmpegPath} failed with exit code ${code}\nStderr: ${stderr}`));
+        }
+        resolve();
+      });
+    });
+
+    // Flush any remaining segments and the finalized variant playlists
+    scanCompleted(true);
+    for (const profile of profiles) {
+      const playlistPath = path.join(outputDir, profile.name, 'index.m3u8');
+      if (fs.existsSync(playlistPath)) {
+        enqueueFile(playlistPath, `${profile.name}/index.m3u8`);
+      }
+    }
+  }
+
   /**
    * Helper to execute a command wrapped in a Promise
    */
@@ -53,27 +151,30 @@ class VideoTranscoder {
     try {
       const args = [
         '-v', 'error',
-        '-show_entries', 'format=duration:stream=width,height,codec_name',
+        '-show_entries', 'format=duration:stream=width,height,codec_name,codec_type',
         '-of', 'json',
         inputPath
       ];
       const { stdout } = await this._exec(this.ffprobePath, args);
       const data = JSON.parse(stdout);
-      const videoStream = (data.streams || []).find(s => s.width && s.height) || {};
+      const streams = data.streams || [];
+      const videoStream = streams.find(s => s.width && s.height) || {};
+      const hasAudio = streams.some(s => s.codec_type === 'audio');
       return {
         duration: parseFloat(data.format?.duration || 0),
         width: parseInt(videoStream.width || 1280, 10),
         height: parseInt(videoStream.height || 720),
-        codec: videoStream.codec_name || 'h264'
+        codec: videoStream.codec_name || 'h264',
+        hasAudio
       };
     } catch (err) {
       // Fallback if ffprobe isn't present: default to 720p 16:9
-      return { duration: 0, width: 1280, height: 720, codec: 'h264' };
+      return { duration: 0, width: 1280, height: 720, codec: 'h264', hasAudio: true };
     }
   }
 
   /**
-   * Transcode input MP4 into multi-bitrate HLS (360p, 720p, 1080p + master.m3u8 + poster.jpg)
+   * Transcode input MP4 into multi-bitrate HLS (480p, 720p + master.m3u8 + poster.jpg)
    */
   async transcodeHLS(inputPath, outputDir, options = {}) {
     if (!fs.existsSync(inputPath)) {
@@ -85,14 +186,13 @@ class VideoTranscoder {
     }
 
     const allProfiles = [
-      { name: '360p', width: 640, height: 360, videoBitrate: '800k', audioBitrate: '96k', bandwidth: 896000 },
-      { name: '720p', width: 1280, height: 720, videoBitrate: '2500k', audioBitrate: '128k', bandwidth: 2628000 },
-      { name: '1080p', width: 1920, height: 1080, videoBitrate: '4500k', audioBitrate: '192k', bandwidth: 4692000 }
+      { name: '480p', width: 854, height: 480, videoBitrate: '1400k', audioBitrate: '128k', bandwidth: 1528000 },
+      { name: '720p', width: 1280, height: 720, videoBitrate: '2500k', audioBitrate: '128k', bandwidth: 2628000 }
     ];
 
+    const info = await this.probe(inputPath);
     let profiles = allProfiles;
     if (options.skipUpscale) {
-      const info = await this.probe(inputPath);
       const sourceLongEdge = Math.max(info.width, info.height);
       const sourceShortEdge = Math.min(info.width, info.height);
       const fitted = allProfiles.filter(
@@ -102,39 +202,115 @@ class VideoTranscoder {
     }
 
     const segmentDuration = options.segmentDuration || 10;
-    const generatedVariants = [];
+    const onFileReady = typeof options.onFileReady === 'function' ? options.onFileReady : null;
+    const deleteUploadedFiles = options.deleteUploadedFiles === true;
+    const uploadConcurrency = Math.max(1, options.uploadConcurrency || 8);
+    const generatedVariants = [...profiles];
 
-    // 1. Transcode each resolution profile
+    let enqueueFile = null;
+    let flushUploads = async () => {};
+    if (onFileReady) {
+      const pendingTasks = [];
+      let inFlight = 0;
+      const waiting = [];
+      let firstError = null;
+
+      const runTask = async (fullPath, relativePath) => {
+        if (firstError) return;
+        if (inFlight >= uploadConcurrency) {
+          await new Promise((resolve) => waiting.push(resolve));
+        }
+        if (firstError) return;
+        inFlight++;
+        try {
+          await onFileReady(fullPath, relativePath);
+          if (deleteUploadedFiles) {
+            await this._removeFileWithRetry(fullPath);
+          }
+        } catch (err) {
+          if (!firstError) firstError = err;
+        } finally {
+          inFlight--;
+          const next = waiting.shift();
+          if (next) next();
+        }
+      };
+
+      enqueueFile = (fullPath, relativePath) => {
+        pendingTasks.push(runTask(fullPath, relativePath));
+      };
+
+      flushUploads = async () => {
+        await Promise.all(pendingTasks);
+        pendingTasks.length = 0;
+        if (firstError) throw firstError;
+      };
+    }
+
+    // 1. Transcode all selected resolution profiles in a single decode pass (streaming segments as they complete)
     for (const profile of profiles) {
       const variantDir = path.join(outputDir, profile.name);
       if (!fs.existsSync(variantDir)) fs.mkdirSync(variantDir, { recursive: true });
-
-      const playlistPath = path.join(variantDir, 'index.m3u8');
-      const segmentPattern = path.join(variantDir, 'seg-%03d.ts');
-
-      console.log(`[VideoTranscoder] Encoding variant ${profile.name} (${profile.width}x${profile.height})...`);
-
-      const args = [
-        '-y',
-        '-i', inputPath,
-        '-vf', `scale=w=${profile.width}:h=${profile.height}:force_original_aspect_ratio=decrease,pad=${profile.width}:${profile.height}:(ow-iw)/2:(oh-ih)/2`,
-        '-c:v', 'libx264',
-        '-preset', 'veryfast',
-        '-b:v', profile.videoBitrate,
-        '-maxrate', profile.videoBitrate,
-        '-bufsize', `${parseInt(profile.videoBitrate) * 2}k`,
-        '-c:a', 'aac',
-        '-b:a', profile.audioBitrate,
-        '-ar', '44100',
-        '-hls_time', String(segmentDuration),
-        '-hls_playlist_type', 'vod',
-        '-hls_segment_filename', segmentPattern,
-        playlistPath
-      ];
-
-      await this._exec(this.ffmpegPath, args);
-      generatedVariants.push(profile);
     }
+
+    const args = ['-y', '-i', inputPath];
+    if (profiles.length === 1) {
+      const p = profiles[0];
+      args.push(
+        '-vf', `scale=w=${p.width}:h=${p.height}:force_original_aspect_ratio=decrease,pad=${p.width}:${p.height}:(ow-iw)/2:(oh-ih)/2`,
+        '-map', '0:v:0'
+      );
+    } else {
+      const splitLabels = profiles.map((_, i) => `[vin${i}]`).join('');
+      const scaleChains = profiles
+        .map(
+          (p, i) =>
+            `[vin${i}]scale=w=${p.width}:h=${p.height}:force_original_aspect_ratio=decrease,pad=${p.width}:${p.height}:(ow-iw)/2:(oh-ih)/2[vout${i}]`
+        )
+        .join(';');
+      args.push('-filter_complex', `[0:v:0]split=${profiles.length}${splitLabels};${scaleChains}`);
+    }
+
+    const varStreamEntries = [];
+    for (let i = 0; i < profiles.length; i++) {
+      const p = profiles[i];
+      if (profiles.length > 1) {
+        args.push('-map', `[vout${i}]`);
+      }
+      args.push(
+        `-c:v:${i}`, 'libx264',
+        `-preset:v:${i}`, 'veryfast',
+        `-b:v:${i}`, p.videoBitrate,
+        `-maxrate:v:${i}`, p.videoBitrate,
+        `-bufsize:v:${i}`, `${parseInt(p.videoBitrate, 10) * 2}k`
+      );
+      if (info.hasAudio) {
+        args.push(
+          '-map', '0:a:0',
+          `-c:a:${i}`, 'aac',
+          `-b:a:${i}`, p.audioBitrate,
+          `-ar:a:${i}`, '44100'
+        );
+        varStreamEntries.push(`v:${i},a:${i},name:${p.name}`);
+      } else {
+        varStreamEntries.push(`v:${i},name:${p.name}`);
+      }
+    }
+
+    const segmentPattern = path.join(outputDir, '%v', 'seg-%03d.ts');
+    const playlistPattern = path.join(outputDir, '%v', 'index.m3u8');
+    args.push(
+      '-f', 'hls',
+      '-hls_time', String(segmentDuration),
+      '-hls_playlist_type', 'vod',
+      '-hls_segment_filename', segmentPattern,
+      '-var_stream_map', varStreamEntries.join(' '),
+      playlistPattern
+    );
+
+    console.log(`[VideoTranscoder] Single-pass encoding variants: ${profiles.map((p) => `${p.name} (${p.width}x${p.height})`).join(', ')}...`);
+    await this._encodeSinglePassWithStreaming(args, outputDir, profiles, enqueueFile);
+    await flushUploads();
 
     // 2. Generate master.m3u8 playlist
     const masterPlaylistPath = path.join(outputDir, 'master.m3u8');
@@ -147,6 +323,9 @@ class VideoTranscoder {
 
     fs.writeFileSync(masterPlaylistPath, masterContent, 'utf-8');
     console.log(`[VideoTranscoder] Master playlist written to ${masterPlaylistPath}`);
+    if (enqueueFile) {
+      enqueueFile(masterPlaylistPath, 'master.m3u8');
+    }
 
     // 3. Extract poster thumbnail at 1s mark
     const posterPath = path.join(outputDir, 'poster.jpg');
@@ -168,6 +347,11 @@ class VideoTranscoder {
       const fallbackArgs = ['-y', '-i', inputPath, '-vframes', '1', '-q:v', '2', posterPath];
       await this._exec(this.ffmpegPath, fallbackArgs).catch(() => {});
     }
+
+    if (enqueueFile && fs.existsSync(posterPath)) {
+      enqueueFile(posterPath, 'poster.jpg');
+    }
+    await flushUploads();
 
     return {
       masterPlaylistPath,

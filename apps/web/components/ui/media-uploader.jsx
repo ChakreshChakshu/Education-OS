@@ -85,7 +85,12 @@ export function MediaUploader({
       const result = await ApiClient.getMediaStatus(uploadedFile.mediaAssetId);
       if (!current) return;
       if (result.success && result.data.status === "READY") {
-        const ready = { ...uploadedFile, hlsUrl: result.data.hlsUrl, status: "READY" };
+        const ready = {
+          ...uploadedFile,
+          url: result.data.hlsUrl || uploadedFile.url,
+          hlsUrl: result.data.hlsUrl,
+          status: "READY"
+        };
         setUploadedFile(ready);
         setTranscodeStatus("READY");
         publishFile(ready);
