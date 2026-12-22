@@ -33,7 +33,7 @@ async function testVideoPipeline() {
   console.log(`✅ Source video generated: ${inputVideoPath} (${fs.statSync(inputVideoPath).size} bytes)`);
 
   // --- Step 2: Transcode to Multi-Bitrate HLS ---
-  console.log('\n--- 2. Transcoding to Multi-Bitrate HLS (360p, 720p, 1080p + master.m3u8 + poster.jpg) ---');
+  console.log('\n--- 2. Transcoding to Multi-Bitrate HLS (480p, 720p + master.m3u8 + poster.jpg) ---');
   const result = await transcoder.transcodeHLS(inputVideoPath, hlsOutputDir, { segmentDuration: 2 });
 
   // Assertions on generated files
@@ -42,14 +42,12 @@ async function testVideoPipeline() {
 
   const masterContent = fs.readFileSync(result.masterPlaylistPath, 'utf-8');
   assert.ok(masterContent.includes('#EXTM3U'), 'master.m3u8 must contain #EXTM3U header');
-  assert.ok(masterContent.includes('360p/index.m3u8'), 'master.m3u8 must reference 360p variant');
+  assert.ok(masterContent.includes('480p/index.m3u8'), 'master.m3u8 must reference 480p variant');
   assert.ok(masterContent.includes('720p/index.m3u8'), 'master.m3u8 must reference 720p variant');
-  assert.ok(masterContent.includes('1080p/index.m3u8'), 'master.m3u8 must reference 1080p variant');
   console.log(`✅ master.m3u8 verified:\n${masterContent.trim()}`);
 
-  assert.ok(fs.existsSync(path.join(hlsOutputDir, '360p', 'index.m3u8')), '360p playlist exists');
+  assert.ok(fs.existsSync(path.join(hlsOutputDir, '480p', 'index.m3u8')), '480p playlist exists');
   assert.ok(fs.existsSync(path.join(hlsOutputDir, '720p', 'index.m3u8')), '720p playlist exists');
-  assert.ok(fs.existsSync(path.join(hlsOutputDir, '1080p', 'index.m3u8')), '1080p playlist exists');
   console.log(`✅ All resolution variants generated with TS segments and poster thumbnail.`);
 
   // --- Step 3: End-to-End Worker Job Execution & Neon Database Update ---

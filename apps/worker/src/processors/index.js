@@ -31,35 +31,12 @@ function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (character) => entities[character]);
 }
 
-function collectFilesForUpload(localDir, r2Prefix) {
-  const files = [];
-  for (const entry of fs.readdirSync(localDir, { withFileTypes: true })) {
-    const fullPath = path.join(localDir, entry.name);
-    const targetKey = `${r2Prefix}/${entry.name}`;
-    if (entry.isDirectory()) {
-      files.push(...collectFilesForUpload(fullPath, targetKey));
-    } else {
-      let mime = 'application/octet-stream';
-      if (entry.name.endsWith('.m3u8')) mime = 'application/vnd.apple.mpegurl';
-      else if (entry.name.endsWith('.ts')) mime = 'video/mp2t';
-      else if (entry.name.endsWith('.jpg') || entry.name.endsWith('.jpeg')) mime = 'image/jpeg';
-      else if (entry.name.endsWith('.mp4')) mime = 'video/mp4';
-      files.push({ fullPath, targetKey, mime });
-    }
-  }
-  return files;
-}
-
-async function uploadDirectoryToR2(r2Provider, localDir, r2Prefix, concurrency = 12) {
-  const files = collectFilesForUpload(localDir, r2Prefix);
-  for (let i = 0; i < files.length; i += concurrency) {
-    const batch = files.slice(i, i + concurrency);
-    await Promise.all(
-      batch.map(({ fullPath, targetKey, mime }) =>
-        r2Provider.upload(targetKey, fs.readFileSync(fullPath), mime)
-      )
-    );
-  }
+function getMimeTypeForFile(filePath) {
+  if (filePath.endsWith('.m3u8')) return 'application/vnd.apple.mpegurl';
+  if (filePath.endsWith('.ts')) return 'video/mp2t';
+  if (filePath.endsWith('.jpg') || filePath.endsWith('.jpeg')) return 'image/jpeg';
+  if (filePath.endsWith('.mp4')) return 'video/mp4';
+  return 'application/octet-stream';
 }
 
 function resolveInputVideoPath(storageKey, uploadPath) {
@@ -122,10 +99,13 @@ const PROCESSORS = {
     fs.mkdirSync(scratchDir, { recursive: true });
     const tempWorkDir = fs.mkdtempSync(path.join(scratchDir, `transcode_${mediaAssetId}_`));
 
+    const sourceStorage = privateStorage
+      ? (assetRow.storage_key.startsWith('private/') ? privateStorage : new R2StorageProvider())
+      : null;
+
     try {
       let inputPath = resolveInputVideoPath(assetRow.storage_key, payload.filePath);
-      if (!inputPath && privateStorage) {
-        const sourceStorage = assetRow.storage_key.startsWith('private/') ? privateStorage : new R2StorageProvider();
+      if (!inputPath && sourceStorage) {
         const buffer = await sourceStorage.download(assetRow.storage_key);
         if (buffer?.length) {
           inputPath = path.join(tempWorkDir, `source_${path.basename(assetRow.storage_key)}`);
@@ -140,17 +120,24 @@ const PROCESSORS = {
       const hlsOutputDir = path.join(tempWorkDir, 'hls');
       if (!fs.existsSync(hlsOutputDir)) fs.mkdirSync(hlsOutputDir, { recursive: true });
 
-      // 5. Execute Multi-bitrate HLS Transcoding via FFmpeg
+      // 5. Execute Multi-bitrate HLS Transcoding via FFmpeg (streaming chunks directly to R2)
+      const r2Prefix = `private/hls/${mediaAssetId}`;
       console.log(`[video.transcode] Starting FFmpeg HLS encoding into: ${hlsOutputDir}`);
       const transcodeResult = await transcoder.transcodeHLS(inputPath, hlsOutputDir, {
         segmentDuration: 10,
-        skipUpscale: true
+        skipUpscale: true,
+        deleteUploadedFiles: Boolean(privateStorage),
+        uploadConcurrency: 12,
+        onFileReady: privateStorage
+          ? async (fullPath, relativePath) => {
+              const targetKey = `${r2Prefix}/${relativePath.replace(/\\/g, '/')}`;
+              await privateStorage.upload(targetKey, fs.readFileSync(fullPath), getMimeTypeForFile(fullPath));
+            }
+          : undefined
       });
 
       const manifestUrl = `/uploads/hls/${mediaAssetId}/master.m3u8`;
-      if (privateStorage) {
-        await uploadDirectoryToR2(privateStorage, hlsOutputDir, `private/hls/${mediaAssetId}`);
-      } else {
+      if (!privateStorage) {
         // Mirror to API local uploads folder only when R2 is not configured
         const apiUploadsDir = path.resolve(__dirname, '../../../api/uploads/hls', mediaAssetId);
         if (!fs.existsSync(apiUploadsDir)) fs.mkdirSync(apiUploadsDir, { recursive: true });
@@ -164,7 +151,7 @@ const PROCESSORS = {
              UPDATE media_assets
              SET status = 'READY', hls_manifest_url = $1, updated_at = NOW()
              WHERE id = $2 AND tenant_id = $3 AND deleted_at IS NULL
-             RETURNING tenant_id, storage_url
+             RETURNING tenant_id, storage_url, storage_key
            )
            UPDATE lesson_modules AS lesson
            SET content_url = $1, updated_at = NOW()
@@ -174,12 +161,23 @@ const PROCESSORS = {
              AND (lesson.content_type = 'VIDEO' OR lesson.content_type IS NULL)
              AND (
                ($4::uuid IS NOT NULL AND lesson.id = $4)
-               OR ($4::uuid IS NULL AND NULLIF(asset.storage_url, '') = lesson.content_url)
+               OR ($4::uuid IS NULL AND (
+                 NULLIF(asset.storage_url, '') = lesson.content_url
+                 OR ('/uploads/' || asset.storage_key) = lesson.content_url
+                 OR lesson.hls_url = $1
+               ))
              )`,
           [manifestUrl, mediaAssetId, assetRow.tenant_id, payload.moduleId || null]
         );
       } finally {
         await dbClient.disconnect();
+      }
+
+      // Remove original source file from R2 so R2 retains only the HLS chunks and manifests
+      if (sourceStorage && !assetRow.storage_key.startsWith('private/hls/')) {
+        await sourceStorage.delete(assetRow.storage_key).catch((delErr) => {
+          console.warn(`[video.transcode] Could not delete original R2 object ${assetRow.storage_key}:`, delErr.message);
+        });
       }
 
       return {
