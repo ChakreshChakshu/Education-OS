@@ -38,7 +38,10 @@ test('FileSize ValueObject validates file size limits', () => {
   assert.equal(valid.isSuccess, true);
   assert.equal(valid.getValue().megaBytes, 50);
 
-  const invalid = FileSize.create(1024 * 1024 * 600); // 600MB
+  const validLarge = FileSize.create(1024 * 1024 * 600); // 600MB
+  assert.equal(validLarge.isSuccess, true);
+
+  const invalid = FileSize.create(1024 * 1024 * 1100); // 1100MB (> 1GB)
   assert.equal(invalid.isFailure, true);
 });
 

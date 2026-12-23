@@ -218,40 +218,6 @@ importers:
         specifier: ^3.1140.0
         version: 3.1140.0
 
-  packages/modules/administration: {}
-
-  packages/modules/analytics: {}
-
-  packages/modules/assessments: {}
-
-  packages/modules/billing: {}
-
-  packages/modules/certificates: {}
-
-  packages/modules/courses: {}
-
-  packages/modules/curriculum: {}
-
-  packages/modules/enrollments: {}
-
-  packages/modules/files: {}
-
-  packages/modules/identity: {}
-
-  packages/modules/learning: {}
-
-  packages/modules/lessons: {}
-
-  packages/modules/notifications: {}
-
-  packages/modules/organization: {}
-
-  packages/modules/tenant: {}
-
-  packages/modules/users: {}
-
-  packages/modules/video: {}
-
   packages/ui: {}
 
   packages/utils: {}
