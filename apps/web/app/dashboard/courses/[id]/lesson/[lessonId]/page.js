@@ -89,101 +89,6 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
   const prevLesson = currentLessonIndex > 0 ? allLessons[currentLessonIndex - 1] : null;
 
   useEffect(() => {
-<<<<<<< HEAD
-    let isMounted = true;
-    async function loadCourseAndModules() {
-      setLoading(true);
-      try {
-        const [courseRes, modulesRes] = await Promise.all([
-          ApiClient.getCourseById(courseId),
-          ApiClient.getCourseModules(courseId)
-        ]);
-
-        let courseData = null;
-        if (courseRes?.success && courseRes?.data) {
-          courseData = courseRes.data;
-          if (isMounted) setCourse(courseData);
-        } else {
-          if (isMounted) {
-            setCourse({
-              id: courseId,
-              code: "EOS-401",
-              title: "Enterprise Educational Operating System Architecture"
-            });
-          }
-        }
-
-        if (modulesRes?.success && Array.isArray(modulesRes.data) && modulesRes.data.length > 0) {
-          const realLessons = modulesRes.data.map((m, idx) => {
-            let parsedQuiz = m.quiz;
-            if (typeof parsedQuiz === "string") {
-              try {
-                parsedQuiz = JSON.parse(parsedQuiz);
-              } catch (e) {
-                parsedQuiz = null;
-              }
-            }
-
-            return {
-              id: m.id,
-              title: m.title,
-              duration: m.duration || (m.contentType === "QUIZ" ? "05:00" : m.contentType === "DOCUMENT" ? "10:00" : "15:00"),
-              contentType: m.contentType || "VIDEO",
-              hlsUrl: m.hlsUrl || (m.contentUrl && (m.contentUrl.includes(".m3u8") || m.contentUrl.includes(".mp4")) ? m.contentUrl : null),
-              contentUrl: m.contentUrl || null,
-              fallbackUrl: m.contentUrl || null,
-              chapters: m.chapters || [],
-              quiz: parsedQuiz
-            };
-          });
-
-          if (isMounted) {
-            setModules([
-              {
-                id: "mod_real_root",
-                title: courseData?.title ? `${courseData.title} Syllabus` : "Course Curriculum",
-                lessons: realLessons
-              }
-            ]);
-            setIsRealCurriculum(true);
-
-            // Canonicalize URL if lessonId does not match any real lesson
-            if (realLessons.length > 0 && !realLessons.some((l) => l.id === lessonId)) {
-              router.replace(`/dashboard/courses/${courseId}/lesson/${realLessons[0].id}`);
-            }
-          }
-        } else {
-          if (isMounted) {
-            setModules(defaultModules);
-            setIsRealCurriculum(false);
-          }
-        }
-
-        // Fetch real student progress & assessment scores from Neon DB (kept separate)
-        try {
-          const resolvedUserId = user?.id || user?.userId;
-          const [progressRes, scoresRes] = await Promise.all([
-            ApiClient.getCourseProgress(courseId, resolvedUserId),
-            ApiClient.getCourseMyScores(courseId)
-          ]);
-          if (progressRes?.success && progressRes?.data?.completedLessonIds && isMounted) {
-            setCompletedLessons(new Set(progressRes.data.completedLessonIds));
-          }
-          if (scoresRes?.success && scoresRes?.data && isMounted) {
-            setCourseScores(scoresRes.data);
-          }
-        } catch (e) {
-          console.warn("Could not fetch initial progress:", e.message);
-        }
-      } catch (err) {
-        console.error("Failed to load course/curriculum:", err);
-        if (isMounted) {
-          setModules(defaultModules);
-          setIsRealCurriculum(false);
-        }
-      } finally {
-        if (isMounted) setLoading(false);
-=======
     let current = true;
     setLoading(true);
     setLoadError("");
@@ -206,7 +111,6 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
           lessons: modulesRes.data.map((lesson) => ({ ...lesson, chapters: lesson.chapters || [] }))
         }] : []);
         setCompletedLessons(new Set(progressRes.data?.completedLessonIds || []));
->>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
       }
       setLoading(false);
     });
@@ -395,25 +299,12 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
     setCompletedLessons((previous) => new Set([...previous, lessonModuleId]));
   };
 
-<<<<<<< HEAD
-  const refreshCourseScores = async () => {
-    try {
-      const scoresRes = await ApiClient.getCourseMyScores(courseId);
-      if (scoresRes?.success && scoresRes?.data) {
-        setCourseScores(scoresRes.data);
-      }
-    } catch (e) {}
-  };
-
-  const progressPercent = Math.round((completedLessons.size / allLessons.length) * 100);
+  const progressPercent = allLessons.length ? Math.round(completedLessons.size / allLessons.length * 100) : 0;
   const scoreByModuleId = new Map(
     (courseScores?.items || [])
       .filter((it) => it.gradeItem?.sourceRefType === "lesson_module" && it.effectiveScore)
       .map((it) => [it.gradeItem.sourceRefId, it.effectiveScore])
   );
-=======
-  const progressPercent = allLessons.length ? Math.round(completedLessons.size / allLessons.length * 100) : 0;
->>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
 
   // Chronologically interleaved chapters and student bookmarks
   const timelineItems = [
@@ -638,14 +529,7 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
               key={currentLesson.id}
               quizConfig={currentLesson.quiz}
               moduleId={currentLesson.id}
-<<<<<<< HEAD
-              batchId={course?.batchId}
-              studentUser={user}
-              onAttemptRecorded={refreshCourseScores}
-              onCompleted={() => markLessonComplete(currentLesson.id)}
-=======
               onCompleted={recordQuizCompletion}
->>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
             />
           ) : currentLesson.contentType === "ASSIGNMENT" ? (
             /* Type B: PDF Submission Assessment Stage */
@@ -953,28 +837,6 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
               </div>
             )}
 
-<<<<<<< HEAD
-            {/* Tab: Knowledge Check Quiz */}
-            {activeTab === "quiz" && (
-              currentLesson.contentType === "ASSIGNMENT" ? (
-                <AssignmentSubmissionPlayer
-                  assignmentConfig={currentLesson.quiz || currentLesson}
-                  courseId={courseId}
-                  moduleId={currentLesson.id}
-                  studentUser={user}
-                  onCompleted={() => markLessonComplete(currentLesson.id)}
-                />
-              ) : (
-                <McqQuizPlayer
-                  quizConfig={currentLesson.quiz || resolvedQuiz}
-                  moduleId={currentLesson.id}
-                  batchId={course?.batchId}
-                  studentUser={user}
-                  onAttemptRecorded={refreshCourseScores}
-                  onCompleted={() => markLessonComplete(currentLesson.id)}
-                />
-              )
-=======
             {activeTab === "quiz" && currentLesson.contentType === "ASSIGNMENT" && (
               <AssignmentSubmissionPlayer
                 assignmentConfig={currentLesson.quiz || currentLesson}
@@ -983,7 +845,6 @@ export default function ClassroomLessonPage({ params: paramsPromise }) {
                 studentUser={user}
                 onCompleted={recordQuizCompletion}
               />
->>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
             )}
           </div>
         </div>

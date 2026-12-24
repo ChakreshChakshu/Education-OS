@@ -1,25 +1,19 @@
-<<<<<<< HEAD
 const { randomUUID } = require('crypto');
-const { authorize } = require('../../../middleware/authorize');
 const {
   isDevAuthBypassEnabled,
+  isUuid,
   requireTenant,
   checkPermission,
   getUserId
 } = require('../../../middleware/tenantScope');
-const { learningDomain } = require('../../../bootstrap/domain-bridge');
-const { QuizSubmission, Score } = learningDomain.domain;
-const { ScoringService } = learningDomain.application;
-=======
-const { isDevAuthBypassEnabled, isUuid } = require('../../../middleware/tenantScope');
 const { authorize } = require('../../../middleware/authorize');
 const assignmentRoutes = require('./assignments');
 const { requireActiveEnrollment } = require('../courseEnrollment');
->>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
+const { learningDomain } = require('../../../bootstrap/domain-bridge');
+const { QuizSubmission, Score } = learningDomain.domain;
+const { ScoringService } = learningDomain.application;
 
 const DEV_BYPASS_STUDENT_ID = '018f92ab-1234-7890-a1b2-c3d4e5f6a7b8';
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const isUuid = (val) => typeof val === 'string' && UUID_RE.test(val);
 
 // Production uses the token identity only; dev bypass still honours client hints.
 function resolveStudentUserId(request, ...devHints) {

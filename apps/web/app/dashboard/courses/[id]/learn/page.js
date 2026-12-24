@@ -41,7 +41,9 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
   const [courseScores, setCourseScores] = useState({ items: [], summary: null });
   const [loading, setLoading] = useState(true);
 
-<<<<<<< HEAD
+  const [loadError, setLoadError] = useState("");
+  const [completionError, setCompletionError] = useState("");
+
   const refreshScoresAndProgress = async () => {
     try {
       const [progRes, scoresRes] = await Promise.all([
@@ -58,26 +60,6 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
   };
 
   useEffect(() => {
-    async function loadData() {
-      setLoading(true);
-      const courseRes = await ApiClient.getCourseById(courseId);
-      if (courseRes.success && courseRes.data) {
-        setCourse(courseRes.data);
-      } else {
-        setCourse({
-          id: courseId,
-          code: "CS-101",
-          title: "Enterprise Educational Architecture",
-          description: "Learn domain aggregates, clean architecture, and scalable system design.",
-          duration: "4 Weeks"
-        });
-      }
-=======
-  const [loadError, setLoadError] = useState("");
-  const [completionError, setCompletionError] = useState("");
->>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
-
-  useEffect(() => {
     let current = true;
     setLoading(true);
     setLoadError("");
@@ -89,7 +71,7 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
       ApiClient.getCourseById(courseId),
       ApiClient.getCourseModules(courseId, { tenantId }),
       ApiClient.getCourseProgress(courseId, studentId, { tenantId })
-    ]).then(([courseRes, modulesRes, progressRes]) => {
+    ]).then(async ([courseRes, modulesRes, progressRes]) => {
       if (!current) return;
       if (!courseRes.success || !modulesRes.success) {
         setLoadError(modulesRes.error || courseRes.error || "Could not load this course.");
@@ -263,14 +245,7 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
                   key={activeModule.id}
                   quizConfig={activeModule.quiz}
                   moduleId={activeModule.id}
-<<<<<<< HEAD
-                  batchId={course?.batchId}
-                  studentUser={user}
-                  onAttemptRecorded={refreshScoresAndProgress}
-                  onCompleted={handleAssessmentCompleted}
-=======
                   onCompleted={handleQuizCompleted}
->>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
                 />
               )}
 

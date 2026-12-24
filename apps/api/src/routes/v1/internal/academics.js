@@ -1,7 +1,7 @@
 const { requireFreePublicCourse } = require('../courseAvailability');
 const { mediaUrlsForCourse } = require('../../mediaAccess');
 const { learningDomain } = require('../../../bootstrap/domain-bridge');
-const { studentQuiz } = learningDomain.application;
+const { studentQuiz, ScoringService } = learningDomain.application;
 const { requireActiveEnrollment } = require('../courseEnrollment');
 const liveClassRoutes = require('./liveClasses');
 const { queueEnrollmentInvitation, serializeEnrollment } = require('../enrollmentInvitation');
@@ -14,8 +14,6 @@ const {
   getUserId,
   isDevAuthBypassEnabled
 } = require('../../../middleware/tenantScope');
-const { learningDomain } = require('../../../bootstrap/domain-bridge');
-const { ScoringService } = learningDomain.application;
 
 async function academicsRoutes(fastify, options) {
   const container = options.container;
@@ -239,24 +237,9 @@ async function academicsRoutes(fastify, options) {
       return;
     }
     const moduleRepo = container.resolve('LessonModuleRepository');
-<<<<<<< HEAD
-    const gradeItemRepo = container.resolve('GradeItemRepository');
-    const canEditModules = isDevAuthBypassEnabled() || (await checkPermission(request, 'lesson.publish'));
-    const [modules, gradeItems] = await Promise.all([
-      moduleRepo.findByCourseId(request.params.id),
-      gradeItemRepo.findByCourseId(request.params.id, { includeInactive: true })
-    ]);
-    const gradeItemByModuleId = new Map(
-      gradeItems
-        .filter((gi) => gi.sourceRefType === 'lesson_module')
-        .map((gi) => [gi.sourceRefId, gi])
-    );
-
-=======
     const modules = await moduleRepo.findByCourseId(request.params.id);
     const mediaUrls = await mediaUrlsForCourse(container.resolve('DatabaseClient'), course.tenantId,
       modules.flatMap((module) => [module.contentUrl, module.props?.hlsUrl, module.quiz?.templatePdfUrl]).filter(Boolean));
->>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
     return reply.send({
       success: true,
       data: modules.map((m) => {
@@ -267,11 +250,6 @@ async function academicsRoutes(fastify, options) {
         if (quiz && mediaUrls.has(quiz.templatePdfUrl)) {
           quiz = { ...quiz, templatePdfUrl: mediaUrls.get(quiz.templatePdfUrl) };
         }
-        const rawQuiz = m.quiz || null;
-        const safeQuiz =
-          m.contentType === 'QUIZ' && rawQuiz && !canEditModules
-            ? ScoringService.stripQuizForStudent(rawQuiz)
-            : rawQuiz;
         return {
           id: m.id,
           courseId: m.courseId,
@@ -282,12 +260,7 @@ async function academicsRoutes(fastify, options) {
           isPreview: m.props?.isPreview === true,
           order: m.order,
           status: m.status,
-<<<<<<< HEAD
-          quiz: safeQuiz,
-          gradeItem: gradeItemByModuleId.get(m.id) || null
-=======
           quiz
->>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
         };
       })
     });
@@ -296,12 +269,8 @@ async function academicsRoutes(fastify, options) {
   fastify.post('/courses/:id/modules', { preHandler: authorize('lesson.publish'), schema: { params: courseIdSchema } }, async (request, reply) => {
     const moduleRepo = container.resolve('LessonModuleRepository');
     const courseRepo = container.resolve('CourseRepository');
-<<<<<<< HEAD
     const gradeItemRepo = container.resolve('GradeItemRepository');
-    const { title, contentType, contentUrl, hlsUrl, order, quiz } = request.body || {};
-=======
     const { title, contentType, contentUrl, hlsUrl, isPreview, order, quiz } = request.body || {};
->>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
 
     const course = await courseRepo.findById(request.params.id);
     if (!course) {

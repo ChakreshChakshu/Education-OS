@@ -54,12 +54,8 @@ export default function CourseDetailPage({ params: paramsPromise }) {
   const [settingsError, setSettingsError] = useState("");
   const [modules, setModules] = useState([]);
   const [loading, setLoading] = useState(true);
-<<<<<<< HEAD
-  const [activeTab, setActiveTab] = useState("curriculum"); // "curriculum" | "details" | "grading"
-  const [gradingSubTab, setGradingSubTab] = useState("gradebook"); // "gradebook" | "assignments"
-=======
   const [activeTab, setActiveTab] = useState("curriculum");
->>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
+  const [gradingSubTab, setGradingSubTab] = useState("gradebook"); // "gradebook" | "assignments"
   const [gradingWorkbenchModuleId, setGradingWorkbenchModuleId] = useState(null);
 
   // Video / Reading Standard Modal State
@@ -711,13 +707,9 @@ export default function CourseDetailPage({ params: paramsPromise }) {
         </div>
       )}
 
-<<<<<<< HEAD
-      {/* TAB 2: COURSE GRADEBOOK & GRADING WORKBENCH */}
-=======
       {moduleError && !modalType && !isQuizBuilderOpen && !isAssignmentBuilderOpen && <p role="alert" className="text-sm text-destructive">{moduleError}</p>}
 
       {/* TAB 2: INSTRUCTOR GRADING WORKBENCH */}
->>>>>>> 935ba70484ba4c100d8a5ae53df61929c87ae774
       {activeTab === "grading" && (
         <div className="space-y-5">
           <div className="inline-flex items-center gap-1 p-1 rounded-xl border border-border bg-muted/40 text-xs font-bold">
