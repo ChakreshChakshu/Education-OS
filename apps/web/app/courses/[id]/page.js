@@ -52,7 +52,7 @@ export default function CourseDetailPage({ params }) {
   const resolvedParams = use(params);
   const courseId = resolvedParams.id;
 
-  const { user } = useAuth();
+  const { user, tenants, loading: authLoading } = useAuth();
 
   const [course, setCourse] = useState(null);
   const [loadingCourse, setLoadingCourse] = useState(true);
@@ -83,14 +83,17 @@ export default function CourseDetailPage({ params }) {
 
   // Check enrollment status for current user
   useEffect(() => {
+    let active = true;
     async function checkEnrollment() {
-      if (!user?.id && !user?.userId) {
-        setIsEnrolled(false);
+      if (authLoading) return;
+      const studentId = user?.id || user?.userId;
+      if (!studentId || !course?.tenantId || !tenants.some((t) => t.id === course.tenantId)) {
+        if (active) setIsEnrolled(false);
         return;
       }
       try {
-        const studentId = user.id || user.userId;
-        const res = await ApiClient.getEnrollments({ studentUserId: studentId, tenantId: course?.tenantId, status: "ACTIVE" });
+        const res = await ApiClient.getEnrollments({ studentUserId: studentId, tenantId: course.tenantId, status: "ACTIVE" });
+        if (!active) return;
         if (res.success && Array.isArray(res.data)) {
           const match = res.data.some((e) => e.courseId === courseId || e.courseId === course?.id);
           if (match) {
@@ -106,7 +109,8 @@ export default function CourseDetailPage({ params }) {
     if (course) {
       checkEnrollment();
     }
-  }, [user, course, courseId]);
+    return () => { active = false; };
+  }, [user, tenants, authLoading, course, courseId]);
 
   if (loadingCourse) {
     return (

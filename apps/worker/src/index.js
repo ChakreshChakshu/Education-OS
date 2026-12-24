@@ -1,3 +1,4 @@
+const fs = require('fs');
 const path = require('path');
 require('dotenv').config();
 require('dotenv').config({ path: path.resolve(__dirname, '../../api/.env') });
@@ -8,7 +9,18 @@ const { startScheduler } = require('./scheduler');
 const { WorkerPool } = require('./workers');
 const { OutboxPublisher } = require('./outbox');
 
+function cleanupStaleScratchDirs() {
+  const scratchDir = path.resolve('scratch');
+  if (!fs.existsSync(scratchDir)) return;
+  for (const entry of fs.readdirSync(scratchDir, { withFileTypes: true })) {
+    if (entry.isDirectory() && entry.name.startsWith('transcode_')) {
+      fs.rmSync(path.join(scratchDir, entry.name), { recursive: true, force: true });
+    }
+  }
+}
+
 async function main() {
+  cleanupStaleScratchDirs();
   const { dbClient, outboxRepo, queueProvider } = await bootstrapWorker();
 
   startScheduler();

@@ -15,16 +15,16 @@ export default function AppleCardsCarouselDemo() {
     <div className="w-full py-16 md:py-24">
       <div className="max-w-7xl px-6 mx-auto mb-6">
         <span className="text-xs font-mono font-bold uppercase tracking-wider text-primary bg-primary/10 border border-primary/20 px-3 py-1 rounded-lg inline-block">
-          Core Architecture
+          Built for Every Campus
         </span>
         <h2 className="text-2xl sm:text-4xl lg:text-5xl font-extrabold text-foreground mt-3 tracking-tight">
-          Engineered to replace fragmented campus software
+          One platform instead of five separate tools
         </h2>
         <p className="mt-3 text-sm sm:text-base text-muted-foreground max-w-3xl leading-relaxed">
-          Consolidating branch governance, adaptive media streaming, and student privacy into one standard.
+          Manage your branches, stream private video lectures, host live classes, and protect student data in one place.
         </p>
       </div>
-      <Carousel items={cards} />
+      <Carousel items={cards} still />
     </div>
   );
 }
@@ -71,11 +71,11 @@ const ArchitectureCardDetail = ({
 
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4 p-4 rounded-xl border border-border bg-card">
         <span className="text-xs text-muted-foreground font-mono">
-          Powered directly by Neon PostgreSQL ACID & Cloudflare R2
+          Ready out of the box for institutes, coaching centers, and universities
         </span>
-        <Link href="/dashboard">
+        <Link href="/register">
           <Button size="sm" className="gap-2 font-bold text-xs cursor-pointer shadow-xs">
-            <span>Explore in Live Demo</span>
+            <span>Start Your Institute</span>
             <ArrowRight size={14} weight="bold" />
           </Button>
         </Link>
@@ -86,58 +86,58 @@ const ArchitectureCardDetail = ({
 
 const data = [
   {
-    category: "Campus Autonomy",
-    title: "Multi-Tenant Campus Isolation",
+    category: "Your Own Brand",
+    title: "Separate Portals for Every Branch",
     src: "https://images.unsplash.com/photo-1541339907198-e08756dedf3f?q=80&w=1600&auto=format&fit=crop",
     content: (
       <ArchitectureCardDetail
         icon={Buildings}
-        headline="Multi-Tenant Campus Isolation"
-        description="Support central university oversight while granting individual colleges and regional branches full administrative autonomy, custom branding palettes, and strict database query isolation."
-        bullets={["Custom Domain Routing", "Autonomous Deans", "Dedicated Tenant Schemas", "Real-time Palette Injection"]}
-        badgeText="Multi-Branch Governance"
+        headline="Separate Portals for Every Branch"
+        description="Give each campus or academy branch its own branded storefront, custom colors, and private student list—while keeping central oversight in one dashboard."
+        bullets={["Your Own Course URL", "Independent Branch Admins", "Separate Student Lists", "Custom Brand Colors"]}
+        badgeText="Multi-Branch Control"
       />
     )
   },
   {
-    category: "Adaptive Streaming",
-    title: "High-Definition HLS Video Delivery",
+    category: "Smooth Video",
+    title: "Private HD Lecture Streaming",
     src: "https://images.unsplash.com/photo-1523240795612-9a054b0db644?q=80&w=1600&auto=format&fit=crop",
     content: (
       <ArchitectureCardDetail
         icon={Video}
-        headline="High-Definition HLS Video Delivery"
-        description="Deliver synchronous and asynchronous video lectures with adaptive bitrates. Low-bandwidth students experience smooth audio and playback with zero manual transcode rendering."
-        bullets={["Cloudflare R2 Storage", "360p - 1080p ABR", "Automated Attendance Logs", "Sub-second Latency"]}
-        badgeText="Media Engine"
+        headline="Private HD Lecture Streaming"
+        description="Upload your class recordings once. Students on slow or fast connections get smooth playback (360p to 1080p) without public links that anyone can share."
+        bullets={["360p to 1080p Auto Quality", "Only Enrolled Students Watch", "Works on Mobile & Desktop", "No Third-Party Ads"]}
+        badgeText="Video Library"
       />
     )
   },
   {
-    category: "High Throughput",
-    title: "Concurrency-Proof Exam Submissions",
+    category: "Reliable Exams",
+    title: "Crash-Free Quizzes & Grading",
     src: "https://images.unsplash.com/photo-1434030216411-0b793f4b4173?q=80&w=1600&auto=format&fit=crop",
     content: (
       <ArchitectureCardDetail
         icon={FileText}
-        headline="Concurrency-Proof Exam Submissions"
-        description="Eliminate server crashes during finals week. Dedicated PostgreSQL row-locked submission pipelines guarantee tests are timestamped, safely received, and instantly graded."
-        bullets={["Zero-Timeout Finals", "Instant Gradebook Sync", "SKIP LOCKED Queue Processing", "Tamper-Evident Audit Trails"]}
-        badgeText="Exam Infrastructure"
+        headline="Crash-Free Quizzes & Grading"
+        description="Run timed MCQ tests that grade themselves instantly, and review student PDF assignments side-by-side with clear rubrics—even when hundreds submit at once."
+        bullets={["Instant MCQ Results", "Timed Test Mode", "PDF Rubric Workbench", "Automatic Progress Tracking"]}
+        badgeText="Quizzes & Assignments"
       />
     )
   },
   {
-    category: "Security & Compliance",
-    title: "FERPA & GDPR Student Privacy",
+    category: "Student Privacy",
+    title: "Role-Based Access & Data Safety",
     src: "https://images.unsplash.com/photo-1563986768609-322da13575f3?q=80&w=1600&auto=format&fit=crop",
     content: (
       <ArchitectureCardDetail
         icon={ShieldCheck}
-        headline="FERPA & GDPR Student Privacy"
-        description="Fine-grained RBAC ensures professors and staff access only the rosters and grade records within their approved scope, with complete audit logs for accreditation inspections."
-        bullets={["Multi-Tenant Boundaries", "Tamper-Evident Logs", "Role-Based Data Scoping", "Accreditation-Ready Exports"]}
-        badgeText="Privacy & Compliance"
+        headline="Role-Based Access & Data Safety"
+        description="Instructors only see the courses and batches they teach, admins manage rosters and settings, and students see only their own classes and grades."
+        bullets={["Admin, Instructor & Student Roles", "Private Campus Data", "Secure Login & Invites", "Clear Activity Records"]}
+        badgeText="Privacy & Roles"
       />
     )
   }

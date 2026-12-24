@@ -3,79 +3,91 @@
 import React, { useState, useEffect, useMemo, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { motion } from "motion/react";
 import { useAuth } from "@/providers/auth-context";
 import { ApiClient } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
 import { resolveCourseThumbnail, handleCourseImageError } from "@/lib/course-media";
 import { TenantLogo } from "@/components/ui/tenant-logo";
+import PublicNavbar from "@/components/public/public-navbar";
+import SiteFooter from "@/components/site-footer";
 import {
-  GraduationCap,
   Buildings,
   Clock,
   Sparkle,
-  Users,
   CheckCircle,
   ArrowRight,
   MagnifyingGlass,
   X,
   BookOpen,
   ChalkboardTeacher,
-  Globe,
-  Sliders,
   Laptop,
-  LockSimple,
-  EnvelopeSimple,
-  WarningCircle,
   ArrowsClockwise,
   Eye,
-  ArrowUpRight,
-  Tag
+  Broadcast,
+  Certificate,
+  Check,
+  CalendarBlank,
 } from "@phosphor-icons/react";
+import { cn } from "@/lib/utils";
+
+const EASE_OUT = [0.22, 1, 0.36, 1];
 
 const LEVEL_CONFIG = {
-  ALL_LEVELS: { label: "All Levels", color: "bg-slate-500/10 text-slate-700 dark:text-slate-300 border-slate-500/30" },
-  BEGINNER: { label: "Beginner", color: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30" },
-  INTERMEDIATE: { label: "Intermediate", color: "bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-500/30" },
-  ADVANCED: { label: "Advanced", color: "bg-purple-500/10 text-purple-700 dark:text-purple-400 border-purple-500/30" }
+  ALL_LEVELS: { label: "All Levels" },
+  BEGINNER: { label: "Beginner" },
+  INTERMEDIATE: { label: "Intermediate" },
+  ADVANCED: { label: "Advanced" },
 };
 
 const DOMAIN_CATEGORIES = [
-  { id: "ALL", label: "All Domains" },
-  { id: "cs", label: "Computer Science", keywords: ["cs-", "database", "operating system", "software", "data structure"] },
-  { id: "web", label: "FullStack & Web", keywords: ["fsd", "mern", "web", "react", "fullstack"] },
-  { id: "systems", label: "Cloud & Distributed Systems", keywords: ["cloud", "distributed", "systems", "architecture"] },
-  { id: "engineering", label: "Aerospace & Engineering", keywords: ["apollo", "orbital", "mechanics", "propulsion"] }
+  { id: "ALL", label: "All Programs" },
+  {
+    id: "cs",
+    label: "Computer Science",
+    keywords: ["cs-", "database", "operating system", "software", "data structure"],
+  },
+  {
+    id: "web",
+    label: "FullStack & Web",
+    keywords: ["fsd", "mern", "web", "react", "fullstack"],
+  },
+  {
+    id: "systems",
+    label: "Cloud & Systems",
+    keywords: ["cloud", "distributed", "systems", "architecture"],
+  },
+  {
+    id: "engineering",
+    label: "Engineering",
+    keywords: ["apollo", "orbital", "mechanics", "propulsion"],
+  },
 ];
 
 function CoursesCatalogContent() {
   const searchParams = useSearchParams();
-  const { user } = useAuth();
+  const { user, tenants, loading: authLoading } = useAuth();
 
   const [courses, setCourses] = useState([]);
   const [institutions, setInstitutions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [enrolledMap, setEnrolledMap] = useState({});
 
-  // Filter & Search states
   const [search, setSearch] = useState("");
   const [selectedInstitution, setSelectedInstitution] = useState("ALL");
   const [selectedDomain, setSelectedDomain] = useState("ALL");
   const [selectedLevel, setSelectedLevel] = useState("ALL");
-  const [sortBy, setSortBy] = useState("featured");
+  const [enrolledOnly, setEnrolledOnly] = useState(false);
 
-  // Interaction Modals & States
   const [selectedCourseForDetail, setSelectedCourseForDetail] = useState(null);
-  // Enforce light theme on courses catalog page
+
   useEffect(() => {
     if (typeof window !== "undefined") {
       document.documentElement.classList.remove("dark");
     }
   }, []);
 
-  // Initial Data Fetch
   useEffect(() => {
     async function loadCatalog() {
       setLoading(true);
@@ -94,35 +106,40 @@ function CoursesCatalogContent() {
     loadCatalog();
   }, []);
 
-  // Fetch student enrollments if logged in
   useEffect(() => {
+    if (authLoading) return;
+    let active = true;
     async function checkUserEnrollments() {
-      if (!user?.id && !user?.userId) {
-        setEnrolledMap({});
+      const studentId = user?.id || user?.userId;
+      if (!studentId || !tenants.length) {
+        if (active) setEnrolledMap({});
         return;
       }
       const map = {};
       try {
-        const studentId = user.id || user.userId;
-        const res = await ApiClient.getEnrollments({ studentUserId: studentId, status: "ACTIVE" });
-        if (res?.success && Array.isArray(res.data)) {
-          res.data.forEach((enr) => {
-            map[enr.courseId] = {
-              isEnrolled: true,
-              progressPercent: enr.progressPercentage || 0,
-              enrollmentId: enr.id
-            };
-          });
+        const responses = await Promise.all(
+          tenants.map((t) => ApiClient.getEnrollments({ studentUserId: studentId, tenantId: t.id, status: "ACTIVE" }))
+        );
+        for (const res of responses) {
+          if (res?.success && Array.isArray(res.data)) {
+            res.data.forEach((enr) => {
+              map[enr.courseId] = {
+                isEnrolled: true,
+                progressPercent: enr.progressPercentage || 0,
+                enrollmentId: enr.id,
+              };
+            });
+          }
         }
       } catch (e) {
         console.error("Failed to load user enrollments:", e);
       }
-      setEnrolledMap(map);
+      if (active) setEnrolledMap(map);
     }
     checkUserEnrollments();
-  }, [user]);
+    return () => { active = false; };
+  }, [user, tenants, authLoading]);
 
-  // Read initial filter from URL if present
   useEffect(() => {
     const instParam = searchParams.get("institution");
     const domainParam = searchParams.get("domain");
@@ -130,200 +147,294 @@ function CoursesCatalogContent() {
     if (domainParam) setSelectedDomain(domainParam);
   }, [searchParams]);
 
-  // Filtered & Sorted Courses
   const filteredCourses = useMemo(() => {
-    return courses
-      .filter((c) => {
-        // Search query
-        if (search.trim()) {
-          const q = search.toLowerCase();
-          const matchesTitle = c.title?.toLowerCase().includes(q);
-          const matchesCode = c.code?.toLowerCase().includes(q);
-          const matchesDesc = (c.shortDescription || c.description || "").toLowerCase().includes(q);
-          const matchesInst = c.institution?.name?.toLowerCase().includes(q);
-          const matchesTeacher = c.teacher?.name?.toLowerCase().includes(q);
-          if (!matchesTitle && !matchesCode && !matchesDesc && !matchesInst && !matchesTeacher) {
-            return false;
-          }
+    return courses.filter((c) => {
+      if (search.trim()) {
+        const q = search.toLowerCase();
+        const matchesTitle = c.title?.toLowerCase().includes(q);
+        const matchesCode = c.code?.toLowerCase().includes(q);
+        const matchesDesc = (c.shortDescription || c.description || "").toLowerCase().includes(q);
+        const matchesInst = c.institution?.name?.toLowerCase().includes(q);
+        const matchesTeacher = c.teacher?.name?.toLowerCase().includes(q);
+        if (!matchesTitle && !matchesCode && !matchesDesc && !matchesInst && !matchesTeacher) {
+          return false;
         }
+      }
 
-        // Institution filter
-        if (selectedInstitution !== "ALL") {
-          if (c.tenantId !== selectedInstitution && c.institution?.slug !== selectedInstitution) {
-            return false;
-          }
+      if (selectedInstitution !== "ALL") {
+        if (c.tenantId !== selectedInstitution && c.institution?.slug !== selectedInstitution) {
+          return false;
         }
+      }
 
-        // Level filter
-        if (selectedLevel !== "ALL") {
-          if (c.level !== selectedLevel) return false;
+      if (selectedLevel !== "ALL" && c.level !== selectedLevel) {
+        return false;
+      }
+
+      if (enrolledOnly && !enrolledMap[c.id]?.isEnrolled) {
+        return false;
+      }
+
+      if (selectedDomain !== "ALL") {
+        const cat = DOMAIN_CATEGORIES.find((d) => d.id === selectedDomain);
+        if (cat?.keywords) {
+          const courseText = `${c.title} ${c.code} ${c.shortDescription || ""}`.toLowerCase();
+          if (!cat.keywords.some((k) => courseText.includes(k))) return false;
         }
+      }
 
-        // Domain category filter
-        if (selectedDomain !== "ALL") {
-          const cat = DOMAIN_CATEGORIES.find((d) => d.id === selectedDomain);
-          if (cat && cat.keywords) {
-            const courseText = `${c.title} ${c.code} ${c.shortDescription || ""}`.toLowerCase();
-            const matchedKeyword = cat.keywords.some((k) => courseText.includes(k));
-            if (!matchedKeyword) return false;
-          }
-        }
+      return true;
+    });
+  }, [
+    courses,
+    search,
+    selectedInstitution,
+    selectedDomain,
+    selectedLevel,
+    enrolledOnly,
+    enrolledMap,
+  ]);
 
-        return true;
-      })
-      .sort((a, b) => {
-        if (sortBy === "credits-desc") return (b.credits || 0) - (a.credits || 0);
-        if (sortBy === "popular") return (b.enrolledCount || 0) - (a.enrolledCount || 0);
-        if (sortBy === "newest") return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
-        return 0; // featured default
-      });
-  }, [courses, search, selectedInstitution, selectedDomain, selectedLevel, sortBy]);
+  const hasActiveFilters =
+    Boolean(search.trim()) ||
+    selectedInstitution !== "ALL" ||
+    selectedDomain !== "ALL" ||
+    selectedLevel !== "ALL" ||
+    enrolledOnly;
+
+  const flagshipCourse = courses[0] || null;
+  const activeInstObj =
+    selectedInstitution !== "ALL"
+      ? institutions.find(
+          (i) => i.id === selectedInstitution || i.slug === selectedInstitution
+        )
+      : null;
+
+  const resetAllFilters = () => {
+    setSearch("");
+    setSelectedInstitution("ALL");
+    setSelectedDomain("ALL");
+    setSelectedLevel("ALL");
+    setEnrolledOnly(false);
+  };
 
   return (
-    <div className="flex flex-col min-h-screen bg-background text-foreground font-sans selection:bg-primary/20">
-      {/* Top Multi-Tenant Sticky Header */}
-      <header className="sticky top-0 z-40 w-full border-b border-border bg-background/90 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-6">
-            <Link href="/" className="flex items-center gap-2.5 group">
-              <div className="h-9 w-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center font-extrabold shadow-xs transition-transform group-hover:scale-105">
-                <GraduationCap size={20} weight="bold" />
-              </div>
-              <div className="flex flex-col">
-                <span className="font-extrabold text-base tracking-tight text-foreground leading-tight">
-                  Education<span className="text-primary">OS</span>
-                </span>
-                <span className="text-[10px] text-muted-foreground font-semibold tracking-wider uppercase">
-                  Global Academic Network
-                </span>
-              </div>
-            </Link>
+    <div className="flex flex-col min-h-[100dvh] bg-background text-foreground font-sans selection:bg-primary/20">
+      <PublicNavbar />
 
-            <div className="hidden lg:flex items-center gap-1.5 px-3 py-1 rounded-full bg-secondary/60 border border-border text-xs text-muted-foreground font-medium">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>Multi-Tenant Course Marketplace</span>
+      <main className="flex-1 pb-20">
+        {/* 1. BOLD DARK COHORT ACADEMY HERO */}
+        <section className="bg-zinc-950 text-zinc-50 border-b border-zinc-800">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+            {/* Left Copy & Outcomes */}
+            <div className="lg:col-span-7 space-y-6">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-zinc-900 border border-zinc-800 text-xs font-mono uppercase tracking-wider text-zinc-300">
+                <Broadcast size={14} weight="fill" className="text-emerald-400" />
+                <span>Live Cohorts &amp; Self-Paced Programs</span>
+              </div>
+
+              <h1 className="font-heading text-4xl sm:text-5xl lg:text-[3.25rem] font-bold tracking-tight text-white leading-[1.06]">
+                Master industry skills with live mentors &amp; real projects.
+              </h1>
+
+              <p className="text-base sm:text-lg text-zinc-400 max-w-2xl leading-relaxed">
+                Structured batches from verified academies and universities. Learn through live
+                Google Meet classes, private HD video lessons, and graded capstones.
+              </p>
+
+              <ul className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 text-xs sm:text-sm text-zinc-200">
+                <li className="flex items-center gap-2">
+                  <CheckCircle size={17} weight="fill" className="text-emerald-400 shrink-0" />
+                  <span>Live Mentor Classes</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle size={17} weight="fill" className="text-emerald-400 shrink-0" />
+                  <span>Private HD Replays</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle size={17} weight="fill" className="text-emerald-400 shrink-0" />
+                  <span>Graded Assessments</span>
+                </li>
+              </ul>
+
+              <div className="flex flex-wrap items-center gap-3.5 pt-2">
+                <a
+                  href="#catalog"
+                  className="px-6 py-3.5 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 text-sm sm:text-base font-semibold inline-flex items-center gap-2 transition-colors"
+                >
+                  <span>Explore Programs</span>
+                  <ArrowRight size={16} weight="bold" />
+                </a>
+                {user ? (
+                  <Link
+                    href="/dashboard/courses"
+                    className="px-5 py-3.5 rounded-xl border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-sm sm:text-base font-semibold text-white inline-flex items-center gap-2 transition-colors"
+                  >
+                    <Laptop size={16} weight="bold" />
+                    <span>My Learning ({user.name})</span>
+                  </Link>
+                ) : (
+                  <Link
+                    href="/login"
+                    className="px-5 py-3.5 rounded-xl border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-sm sm:text-base font-semibold text-zinc-200 transition-colors"
+                  >
+                    Student Sign In
+                  </Link>
+                )}
+              </div>
             </div>
-          </div>
 
-          {/* Header Action Nav */}
-          <div className="flex items-center gap-3">
-            {user ? (
-              <div className="flex items-center gap-3">
-                <div className="hidden sm:flex flex-col text-right">
-                  <span className="text-xs font-bold text-foreground">{user.name}</span>
-                  <span className="text-[10px] text-muted-foreground">{user.email}</span>
+            {/* Right: Flagship Batch Spotlight Card */}
+            <div className="lg:col-span-5">
+              {flagshipCourse ? (
+                <div className="rounded-2xl border border-zinc-800 bg-zinc-900 overflow-hidden shadow-xl">
+                  <div className="relative h-48 bg-zinc-800">
+                    <img
+                      src={resolveCourseThumbnail(flagshipCourse)}
+                      alt={flagshipCourse.title}
+                      onError={(e) => handleCourseImageError(e, flagshipCourse)}
+                      className="w-full h-full object-cover"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-zinc-950/90 via-zinc-950/20 to-transparent" />
+                    <span className="absolute top-3 left-3 px-2.5 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-mono font-bold uppercase">
+                      Admissions Open
+                    </span>
+                    <span className="absolute bottom-3 left-3 text-xs font-mono text-zinc-200">
+                      {flagshipCourse.institution?.name || "Partner Institute"} · {flagshipCourse.code}
+                    </span>
+                  </div>
+                  <div className="p-6 space-y-4">
+                    <h2 className="font-heading text-xl font-bold text-white leading-snug line-clamp-2">
+                      {flagshipCourse.title}
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-400">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Clock size={14} className="text-zinc-300" />
+                        {flagshipCourse.duration || "4 Weeks"}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <ChalkboardTeacher size={14} className="text-zinc-300" />
+                        {flagshipCourse.teacher?.name || "Lead Mentor"}
+                      </span>
+                    </div>
+                    <div className="pt-2 flex items-center gap-2.5">
+                      <Link
+                        href={
+                          enrolledMap[flagshipCourse.id]?.isEnrolled
+                            ? `/dashboard/courses/${flagshipCourse.id}/learn`
+                            : `/courses/${flagshipCourse.id}?enroll=true`
+                        }
+                        className="flex-1 py-2.5 px-4 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs sm:text-sm font-bold text-center transition-colors"
+                      >
+                        {enrolledMap[flagshipCourse.id]?.isEnrolled
+                          ? "Continue Learning"
+                          : "Enroll in Batch"}
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCourseForDetail(flagshipCourse)}
+                        className="py-2.5 px-4 rounded-xl border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-xs sm:text-sm font-semibold text-zinc-200 cursor-pointer transition-colors"
+                      >
+                        Syllabus
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <Link href="/dashboard/courses">
-                  <Button size="sm" className="font-bold text-xs gap-1.5 shadow-xs cursor-pointer">
-                    <Laptop size={15} weight="bold" />
-                    <span>Open LMS Dashboard</span>
-                    <ArrowRight size={13} weight="bold" />
-                  </Button>
-                </Link>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2">
-                <Link href="/login">
-                  <Button variant="ghost" size="sm" className="text-xs font-bold cursor-pointer">
-                    Sign In
-                  </Button>
-                </Link>
-                <Link href="/register">
-                  <Button variant="outline" size="sm" className="text-xs font-bold gap-1 cursor-pointer hidden sm:flex">
-                    <Buildings size={14} />
-                    <span>Register Campus</span>
-                  </Button>
-                </Link>
-                <Link href="/dashboard">
-                  <Button size="sm" className="text-xs font-bold gap-1 cursor-pointer shadow-xs">
-                    <span>Live LMS Demo</span>
-                    <ArrowRight size={13} weight="bold" />
-                  </Button>
-                </Link>
-              </div>
-            )}
-          </div>
-        </div>
-      </header>
-
-      <main className="flex-1 pb-24">
-        {/* HERO SECTION */}
-        <section className="relative overflow-hidden pt-12 pb-16 border-b border-border bg-gradient-to-b from-primary/5 via-card/50 to-background">
-          {/* Subtle Ambient Glow */}
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[350px] bg-primary/10 blur-[130px] rounded-full pointer-events-none -z-10" />
-
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 text-center space-y-5">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-primary/10 border border-primary/25 text-primary text-xs font-bold shadow-xs">
-              <Sparkle size={15} weight="fill" />
-              <span>Accredited Academic Course Offerings</span>
-            </div>
-
-            <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight text-foreground max-w-4xl mx-auto leading-tight">
-              One Unified Marketplace. <br />
-              <span className="text-primary">
-                Courses Offered Across All Institutions.
-              </span>
-            </h1>
-
-            <p className="text-sm sm:text-base text-muted-foreground max-w-2xl mx-auto leading-relaxed">
-              Explore official courses and certified specializations published by autonomous universities and institutes.
-              Enroll instantly with your campus credentials to launch interactive lectures, video streaming, and quizzes.
-            </p>
-
-            {/* Quick Metrics Bar */}
-            <div className="pt-6 grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-3xl mx-auto text-left">
-              <div className="p-3.5 rounded-2xl bg-card border border-border shadow-xs">
-                <span className="text-xs font-bold text-muted-foreground block">Partner Campuses</span>
-                <span className="text-xl font-extrabold text-foreground">{institutions.length || 5}+ Institutes</span>
-              </div>
-              <div className="p-3.5 rounded-2xl bg-card border border-border shadow-xs">
-                <span className="text-xs font-bold text-muted-foreground block">Active Offerings</span>
-                <span className="text-xl font-extrabold text-primary">{courses.length || 11} Programs</span>
-              </div>
-              <div className="p-3.5 rounded-2xl bg-card border border-border shadow-xs">
-                <span className="text-xs font-bold text-muted-foreground block">Institutional Credits</span>
-                <span className="text-xl font-extrabold text-foreground">Verified Transcripts</span>
-              </div>
-              <div className="p-3.5 rounded-2xl bg-card border border-border shadow-xs">
-                <span className="text-xs font-bold text-muted-foreground block">Enrollment Speed</span>
-                <span className="text-xl font-extrabold text-emerald-500">Instant Access</span>
-              </div>
+              ) : (
+                <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-8 space-y-4">
+                  <p className="text-xs font-mono uppercase tracking-wider text-zinc-400">
+                    Cohort Learning Network
+                  </p>
+                  <p className="font-heading text-2xl font-bold text-white">
+                    {institutions.length || 5}+ Partner Institutes · {courses.length || 11} Active Programs
+                  </p>
+                  <p className="text-sm text-zinc-400">
+                    Browse upcoming batches and self-paced tracks below.
+                  </p>
+                </div>
+              )}
             </div>
           </div>
         </section>
 
-        {/* INTERACTIVE CONTROLS & CATALOG */}
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-10">
-          {/* SEARCH & FILTERS CONTAINER */}
-          <div className="p-4 sm:p-6 rounded-2xl bg-card border border-border shadow-sm mb-10 space-y-5">
-            {/* Top Search & Level Bar */}
-            <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
-              {/* Search Input */}
-              <div className="relative flex-1">
-                <MagnifyingGlass size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  id="catalog-search"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search course title, code (e.g. FSD-01, CS-001), institution, or professor..."
-                  className="pl-10 pr-9 h-11 bg-background rounded-xl border-border text-xs sm:text-sm"
-                />
-                {search && (
-                  <button
-                    onClick={() => setSearch("")}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-                  >
-                    <X size={15} />
-                  </button>
-                )}
+        {/* 2. CLEAN SINGLE-STRIP FILTER BAR */}
+        <section id="catalog" className="max-w-7xl mx-auto px-4 sm:px-6 pt-10">
+          <div className="space-y-4 mb-8">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              {/* Domain Tabs */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                {DOMAIN_CATEGORIES.map((cat) => {
+                  const isActive = selectedDomain === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setSelectedDomain(cat.id)}
+                      className={cn(
+                        "relative px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold shrink-0 transition-colors cursor-pointer",
+                        isActive
+                          ? "text-primary-foreground"
+                          : "bg-card border border-border text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      {isActive && (
+                        <motion.span
+                          layoutId="course-domain-pill"
+                          transition={{ duration: 0.22, ease: EASE_OUT }}
+                          className="absolute inset-0 rounded-xl bg-primary -z-0"
+                        />
+                      )}
+                      <span className="relative z-10">{cat.label}</span>
+                    </button>
+                  );
+                })}
               </div>
 
-              {/* Level Filter Dropdown */}
-              <div className="flex items-center gap-2">
+              {/* Compact Search + Dropdowns */}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="relative w-full sm:w-64">
+                  <MagnifyingGlass
+                    size={16}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                  />
+                  <Input
+                    id="catalog-search"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search courses or mentors..."
+                    className="pl-9 pr-8 h-10 bg-card rounded-xl border-border text-xs sm:text-sm"
+                  />
+                  {search && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={() => setSearch("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+
                 <select
+                  aria-label="Filter by institute"
+                  value={selectedInstitution}
+                  onChange={(e) => setSelectedInstitution(e.target.value)}
+                  className="h-10 px-3 rounded-xl bg-card border border-border text-xs font-semibold text-foreground cursor-pointer"
+                >
+                  <option value="ALL">All Institutes</option>
+                  {institutions.map((inst) => (
+                    <option key={inst.id} value={inst.id}>
+                      {inst.name}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Filter by level"
                   value={selectedLevel}
                   onChange={(e) => setSelectedLevel(e.target.value)}
-                  className="h-11 px-3.5 rounded-xl bg-background border border-border text-xs font-bold text-foreground cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/40"
+                  className="h-10 px-3 rounded-xl bg-card border border-border text-xs font-semibold text-foreground cursor-pointer"
                 >
                   <option value="ALL">All Levels</option>
                   <option value="BEGINNER">Beginner</option>
@@ -331,133 +442,78 @@ function CoursesCatalogContent() {
                   <option value="ADVANCED">Advanced</option>
                 </select>
 
-                <select
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value)}
-                  className="h-11 px-3.5 rounded-xl bg-background border border-border text-xs font-bold text-foreground cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/40"
-                >
-                  <option value="featured">Featured Programs</option>
-                  <option value="credits-desc">Credits (Highest)</option>
-                  <option value="popular">Most Enrolled</option>
-                  <option value="newest">Recently Added</option>
-                </select>
+                {user && (
+                  <button
+                    type="button"
+                    aria-pressed={enrolledOnly}
+                    onClick={() => setEnrolledOnly((v) => !v)}
+                    className={cn(
+                      "h-10 px-3 rounded-xl border text-xs font-semibold transition-colors cursor-pointer",
+                      enrolledOnly
+                        ? "bg-emerald-600 text-white border-emerald-600"
+                        : "bg-card border-border text-foreground hover:bg-muted"
+                    )}
+                  >
+                    My Enrolled
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* DOMAIN CATEGORY PILLS */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 pt-1 no-scrollbar">
-              <span className="text-xs font-bold text-muted-foreground mr-1.5 shrink-0 flex items-center gap-1">
-                <Tag size={13} /> Domain:
-              </span>
-              {DOMAIN_CATEGORIES.map((cat) => {
-                const isActive = selectedDomain === cat.id;
-                return (
-                  <button
-                    key={cat.id}
-                    onClick={() => setSelectedDomain(cat.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition-all cursor-pointer ${
-                      isActive
-                        ? "bg-primary text-primary-foreground shadow-xs"
-                        : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
-                    }`}
-                  >
-                    {cat.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* INSTITUTION FILTER PILLS */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-t border-border/60 pt-3 no-scrollbar">
-              <span className="text-xs font-bold text-muted-foreground mr-1.5 shrink-0 flex items-center gap-1">
-                <Buildings size={13} /> Offering Institute:
-              </span>
-              <button
-                onClick={() => setSelectedInstitution("ALL")}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition-all cursor-pointer ${
-                  selectedInstitution === "ALL"
-                    ? "bg-foreground text-background shadow-xs"
-                    : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
-                }`}
-              >
-                All Institutions ({courses.length})
-              </button>
-              {institutions.map((inst) => {
-                const isActive = selectedInstitution === inst.id || selectedInstitution === inst.slug;
-                return (
-                  <button
-                    key={inst.id}
-                    onClick={() => setSelectedInstitution(inst.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 flex items-center gap-2 transition-all cursor-pointer ${
-                      isActive
-                        ? "bg-foreground text-background shadow-xs"
-                        : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
-                    }`}
-                  >
-                    <TenantLogo tenant={inst} size="xs" />
-                    <span>{inst.name}</span>
-                    <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-background/20 font-mono">
-                      {inst.courseCount || 1}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Active filter count & reset */}
-            <div className="flex items-center justify-between text-xs text-muted-foreground pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground border-b border-border pb-3">
               <span>
-                Showing <strong className="text-foreground">{filteredCourses.length}</strong> of {courses.length} courses
+                Showing <strong className="text-foreground">{filteredCourses.length}</strong> of{" "}
+                {courses.length} programs
               </span>
-              {(search || selectedInstitution !== "ALL" || selectedDomain !== "ALL" || selectedLevel !== "ALL") && (
-                <button
-                  onClick={() => {
-                    setSearch("");
-                    setSelectedInstitution("ALL");
-                    setSelectedDomain("ALL");
-                    setSelectedLevel("ALL");
-                  }}
-                  className="text-primary hover:underline font-bold cursor-pointer"
-                >
-                  Clear all filters
-                </button>
-              )}
+              <div className="flex items-center gap-4">
+                {activeInstObj?.slug && (
+                  <Link
+                    href={`/t/${activeInstObj.slug}/courses`}
+                    className="text-primary font-semibold hover:underline inline-flex items-center gap-1"
+                  >
+                    <span>Open {activeInstObj.name} Storefront</span>
+                    <ArrowRight size={12} weight="bold" />
+                  </Link>
+                )}
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="text-primary hover:underline font-semibold cursor-pointer"
+                  >
+                    Reset filters
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* COURSE CARDS GRID */}
+          {/* 3. HIGH-CONVERTING COHORT COURSE CARDS */}
           {loading ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 py-12">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 py-6">
               {[1, 2, 3, 4, 5, 6].map((i) => (
-                <div key={i} className="h-96 rounded-2xl bg-card border border-border animate-pulse p-6 space-y-4">
-                  <div className="h-44 bg-muted rounded-2xl w-full" />
+                <div
+                  key={i}
+                  className="h-[430px] rounded-2xl bg-card border border-border animate-pulse p-5 space-y-4"
+                >
+                  <div className="h-44 bg-muted rounded-xl w-full" />
                   <div className="h-4 bg-muted rounded w-3/4" />
                   <div className="h-3 bg-muted rounded w-1/2" />
-                  <div className="h-8 bg-muted rounded w-full mt-4" />
+                  <div className="h-10 bg-muted rounded w-full mt-4" />
                 </div>
               ))}
             </div>
           ) : filteredCourses.length === 0 ? (
             <div className="text-center py-20 bg-card rounded-2xl border border-border space-y-4 max-w-2xl mx-auto">
-              <div className="h-16 w-16 mx-auto rounded-2xl bg-muted flex items-center justify-center text-muted-foreground">
-                <BookOpen size={32} />
+              <div className="h-14 w-14 mx-auto rounded-2xl bg-muted flex items-center justify-center text-muted-foreground">
+                <BookOpen size={28} />
               </div>
-              <h3 className="text-xl font-extrabold text-foreground">No Courses Found</h3>
-              <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto">
-                No courses match your active search filters. Try broadening your keywords or clearing the institute filter.
+              <h3 className="font-heading text-xl font-bold text-foreground">No Programs Found</h3>
+              <p className="text-sm text-muted-foreground max-w-md mx-auto">
+                No programs match your active filters. Reset to browse all available cohorts.
               </p>
-              <Button
-                variant="outline"
-                size="sm"
-                className="font-bold cursor-pointer"
-                onClick={() => {
-                  setSearch("");
-                  setSelectedInstitution("ALL");
-                  setSelectedDomain("ALL");
-                  setSelectedLevel("ALL");
-                }}
-              >
-                Reset All Filters
+              <Button variant="outline" size="sm" className="font-bold cursor-pointer" onClick={resetAllFilters}>
+                Reset Filters
               </Button>
             </div>
           ) : (
@@ -467,239 +523,310 @@ function CoursesCatalogContent() {
                 const isEnrolled = !!enrolledMap[course.id]?.isEnrolled;
 
                 return (
-                  <Card
+                  <div
                     key={course.id}
-                    className="overflow-hidden flex flex-col justify-between rounded-2xl border-border hover:border-primary/50 hover:shadow-xl transition-all duration-300 group bg-card hover:-translate-y-1"
+                    className="rounded-2xl border border-border bg-card overflow-hidden flex flex-col justify-between hover:border-primary/50 transition-colors shadow-xs"
                   >
                     <div>
-                      {/* COURSE CARD BANNER / THUMBNAIL (Links to Detail Page) */}
-                      <Link href={`/courses/${course.id}`} className="block relative h-48 w-full overflow-hidden bg-muted/60 border-b border-border cursor-pointer group/thumb">
+                      <Link
+                        href={`/courses/${course.id}`}
+                        className="block relative h-48 w-full overflow-hidden bg-muted border-b border-border"
+                      >
                         <img
                           src={resolveCourseThumbnail(course)}
                           alt={course.title}
                           onError={(e) => handleCourseImageError(e, course)}
-                          className="w-full h-full object-cover group-hover/thumb:scale-105 transition-transform duration-500"
+                          className="w-full h-full object-cover"
                         />
-
-                        {/* Top Badges: Level & Credits */}
                         <div className="absolute top-3 left-3 flex items-center gap-1.5">
-                          <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border backdrop-blur-md ${levelInfo.color}`}>
+                          <span className="px-2.5 py-1 rounded-md bg-zinc-950/85 text-white text-[11px] font-mono font-semibold backdrop-blur-xs">
                             {levelInfo.label}
                           </span>
                         </div>
-
-                        <div className="absolute top-3 right-3 flex items-center gap-1.5">
-                          <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-background/80 backdrop-blur-md text-foreground border border-border shadow-xs flex items-center gap-1">
-                            <Sparkle size={12} weight="fill" className="text-amber-400" />
-                            <span>{course.credits || 3} Credits</span>
+                        <div className="absolute bottom-3 right-3">
+                          <span className="px-2.5 py-1 rounded-md bg-background/90 text-foreground text-[11px] font-mono font-semibold border border-border">
+                            {course.duration || "4 Weeks"}
                           </span>
                         </div>
-
-                        {/* If Enrolled Pill */}
                         {isEnrolled && (
                           <div className="absolute bottom-3 left-3">
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500 text-white shadow-xs backdrop-blur-xs">
-                              <CheckCircle size={13} weight="bold" />
-                              <span>Enrolled • In LMS</span>
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold bg-emerald-600 text-white">
+                              <CheckCircle size={12} weight="fill" />
+                              <span>Enrolled</span>
                             </span>
                           </div>
                         )}
                       </Link>
 
-                      {/* CARD CONTENT */}
                       <div className="p-5 space-y-4">
-                        {/* 1. INSTITUTION WHICH IS OFFERING THAT COURSE */}
-                        <div className="flex items-center justify-between gap-2 pb-1 border-b border-border/50">
-                          <button
-                            onClick={() => setSelectedInstitution(course.institution?.id || course.tenantId)}
-                            className="flex items-center gap-2 group/inst text-left cursor-pointer min-w-0"
-                            title={`Filter courses by ${course.institution?.name || "Institution"}`}
-                          >
-                            <TenantLogo 
-                              tenant={course.institution || { name: course.institution?.name, slug: course.institution?.slug }} 
-                              size="xs" 
+                        {/* Institute + Code */}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <TenantLogo
+                              tenant={
+                                course.institution || {
+                                  name: course.institution?.name,
+                                  slug: course.institution?.slug,
+                                }
+                              }
+                              size="xs"
                             />
-                            <span className="text-xs font-extrabold text-foreground group-hover/inst:text-primary transition-colors line-clamp-1">
-                              {course.institution?.name || "Academic Institution"}
+                            <span className="text-xs font-bold text-foreground truncate">
+                              {course.institution?.name || "Partner Institute"}
                             </span>
-                          </button>
-
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground uppercase shrink-0">
-                            {course.institution?.slug || "campus"}
+                          </div>
+                          <span className="text-[11px] font-mono font-bold text-primary bg-primary/10 px-2 py-0.5 rounded shrink-0">
+                            {course.code}
                           </span>
                         </div>
 
-                        {/* TITLE & DESCRIPTION (Links to Detail Page) */}
-                        <div className="space-y-1.5">
-                          <div className="flex items-center gap-2">
-                            <span className="text-[11px] font-mono font-bold text-primary px-1.5 py-0.2 rounded bg-primary/10">
-                              {course.code}
+                        {/* Title */}
+                        <Link href={`/courses/${course.id}`} className="block group">
+                          <h3 className="font-heading text-lg font-bold text-foreground group-hover:text-primary transition-colors leading-snug line-clamp-2">
+                            {course.title}
+                          </h3>
+                        </Link>
+
+                        {/* Outcomes / Program Highlights */}
+                        <ul className="space-y-1.5 text-xs text-muted-foreground">
+                          <li className="flex items-center gap-2">
+                            <Check size={14} weight="bold" className="text-primary shrink-0" />
+                            <span>Live Google Meet + HD recorded lessons</span>
+                          </li>
+                          <li className="flex items-center gap-2">
+                            <Check size={14} weight="bold" className="text-primary shrink-0" />
+                            <span>Quizzes, PDF assignments &amp; feedback</span>
+                          </li>
+                          <li className="flex items-center gap-2">
+                            <Check size={14} weight="bold" className="text-primary shrink-0" />
+                            <span>
+                              Mentor: <strong className="text-foreground">{course.teacher?.name || "Faculty Lead"}</strong> ·{" "}
+                              {course.credits || 3} Credits
                             </span>
-                          </div>
-                          <Link href={`/courses/${course.id}`} className="block group/title">
-                            <h3 className="text-base sm:text-lg font-extrabold text-foreground group-hover/title:text-primary transition-colors leading-snug cursor-pointer line-clamp-2">
-                              {course.title}
-                            </h3>
-                          </Link>
-                          <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
-                            {course.shortDescription || course.description || "Comprehensive academic syllabus and guided lectures."}
-                          </p>
-                        </div>
-
-                        {/* 2. DURATION, CREDIT, TEACHER SPECIFICATION */}
-                        <div className="p-3 rounded-2xl bg-secondary/50 border border-border/60 space-y-2.5">
-                          {/* Duration & Credit strip */}
-                          <div className="flex items-center justify-between text-xs">
-                            <div className="flex items-center gap-1.5 text-foreground font-semibold">
-                              <Clock size={15} className="text-primary" weight="bold" />
-                              <span>Duration: <strong>{course.duration || "4 Weeks"}</strong></span>
-                            </div>
-                            <div className="flex items-center gap-1.5 text-foreground font-semibold">
-                              <Sparkle size={15} className="text-amber-400" weight="bold" />
-                              <span>Credits: <strong>{course.credits || 3}</strong></span>
-                            </div>
-                          </div>
-
-                          {/* Teacher Row */}
-                          <div className="flex items-center gap-2.5 pt-2 border-t border-border/40">
-                            <div className="h-7 w-7 rounded-full bg-primary/15 text-primary flex items-center justify-center font-bold text-xs shrink-0">
-                              <ChalkboardTeacher size={16} weight="bold" />
-                            </div>
-                            <div className="flex flex-col min-w-0">
-                              <span className="text-xs font-bold text-foreground truncate">
-                                {course.teacher?.name || "Academic Faculty"}
-                              </span>
-                              <span className="text-[10px] text-muted-foreground truncate">
-                                {course.teacher?.title || "Lead Instructor"}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
+                          </li>
+                        </ul>
                       </div>
                     </div>
 
-                    {/* CARD FOOTER & ACTIONS */}
-                    <div className="p-5 pt-0 border-t border-border/40 mt-3 flex items-center justify-between gap-3">
-                      <Link
-                        href={`/courses/${course.id}`}
-                        className="text-xs font-bold text-muted-foreground hover:text-foreground flex items-center gap-1 cursor-pointer transition-colors"
-                      >
-                        <Eye size={14} />
-                        <span>View Details</span>
-                      </Link>
+                    {/* Strong Conversion Footer */}
+                    <div className="px-5 pb-5 pt-3 border-t border-border/60 space-y-2.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                          <CalendarBlank size={14} className="text-primary" />
+                          <span>Open Cohort</span>
+                        </span>
+                        <span className="font-mono font-bold text-emerald-700">
+                          Instant Access
+                        </span>
+                      </div>
 
-                      {isEnrolled ? (
-                        <Link href={`/dashboard/courses/${course.id}/learn`}>
-                          <Button size="sm" className="font-bold text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer shadow-xs">
-                            <span>Open LMS</span>
-                            <ArrowRight size={13} weight="bold" />
-                          </Button>
-                        </Link>
-                      ) : (
-                        <Link href={`/courses/${course.id}?enroll=true`}>
-                          <Button
-                            size="sm"
-                            className="font-bold text-xs gap-1.5 cursor-pointer shadow-xs"
-                          >
-                            <span>Course enrollment</span>
-                            <ArrowRight size={13} weight="bold" />
-                          </Button>
-                        </Link>
-                      )}
+                      <div className="flex items-center gap-2">
+                        {isEnrolled ? (
+                          <Link href={`/dashboard/courses/${course.id}/learn`} className="flex-1">
+                            <Button className="w-full font-bold text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer">
+                              <span>Continue Learning</span>
+                              <ArrowRight size={13} weight="bold" />
+                            </Button>
+                          </Link>
+                        ) : (
+                          <Link href={`/courses/${course.id}?enroll=true`} className="flex-1">
+                            <Button className="w-full font-bold text-xs gap-1.5 cursor-pointer">
+                              <span>Enroll in Batch</span>
+                              <ArrowRight size={13} weight="bold" />
+                            </Button>
+                          </Link>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCourseForDetail(course)}
+                          className="px-3 py-2 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground inline-flex items-center gap-1 cursor-pointer transition-colors"
+                          title="Quick Peek Syllabus"
+                        >
+                          <Eye size={14} />
+                          <span>Syllabus</span>
+                        </button>
+                      </div>
                     </div>
-                  </Card>
+                  </div>
                 );
               })}
             </div>
           )}
         </section>
 
-        {/* INSTITUTIONAL TRUST & PARTNERS BANNER */}
-        <section className="max-w-6xl mx-auto px-4 sm:px-6 mt-20 pt-10 border-t border-border text-center space-y-6">
-          <span className="text-xs font-bold text-muted-foreground tracking-wider uppercase">
-            Powered by Education-OS Multi-Tenant Architecture
-          </span>
-          <div className="flex flex-wrap items-center justify-center gap-8 opacity-80">
-            {institutions.slice(0, 5).map((inst) => (
-              <div key={inst.id} className="flex items-center gap-2">
-                <div className="h-8 w-8 rounded-xl bg-card border border-border flex items-center justify-center text-primary">
-                  <Buildings size={16} weight="bold" />
-                </div>
-                <span className="text-sm font-extrabold text-foreground">{inst.name}</span>
+        {/* 4. HOW EVERY COHORT WORKS */}
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 mt-16">
+          <div className="rounded-2xl border border-border bg-card p-6 sm:p-10 space-y-6">
+            <div className="max-w-2xl space-y-1.5">
+              <p className="text-xs font-mono uppercase tracking-widest text-primary font-semibold">
+                Student Experience
+              </p>
+              <h2 className="font-heading text-2xl sm:text-3xl font-bold text-foreground">
+                How every EducationOS program runs
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="p-5 rounded-xl bg-background border border-border space-y-2">
+                <span className="font-mono text-xs font-bold text-primary">01 · LIVE CLASSES</span>
+                <h3 className="font-heading font-bold text-base text-foreground">
+                  Interactive Mentor Sessions
+                </h3>
+                <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+                  Join scheduled Google Meet classes directly from your dashboard 10 minutes before start.
+                </p>
               </div>
-            ))}
+              <div className="p-5 rounded-xl bg-background border border-border space-y-2">
+                <span className="font-mono text-xs font-bold text-primary">02 · REPLAYS &amp; QUIZZES</span>
+                <h3 className="font-heading font-bold text-base text-foreground">
+                  HD Recordings &amp; Checkpoints
+                </h3>
+                <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+                  Rewatch lessons in 360p–1080p anytime and test your understanding with auto-graded quizzes.
+                </p>
+              </div>
+              <div className="p-5 rounded-xl bg-background border border-border space-y-2">
+                <span className="font-mono text-xs font-bold text-primary">03 · PROJECTS</span>
+                <h3 className="font-heading font-bold text-base text-foreground">
+                  Rubric Feedback &amp; Completion
+                </h3>
+                <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+                  Submit PDF assignments, get detailed instructor rubric scores, and track course completion.
+                </p>
+              </div>
+            </div>
           </div>
         </section>
+
+        {/* 5. PARTNER ACADEMIES DIRECTORY */}
+        {institutions.length > 0 && (
+          <section className="max-w-7xl mx-auto px-4 sm:px-6 mt-12 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-heading text-xl font-bold text-foreground">
+                Partner Institutes &amp; Academies
+              </h2>
+              <span className="text-xs text-muted-foreground">
+                Open an institute&apos;s dedicated campus portal
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {institutions.map((inst) => (
+                <Link
+                  key={inst.id}
+                  href={inst.slug ? `/t/${inst.slug}/courses` : `/courses?institution=${inst.id}`}
+                  className="p-4 rounded-xl border border-border bg-card hover:border-primary/40 flex items-center justify-between gap-3 transition-colors"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <TenantLogo tenant={inst} size="xs" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-foreground truncate">{inst.name}</p>
+                      <p className="text-[11px] font-mono text-muted-foreground">
+                        {inst.courseCount || 1} programs
+                      </p>
+                    </div>
+                  </div>
+                  <ArrowRight size={14} weight="bold" className="text-primary shrink-0" />
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
       </main>
 
-      {/* SYLLABUS & COURSE DETAILS MODAL */}
+      <SiteFooter />
+
+      {/* QUICK PEEK SYLLABUS MODAL */}
       {selectedCourseForDetail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-md animate-in fade-in">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-md"
+        >
           <div className="relative w-full max-w-2xl bg-card border border-border rounded-2xl shadow-2xl overflow-hidden p-6 sm:p-8 space-y-6 max-h-[90vh] overflow-y-auto">
             <button
+              type="button"
+              aria-label="Close modal"
               onClick={() => setSelectedCourseForDetail(null)}
               className="absolute top-5 right-5 h-8 w-8 rounded-full bg-muted flex items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
             >
               <X size={16} />
             </button>
 
-            <div className="space-y-2">
+            <div className="space-y-2 pr-8">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-mono font-bold text-primary px-2 py-0.5 rounded bg-primary/10">
                   {selectedCourseForDetail.code}
                 </span>
                 <span className="text-xs font-bold px-2 py-0.5 rounded bg-muted text-muted-foreground">
-                  {selectedCourseForDetail.duration}
+                  {selectedCourseForDetail.duration || "4 Weeks"}
                 </span>
               </div>
-              <h2 className="text-2xl font-black text-foreground tracking-tight">
+              <h2 className="font-heading text-2xl font-bold text-foreground tracking-tight">
                 {selectedCourseForDetail.title}
               </h2>
               <p className="text-xs text-muted-foreground">
-                Offered by <strong>{selectedCourseForDetail.institution?.name}</strong>
+                Offered by <strong>{selectedCourseForDetail.institution?.name || "Institute"}</strong>
               </p>
             </div>
 
-            {/* Specification Grid */}
             <div className="grid grid-cols-3 gap-3 p-3.5 rounded-2xl bg-secondary/40 border border-border">
               <div>
-                <span className="text-[10px] font-bold text-muted-foreground uppercase">Duration</span>
-                <span className="text-xs sm:text-sm font-extrabold text-foreground block">
+                <span className="text-[10px] font-bold text-muted-foreground uppercase">
+                  Duration
+                </span>
+                <span className="text-xs sm:text-sm font-bold text-foreground block">
                   {selectedCourseForDetail.duration || "4 Weeks"}
                 </span>
               </div>
               <div>
-                <span className="text-[10px] font-bold text-muted-foreground uppercase">Credits</span>
-                <span className="text-xs sm:text-sm font-extrabold text-foreground block">
+                <span className="text-[10px] font-bold text-muted-foreground uppercase">
+                  Credits
+                </span>
+                <span className="text-xs sm:text-sm font-bold text-foreground block">
                   {selectedCourseForDetail.credits || 3} Credits
                 </span>
               </div>
               <div>
-                <span className="text-[10px] font-bold text-muted-foreground uppercase">Faculty</span>
-                <span className="text-xs sm:text-sm font-extrabold text-foreground block truncate">
-                  {selectedCourseForDetail.teacher?.name || "Academic Lead"}
+                <span className="text-[10px] font-bold text-muted-foreground uppercase">
+                  Mentor
+                </span>
+                <span className="text-xs sm:text-sm font-bold text-foreground block truncate">
+                  {selectedCourseForDetail.teacher?.name || "Faculty Lead"}
                 </span>
               </div>
             </div>
 
-            {/* Description */}
             <div className="space-y-2">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Program Overview</h4>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Program Overview
+              </h4>
               <p className="text-xs sm:text-sm text-foreground/90 leading-relaxed">
-                {selectedCourseForDetail.description || selectedCourseForDetail.shortDescription || "Comprehensive academic syllabus and guided lectures covering core competencies, practical projects, and exam checkpoints."}
+                {selectedCourseForDetail.description ||
+                  selectedCourseForDetail.shortDescription ||
+                  "Comprehensive academic syllabus and guided lectures covering core competencies, practical projects, and exam checkpoints."}
               </p>
             </div>
 
-            {/* Action Bar */}
-            <div className="pt-4 border-t border-border flex items-center justify-between gap-4">
+            <div className="pt-4 border-t border-border flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <CheckCircle size={16} weight="bold" className="text-emerald-500" />
-                <span>Course availability and enrollment</span>
+                <Certificate size={16} weight="bold" className="text-emerald-600" />
+                <span>Instant cohort access upon enrollment</span>
               </div>
 
-              <Button asChild className="font-bold text-xs gap-1.5">
-                <Link href={`/courses/${selectedCourseForDetail.id}`}>Course details <ArrowRight size={14} /></Link>
-              </Button>
+              <div className="flex items-center gap-2.5">
+                <Link
+                  href={`/courses/${selectedCourseForDetail.id}`}
+                  className="px-4 py-2 rounded-xl border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground transition-colors"
+                >
+                  Full Syllabus
+                </Link>
+                <Link href={`/courses/${selectedCourseForDetail.id}?enroll=true`}>
+                  <Button className="font-bold text-xs gap-1.5 cursor-pointer">
+                    <span>Enroll in Batch</span>
+                    <ArrowRight size={14} />
+                  </Button>
+                </Link>
+              </div>
             </div>
           </div>
         </div>
@@ -710,14 +837,16 @@ function CoursesCatalogContent() {
 
 export default function CoursesCatalogPage() {
   return (
-    <Suspense fallback={
-      <div className="flex items-center justify-center min-h-screen bg-background">
-        <div className="flex items-center gap-3 text-muted-foreground font-bold">
-          <ArrowsClockwise size={20} className="animate-spin text-primary" />
-          <span>Loading Education-OS Course Network...</span>
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center min-h-[100dvh] bg-background">
+          <div className="flex items-center gap-3 text-muted-foreground font-bold">
+            <ArrowsClockwise size={20} className="animate-spin text-primary" />
+            <span>Loading Programs...</span>
+          </div>
         </div>
-      </div>
-    }>
+      }
+    >
       <CoursesCatalogContent />
     </Suspense>
   );

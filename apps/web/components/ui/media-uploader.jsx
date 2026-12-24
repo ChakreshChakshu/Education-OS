@@ -17,6 +17,29 @@ import {
   Play
 } from "@phosphor-icons/react";
 
+const EXTENSION_MIME_MAP = {
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  pdf: "application/pdf",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp"
+};
+
+function resolveMimeType(file) {
+  if (file.type) return file.type;
+  const ext = file.name.split(".").pop()?.toLowerCase();
+  return (ext && EXTENSION_MIME_MAP[ext]) || "application/octet-stream";
+}
+
+function formatFileSize(bytes) {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.round(bytes / 1024)} KB`;
+}
+
 /**
  * MediaUploader - Cloudflare R2 / Local Media Vault Uploader
  * Supports:
@@ -28,19 +51,23 @@ import {
 export function MediaUploader({ 
   onUploadSuccess, 
   accept = "video/*,application/pdf",
-  maxSizeMB = 74,
+  maxSizeMB = 1024,
   showPreview = true,
   className = ""
 }) {
   const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(null);
   const [transcodeStatus, setTranscodeStatus] = useState(null); // 'ENCODING' | 'READY' | null
   const [uploadedFile, setUploadedFile] = useState(null);
   const [error, setError] = useState(null);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const fileInputRef = useRef(null);
   const activeUpload = useRef(null);
-  const fileLimit = Math.min(74, maxSizeMB);
+  const fileLimit = Math.min(1024, maxSizeMB);
+  const limitLabel = fileLimit >= 1024 && fileLimit % 1024 === 0
+    ? `${fileLimit / 1024} GB`
+    : `${fileLimit} MB`;
   const publishFile = useEffectEvent((fileInfo) => {
     onUploadSuccess?.(fileInfo.url, fileInfo.filename, { ...fileInfo, id: fileInfo.mediaAssetId });
   });
@@ -58,7 +85,12 @@ export function MediaUploader({
       const result = await ApiClient.getMediaStatus(uploadedFile.mediaAssetId);
       if (!current) return;
       if (result.success && result.data.status === "READY") {
-        const ready = { ...uploadedFile, hlsUrl: result.data.hlsUrl, status: "READY" };
+        const ready = {
+          ...uploadedFile,
+          url: result.data.hlsUrl || uploadedFile.url,
+          hlsUrl: result.data.hlsUrl,
+          status: "READY"
+        };
         setUploadedFile(ready);
         setTranscodeStatus("READY");
         publishFile(ready);
@@ -77,24 +109,27 @@ export function MediaUploader({
     if (!file || activeUpload.current) return;
     const fileSizeMB = file.size / (1024 * 1024);
     if (fileSizeMB > fileLimit) {
-      setError(`File exceeds the ${fileLimit} MB upload limit.`);
+      setError(`File exceeds the ${limitLabel} upload limit.`);
       return;
     }
 
+    const mimeType = resolveMimeType(file);
     const upload = {};
     activeUpload.current = upload;
     setUploading(true);
+    setUploadProgress({ percent: 0, loaded: 0, total: file.size });
     setTranscodeStatus(null);
     setError(null);
     try {
-      const fileData = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = () => reject(new Error("Could not read the selected file."));
-        reader.readAsDataURL(file);
+      const res = await ApiClient.uploadMediaPresigned({
+        file,
+        mimeType,
+        onProgress: (progress) => {
+          if (activeUpload.current === upload) {
+            setUploadProgress(progress);
+          }
+        }
       });
-      if (activeUpload.current !== upload) return;
-      const res = await ApiClient.uploadMediaFile({ filename: file.name, fileData, mimeType: file.type });
       if (activeUpload.current !== upload) return;
       if (!res.success) {
         setError(res.error || "Could not upload the file.");
@@ -106,8 +141,8 @@ export function MediaUploader({
         mediaAssetId: res.data.id,
         status: res.data.status,
         filename: res.data.filename || file.name,
-        mimeType: res.data.mimeType || file.type,
-        sizeFormatted: fileSizeMB > 1 ? `${fileSizeMB.toFixed(1)} MB` : `${Math.round(file.size / 1024)} KB`
+        mimeType: res.data.mimeType || mimeType,
+        sizeFormatted: formatFileSize(file.size)
       };
       setUploadedFile(fileInfo);
       setTranscodeStatus(fileInfo.status);
@@ -118,6 +153,7 @@ export function MediaUploader({
       if (activeUpload.current === upload) {
         activeUpload.current = null;
         setUploading(false);
+        setUploadProgress(null);
       }
     }
   };
@@ -178,13 +214,29 @@ export function MediaUploader({
               </div>
             )}
 
-            <div className="space-y-1 max-w-sm">
+            <div className="space-y-1 max-w-sm w-full">
               <p className="text-sm font-bold text-foreground">
-                {uploading ? "Uploading media…" : "Click or drag & drop lecture media"}
+                {uploading
+                  ? `Uploading media… ${uploadProgress ? `${uploadProgress.percent}%` : ""}`
+                  : "Click or drag & drop lecture media"}
               </p>
-              <p className="text-xs text-muted-foreground font-medium">
-                Accepts MP4, WebM, MOV, or PDF documents up to {fileLimit} MB
-              </p>
+              {uploading && uploadProgress ? (
+                <div className="space-y-1.5 pt-1">
+                  <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
+                    <div
+                      className="h-full bg-primary transition-all duration-150"
+                      style={{ width: `${uploadProgress.percent}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] font-mono text-muted-foreground">
+                    {formatFileSize(uploadProgress.loaded)} / {formatFileSize(uploadProgress.total)}
+                  </p>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground font-medium">
+                  Accepts MP4, WebM, MOV, or PDF documents up to {limitLabel}
+                </p>
+              )}
             </div>
 
           </div>
