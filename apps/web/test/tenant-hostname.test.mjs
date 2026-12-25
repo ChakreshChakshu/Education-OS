@@ -28,6 +28,20 @@ test('only a single tenant label under a supported root selects a tenant', () =>
   }
 });
 
+test('local wildcard hosts (localhost and lvh.me) are rejected in production', (t) => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  t.after(() => {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+  });
+
+  const root = 'academy.example.co.uk';
+  assert.equal(getTenantSubdomain('stem-campus.localhost:3000', root), null);
+  assert.equal(getTenantSubdomain('stem-campus.lvh.me:3000', root), null);
+  assert.equal(getTenantSubdomain(`stem-campus.${root}`, root), 'stem-campus');
+});
+
 test('workspace selection preserves the preferred tenant on the apex and checks tenant subdomains', (t) => {
   setRootDomain(t, 'academy.example.co.uk');
   const north = { id: 'north', slug: 'north-campus' };

@@ -48,7 +48,12 @@ class PostgresQueueProvider extends QueueProvider {
     this._pool = new pg.Pool({
       connectionString: connStr,
       ssl: { rejectUnauthorized: true },
-      max: 10
+      max: 10,
+      connectionTimeoutMillis: 10_000,
+      idleTimeoutMillis: 30_000
+    });
+    this._pool.on('error', (err) => {
+      console.error('[PostgresQueueProvider] Idle pool client error:', err.message);
     });
 
     return this._pool;
@@ -67,16 +72,19 @@ class PostgresQueueProvider extends QueueProvider {
     const priority = Number.isInteger(options.priority) ? options.priority : 0;
     const maxAttempts = options.maxAttempts || 5;
     const delaySeconds = options.delaySeconds || 0;
+    const idempotencyKey = options.idempotencyKey || payload?.idempotencyKey || payload?._idempotencyKey || null;
     const serializedPayload = typeof payload === 'string' ? payload : JSON.stringify(payload || {});
 
     const sql = `
       INSERT INTO jobs (
-        id, job_name, queue_name, payload, status, priority,
+        id, job_name, queue_name, idempotency_key, payload, status, priority,
         attempts, max_attempts, available_at, created_at
       ) VALUES (
-        $1, $2, $3, $4, 'PENDING', $5,
-        0, $6, NOW() + ($7 * INTERVAL '1 second'), NOW()
+        $1, $2, $3, $4, $5, 'PENDING', $6,
+        0, $7, NOW() + ($8 * INTERVAL '1 second'), NOW()
       )
+      ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL AND status IN ('PENDING', 'RUNNING', 'COMPLETED')
+      DO NOTHING
       RETURNING *
     `;
 
@@ -84,17 +92,29 @@ class PostgresQueueProvider extends QueueProvider {
       id,
       jobName,
       queueName,
+      idempotencyKey,
       serializedPayload,
       priority,
       maxAttempts,
       delaySeconds
     ]);
 
-    const row = res.rows[0];
+    let row = res.rows[0];
+    if (!row && idempotencyKey) {
+      const existing = await client.query(
+        `SELECT * FROM jobs
+         WHERE idempotency_key = $1 AND status IN ('PENDING', 'RUNNING', 'COMPLETED')
+         ORDER BY created_at DESC LIMIT 1`,
+        [idempotencyKey]
+      );
+      row = existing.rows[0];
+    }
+
     return {
       id: row.id,
       jobName: row.job_name,
       queueName: row.queue_name,
+      idempotencyKey: row.idempotency_key || null,
       payload: typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload,
       status: row.status,
       priority: row.priority,
@@ -103,6 +123,16 @@ class PostgresQueueProvider extends QueueProvider {
       availableAt: row.available_at,
       createdAt: row.created_at
     };
+  }
+
+  async hasCompletedIdempotencyKey(idempotencyKey) {
+    if (!idempotencyKey) return false;
+    const client = await this._getQueryClient();
+    const { rows } = await client.query(
+      `SELECT 1 FROM jobs WHERE idempotency_key = $1 AND status = 'COMPLETED' LIMIT 1`,
+      [idempotencyKey]
+    );
+    return rows.length > 0;
   }
 
   async dequeue(queueName = 'default', limit = 1, leaseSeconds = 120) {
@@ -243,7 +273,7 @@ class PostgresQueueProvider extends QueueProvider {
     const sql = `
       UPDATE jobs
       SET status = 'CANCELLED', failed_at = NOW()
-      WHERE id = $1
+      WHERE id = $1 AND status = 'PENDING'
       RETURNING id, status
     `;
     const res = await client.query(sql, [jobId]);

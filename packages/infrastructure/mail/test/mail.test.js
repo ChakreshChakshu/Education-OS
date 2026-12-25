@@ -83,3 +83,37 @@ test('ResendMailProvider throws clear descriptive error when Resend API returns 
     /\[ResendMailProvider\] Failed to send email: Domain not verified/
   );
 });
+
+test('ResendMailProvider fails fast in production when RESEND_API_KEY is missing and aborts on timeout', async (t) => {
+  const prevEnv = process.env.NODE_ENV;
+  const prevKey = process.env.RESEND_API_KEY;
+  process.env.NODE_ENV = 'production';
+  delete process.env.RESEND_API_KEY;
+  t.after(() => {
+    process.env.NODE_ENV = prevEnv;
+    if (prevKey === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = prevKey;
+  });
+
+  const provider = new ResendMailProvider({ apiKey: '' });
+  await assert.rejects(
+    () => provider.sendMail({
+      to: 'prod@example.test',
+      subject: 'Prod Alert',
+      html: '<p>Hello</p>'
+    }),
+    /RESEND_API_KEY is required in production/
+  );
+
+  const slowProvider = new ResendMailProvider({
+    apiKey: 're_test_key',
+    timeoutMs: 25,
+    fetchFn: (_url, { signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason || new Error('Aborted')));
+    })
+  });
+  await assert.rejects(
+    () => slowProvider.sendMail({ to: 'slow@example.test', subject: 'Timeout', html: '<p>Hi</p>' }),
+    /timed out after 25ms/
+  );
+});

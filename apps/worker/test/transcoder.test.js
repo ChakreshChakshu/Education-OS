@@ -226,6 +226,81 @@ test('Video transcoding processor streams chunks to R2, skips local mirror, and 
   assert.equal(fs.existsSync(mirroredOutput), false);
 });
 
+test('Video transcoding reuses shared dbClient and cleans up partial R2 orphans on mid-stream failure', async (t) => {
+  const savedEnv = {
+    R2_ACCOUNT_ID: process.env.R2_ACCOUNT_ID,
+    R2_BUCKET_NAME: process.env.R2_BUCKET_NAME,
+    R2_PRIVATE_BUCKET_NAME: process.env.R2_PRIVATE_BUCKET_NAME
+  };
+  process.env.R2_ACCOUNT_ID = 'test-account';
+  process.env.R2_PRIVATE_BUCKET_NAME = 'test-private-bucket';
+  delete process.env.R2_BUCKET_NAME;
+
+  t.after(() => {
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
+  const { PROCESSORS } = require('../src/processors');
+  const { JOBS } = require('../src/jobs');
+  const { R2StorageProvider } = require('../../../packages/infrastructure/storage/src');
+  const mediaAssetId = randomUUID();
+  const tenantId = randomUUID();
+  const storageKey = `private/${tenantId}/${mediaAssetId}-source.mp4`;
+  const sourceVideoPath = path.join(TEST_SCRATCH, 'r2_source.mp4');
+  const sourceBuffer = fs.readFileSync(sourceVideoPath);
+
+  let uploadAttempts = 0;
+  const cleanedPrefixes = [];
+  let disconnectedCalled = false;
+
+  t.mock.method(R2StorageProvider.prototype, 'downloadToFile', async (key, dest) => {
+    assert.equal(key, storageKey);
+    fs.writeFileSync(dest, sourceBuffer);
+    return true;
+  });
+  t.mock.method(R2StorageProvider.prototype, 'uploadFromFile', async () => {
+    uploadAttempts++;
+    if (uploadAttempts >= 2) {
+      throw new Error('Simulated R2 network drop');
+    }
+  });
+  t.mock.method(R2StorageProvider.prototype, 'deletePrefix', async (prefix) => {
+    cleanedPrefixes.push(prefix);
+    return 1;
+  });
+
+  const sharedDbClient = {
+    query: async (sql) => {
+      if (sql.startsWith('SELECT')) {
+        return { rows: [{ tenant_id: tenantId, storage_key: storageKey, storage_url: null }] };
+      }
+      return { rows: [] };
+    },
+    disconnect: async () => { disconnectedCalled = true; }
+  };
+
+  await assert.rejects(
+    PROCESSORS[JOBS.VIDEO_TRANSCODE]({ mediaAssetId, tenantId }, {}, { dbClient: sharedDbClient }),
+    /Simulated R2 network drop/
+  );
+  assert.equal(disconnectedCalled, false);
+  assert.deepEqual(cleanedPrefixes, [`private/hls/${mediaAssetId}/`]);
+});
+
+test('VideoTranscoder enforces ffmpegTimeoutMs and aborts long encodes', async () => {
+  const transcoder = new VideoTranscoder();
+  const testVideoPath = path.join(TEST_SCRATCH, 'synthetic_test.mp4');
+  const timeoutOutDir = path.join(TEST_SCRATCH, 'hls_timeout_out');
+
+  await assert.rejects(
+    transcoder.transcodeHLS(testVideoPath, timeoutOutDir, { ffmpegTimeoutMs: 1 }),
+    /timed out|aborted/i
+  );
+});
+
 test('Email processor renders a student invitation without sending mail', async (t) => {
   const { ResendMailProvider } = require('../../../packages/infrastructure/mail/src');
   t.mock.method(ResendMailProvider.prototype, 'sendMail', async (message) => {

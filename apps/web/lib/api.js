@@ -2,6 +2,20 @@ import { resolveApiOrigin } from './api-origin.mjs';
 
 const apiOrigin = resolveApiOrigin(process.env.API_ORIGIN, process.env.NEXT_PUBLIC_API_URL);
 const API_BASE_URL = typeof window === 'undefined' ? `${apiOrigin}/api/v1` : '/api/v1';
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const UPLOAD_REQUEST_TIMEOUT_MS = 120_000;
+
+function readStoredUser() {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem('eos_user');
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
 
 // Reads the non-httpOnly csrf_token cookie the API sets on login/refresh. It's
 // deliberately readable by JS — the double-submit check just confirms this
@@ -48,9 +62,43 @@ class ApiClient {
     return this._refreshInFlight;
   }
 
+  static async _fetchWithTimeout(url, { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, signal: externalSignal, ...options } = {}) {
+    if (externalSignal?.aborted) {
+      throw externalSignal.reason instanceof Error ? externalSignal.reason : new Error('Request aborted');
+    }
+
+    const controller = new AbortController();
+    let timedOut = false;
+    const onExternalAbort = () => controller.abort(externalSignal.reason);
+    if (externalSignal) {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
+    const timer = timeoutMs > 0
+      ? setTimeout(() => {
+        timedOut = true;
+        controller.abort(new Error(`Request timed out after ${timeoutMs}ms`));
+      }, timeoutMs)
+      : null;
+
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } catch (err) {
+      if (timedOut) {
+        throw new Error(`Request timed out after ${timeoutMs}ms`);
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    }
+  }
+
   // Shared fetch wrapper for authenticated internal routes: sends cookies, attaches
   // the CSRF header on mutations, and retries once after a silent refresh on a 401.
-  static async _authorizedFetch(url, { tenantId, retryOnUnauthorized = true, ...options } = {}) {
+  static async _authorizedFetch(url, { tenantId, retryOnUnauthorized = true, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, ...options } = {}) {
     const mutating = !['GET', 'HEAD', 'OPTIONS'].includes((options.method || 'GET').toUpperCase());
     const extraHeaders = {
       ...(typeof options.body === 'string' ? { 'Content-Type': 'application/json' } : {}),
@@ -59,16 +107,17 @@ class ApiClient {
     };
     const build = () => ({
       ...options,
+      timeoutMs,
       credentials: 'include',
       headers: this.getHeaders(extraHeaders, { mutating })
     });
 
-    let res = await fetch(url, build());
+    let res = await this._fetchWithTimeout(url, build());
 
     if (retryOnUnauthorized && res.status === 401) {
       const refreshed = await this._tryRefreshAccessToken();
       if (refreshed) {
-        res = await fetch(url, build());
+        res = await this._fetchWithTimeout(url, build());
       }
     }
 
@@ -77,22 +126,20 @@ class ApiClient {
 
   static async checkSlug(slug) {
     try {
-      const res = await fetch(`${API_BASE_URL}/public/auth/check-slug?slug=${encodeURIComponent(slug)}`);
+      const res = await this._fetchWithTimeout(`${API_BASE_URL}/public/auth/check-slug?slug=${encodeURIComponent(slug)}`);
       const data = await res.json();
       return data;
     } catch (err) {
-      console.error('API checkSlug Error:', err.message);
       return { success: false, available: false, error: err.message };
     }
   }
 
   static async getPublicTenantBySlug(slug) {
     try {
-      const res = await fetch(`${API_BASE_URL}/public/tenants/${encodeURIComponent(slug)}`);
+      const res = await this._fetchWithTimeout(`${API_BASE_URL}/public/tenants/${encodeURIComponent(slug)}`);
       const data = await res.json();
       return data;
     } catch (err) {
-      console.error('API getPublicTenantBySlug Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -111,7 +158,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Registration failed');
       return data;
     } catch (err) {
-      console.error('API registerUser Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -130,7 +176,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Login failed');
       return data;
     } catch (err) {
-      console.error('API loginUser Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -156,7 +201,6 @@ class ApiClient {
       });
       return await res.json();
     } catch (err) {
-      console.error('API logout Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -180,7 +224,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Tenant creation failed');
       return data;
     } catch (err) {
-      console.error('API createTenant Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -197,24 +240,22 @@ class ApiClient {
 
       const qs = searchParams.toString();
       const url = `${API_BASE_URL}/public/courses${qs ? `?${qs}` : ''}`;
-      const res = await fetch(url);
+      const res = await this._fetchWithTimeout(url);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to fetch public courses');
       return data;
     } catch (err) {
-      console.error('API getPublicCourses Error:', err.message);
       return { success: false, data: [], institutions: [], error: err.message };
     }
   }
 
   static async getPublicCourseById(courseId) {
     try {
-      const res = await fetch(`${API_BASE_URL}/public/courses/${courseId}`);
+      const res = await this._fetchWithTimeout(`${API_BASE_URL}/public/courses/${courseId}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to fetch public course');
       return data;
     } catch (err) {
-      console.error('API getPublicCourseById Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -226,7 +267,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Failed to fetch courses');
       return data;
     } catch (err) {
-      console.error('API getCourses Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -238,7 +278,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Failed to fetch course details');
       return data;
     } catch (err) {
-      console.error('API getCourseById Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -253,7 +292,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Course creation failed');
       return data;
     } catch (err) {
-      console.error('API createCourse Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -265,7 +303,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Failed to fetch modules');
       return data;
     } catch (err) {
-      console.error('API getCourseModules Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -280,7 +317,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Module creation failed');
       return data;
     } catch (err) {
-      console.error('API createCourseModule Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -295,7 +331,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Module update failed');
       return data;
     } catch (err) {
-      console.error('API updateCourseModule Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -321,7 +356,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Module deletion failed');
       return data;
     } catch (err) {
-      console.error('API deleteCourseModule Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -353,6 +387,10 @@ class ApiClient {
       };
       xhr.onerror = () => {
         reject(new Error('Direct storage upload failed. Verify Cloudflare R2 CORS allows PUT requests from this origin.'));
+      };
+      xhr.timeout = 15 * 60 * 1000;
+      xhr.ontimeout = () => {
+        reject(new Error('Direct storage upload timed out.'));
       };
       xhr.send(file);
     });
@@ -408,7 +446,6 @@ class ApiClient {
       }
       return confirmData;
     } catch (err) {
-      console.error('API uploadMediaPresigned Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -417,6 +454,7 @@ class ApiClient {
     try {
       const res = await this._authorizedFetch(`${API_BASE_URL}/internal/media/upload`, {
         method: 'POST',
+        timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
         body: JSON.stringify({ filename, fileData, mimeType })
       });
       const text = await res.text();
@@ -429,7 +467,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || `Media upload failed (${res.status})`);
       return data;
     } catch (err) {
-      console.error('API uploadMediaFile Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -441,7 +478,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Failed to fetch media status');
       return data;
     } catch (err) {
-      console.error('API getMediaStatus Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -458,13 +494,12 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || fallbackError);
       return data;
     } catch (err) {
-      console.error(`API ${label} Error:`, err.message);
       return { success: false, error: err.message };
     }
   }
 
   static async completeLesson({ studentUserId, lessonModuleId, batchId }) {
-    const activeUser = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('eos_user') || '{}') : {};
+    const activeUser = readStoredUser();
     const resolvedUserId = studentUserId || activeUser.id || activeUser.userId;
     if (!resolvedUserId) return { success: false, error: 'User not authenticated' };
     return this._learningRequest('/lessons/complete', {
@@ -477,19 +512,20 @@ class ApiClient {
 
   static async getCourseProgress(courseId, studentUserId, { tenantId } = {}) {
     try {
-      const activeUser = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('eos_user') || '{}') : {};
+      const activeUser = readStoredUser();
       const resolvedUserId = studentUserId || activeUser.id || activeUser.userId;
-      if (!resolvedUserId) return { success: false, data: { completedLessonIds: [], progressPercent: 0 } };
+      if (!resolvedUserId) {
+        return { success: false, error: 'User not authenticated', data: { completedLessonIds: [], progressPercent: 0 } };
+      }
       const res = await this._authorizedFetch(`${API_BASE_URL}/internal/learning/courses/${courseId}/progress?studentUserId=${resolvedUserId}`, { tenantId });
       if (res.status === 403) {
-        return { success: false, data: { completedLessonIds: [], progressPercent: 0 } };
+        return { success: false, error: 'Forbidden', data: { completedLessonIds: [], progressPercent: 0 } };
       }
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to fetch course progress');
       return data;
     } catch (err) {
-      console.error('API getCourseProgress Error:', err.message);
-      return { success: false, data: { completedLessonIds: [], progressPercent: 0 } };
+      return { success: false, error: err.message, data: { completedLessonIds: [], progressPercent: 0 } };
     }
   }
 
@@ -571,7 +607,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Failed to fetch user profile');
       return data;
     } catch (err) {
-      console.error('API getUserProfile Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -586,7 +621,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Failed to update profile');
       return data;
     } catch (err) {
-      console.error('API updateUserProfile Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -601,7 +635,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Failed to change password');
       return data;
     } catch (err) {
-      console.error('API changePassword Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -613,7 +646,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Failed to fetch tenant settings');
       return data;
     } catch (err) {
-      console.error('API getTenantSettings Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -629,7 +661,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Failed to update tenant settings');
       return data;
     } catch (err) {
-      console.error('API updateTenantSettings Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -676,7 +707,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Failed to fetch enrollments');
       return data;
     } catch (err) {
-      console.error('API getEnrollments Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -725,7 +755,6 @@ class ApiClient {
       if (!res.ok) throw new Error((data.error && data.error !== 'Bad Request' ? data.error : data.message || data.error) || 'Failed to enroll student');
       return data;
     } catch (err) {
-      console.error('API enrollStudent Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -740,7 +769,6 @@ class ApiClient {
       if (!res.ok) throw new Error((data.error && data.error !== 'Bad Request' ? data.error : data.message || data.error) || 'Failed to update enrollment');
       return data;
     } catch (err) {
-      console.error('API updateEnrollment Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -754,7 +782,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Failed to delete enrollment');
       return data;
     } catch (err) {
-      console.error('API deleteEnrollment Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -781,7 +808,6 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Failed to fetch batches');
       return data;
     } catch (err) {
-      console.error('API getBatches Error:', err.message);
       return { success: false, error: err.message };
     }
   }
@@ -796,14 +822,13 @@ class ApiClient {
       if (!res.ok) throw new Error(data.error || 'Failed to create batch');
       return data;
     } catch (err) {
-      console.error('API createBatch Error:', err.message);
       return { success: false, error: err.message };
     }
   }
 
   static async verifyActivationToken(token) {
     try {
-      const res = await fetch(`${API_BASE_URL}/public/auth/verify-activation-token?token=${encodeURIComponent(token)}`);
+      const res = await this._fetchWithTimeout(`${API_BASE_URL}/public/auth/verify-activation-token?token=${encodeURIComponent(token)}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Invalid or expired activation link');
       return data;
@@ -875,7 +900,7 @@ class ApiClient {
   // Storefront Public APIs
   static async getStorefront(slug) {
     try {
-      const res = await fetch(`${API_BASE_URL}/public/storefront/${encodeURIComponent(slug)}`, {
+      const res = await this._fetchWithTimeout(`${API_BASE_URL}/public/storefront/${encodeURIComponent(slug)}`, {
         cache: 'no-store'
       });
       const data = await res.json();
@@ -888,7 +913,7 @@ class ApiClient {
 
   static async getStorefrontCourses(slug) {
     try {
-      const res = await fetch(`${API_BASE_URL}/public/storefront/${encodeURIComponent(slug)}/courses`, {
+      const res = await this._fetchWithTimeout(`${API_BASE_URL}/public/storefront/${encodeURIComponent(slug)}/courses`, {
         cache: 'no-store'
       });
       const data = await res.json();
@@ -901,7 +926,7 @@ class ApiClient {
 
   static async getStorefrontCourse(slug, courseId) {
     try {
-      const res = await fetch(`${API_BASE_URL}/public/storefront/${encodeURIComponent(slug)}/courses/${encodeURIComponent(courseId)}`, {
+      const res = await this._fetchWithTimeout(`${API_BASE_URL}/public/storefront/${encodeURIComponent(slug)}/courses/${encodeURIComponent(courseId)}`, {
         cache: 'no-store'
       });
       const data = await res.json();
@@ -1144,7 +1169,7 @@ class ApiClient {
 
   static async adminLogin(email, password) {
     try {
-      const res = await fetch(`${API_BASE_URL}/admin/login`, {
+      const res = await this._fetchWithTimeout(`${API_BASE_URL}/admin/login`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

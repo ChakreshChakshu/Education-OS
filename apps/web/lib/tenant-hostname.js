@@ -8,8 +8,9 @@ export function getTenantSubdomain(host, rootDomain = process.env.NEXT_PUBLIC_RO
   const hostname = normalizeHostname(host);
   if (!hostname) return null;
 
-  // Check the configured domain first. It may itself be under a local wildcard domain.
-  const roots = [normalizeHostname(rootDomain), 'lvh.me', 'localhost'].filter(Boolean);
+  // Check the configured domain first; only allow localhost/lvh.me wildcards outside production.
+  const devRoots = process.env.NODE_ENV === 'production' ? [] : ['lvh.me', 'localhost'];
+  const roots = [normalizeHostname(rootDomain), ...devRoots].filter(Boolean);
   for (const root of roots) {
     if (hostname === root) return null;
     if (hostname.endsWith(`.${root}`)) {

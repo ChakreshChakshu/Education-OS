@@ -202,17 +202,12 @@ async function teamRoutes(fastify, options) {
         }
       }
 
-      await db.query('UPDATE users SET status = $2, updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL', [
-        targetUserId,
-        nextStatus
-      ]);
-      if (nextStatus === 'SUSPENDED') {
-        await db.query('UPDATE user_sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL', [
-          targetUserId
-        ]);
-      }
+      await db.query(
+        `UPDATE role_assignments SET status = $3 WHERE tenant_id = $1 AND user_id = $2`,
+        [request.tenantId, targetUserId, nextStatus]
+      );
 
-      return { success: true, data: { userId: targetUserId, status: nextStatus } };
+      return { success: true, data: { userId: targetUserId, tenantId: request.tenantId, status: nextStatus } };
     }
   );
 }

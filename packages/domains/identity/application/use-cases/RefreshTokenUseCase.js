@@ -16,6 +16,12 @@ class RefreshTokenUseCase {
     const incomingHash = crypto.createHash('sha256').update(refreshToken).digest('hex');
     const session = await this.userSessionRepository.findActiveByRefreshTokenHash(incomingHash);
     if (!session) {
+      if (typeof this.userSessionRepository.findByRefreshTokenHash === 'function') {
+        const prior = await this.userSessionRepository.findByRefreshTokenHash(incomingHash);
+        if (prior?.revokedAt && typeof this.userSessionRepository.revokeAllForUser === 'function') {
+          await this.userSessionRepository.revokeAllForUser(prior.userId);
+        }
+      }
       return Result.fail('Invalid or expired refresh token.');
     }
 

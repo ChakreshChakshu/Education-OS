@@ -38,6 +38,8 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
   const containerRef = useRef(null);
   const hlsRef = useRef(null);
   const controlsTimeoutRef = useRef(null);
+  const burstTimeoutRef = useRef(null);
+  const resumeToastTimeoutRef = useRef(null);
   const initialSeekDoneRef = useRef(false);
 
   useImperativeHandle(ref, () => ({
@@ -74,6 +76,8 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
   const [activeBitrateName, setActiveBitrateName] = useState(null); // e.g. '720p', '1080p'
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const [settingsTab, setSettingsTab] = useState("main"); // 'main' | 'quality' | 'speed'
+  const [errorMessage, setErrorMessage] = useState(null);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   // Format time MM:SS or HH:MM:SS
   const formatTime = (seconds) => {
@@ -107,11 +111,28 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
         videoRef.current.currentTime = initialTime;
         setCurrentTime(initialTime);
         setResumeToast({ time: initialTime });
-        setTimeout(() => setResumeToast(null), 6000);
+        if (resumeToastTimeoutRef.current) clearTimeout(resumeToastTimeoutRef.current);
+        resumeToastTimeoutRef.current = setTimeout(() => setResumeToast(null), 6000);
       }
     }
     initialSeekDoneRef.current = true;
   }, [initialTime]);
+
+  useEffect(() => {
+    return () => {
+      if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current);
+      if (burstTimeoutRef.current) clearTimeout(burstTimeoutRef.current);
+      if (resumeToastTimeoutRef.current) clearTimeout(resumeToastTimeoutRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const syncFullscreen = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement && document.fullscreenElement === containerRef.current));
+    };
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    return () => document.removeEventListener("fullscreenchange", syncFullscreen);
+  }, []);
 
   // Initialize HLS.js or native playback
   useEffect(() => {
@@ -144,11 +165,17 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
       if (await refreshMediaSession()) {
         resumeAt = position;
         video.load();
+        return;
+      }
+      if (!disposed) {
+        setIsBuffering(false);
+        setErrorMessage("Could not play this video stream. Please check your connection and try again.");
       }
     };
 
     // Reset states
     setCurrentTime(0);
+    setErrorMessage(null);
     setIsBuffering(true);
     initialSeekDoneRef.current = false;
 
@@ -208,11 +235,11 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
       hls.on(Hls.Events.FRAG_LOADED, () => {
         triedRefresh = false;
       });
+      let mediaRecoveries = 0;
       hls.on(Hls.Events.ERROR, async (event, data) => {
         if (data.fatal) {
           switch (data.type) {
             case Hls.ErrorTypes.NETWORK_ERROR:
-              console.warn("[HlsPlayer] Fatal network error, recovering...", data);
               if (isManagedMedia && [401, 404].includes(data.response?.code)) {
                 if (await refreshMediaSession()) {
                   if (data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR) {
@@ -222,23 +249,34 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
                   }
                 } else if (!disposed) {
                   setIsBuffering(false);
+                  setErrorMessage("Video access expired or unavailable. Refresh or retry playback.");
                 }
                 return;
               }
               if (fallbackUrl && hls.url !== fallbackUrl) {
-                console.info("[HlsPlayer] Falling back to secondary stream URL:", fallbackUrl);
                 hls.loadSource(fallbackUrl);
                 return;
               }
+              setIsBuffering(false);
+              setErrorMessage("Network error while loading video stream.");
               hls.startLoad();
               break;
             case Hls.ErrorTypes.MEDIA_ERROR:
-              console.warn("[HlsPlayer] Fatal media error, recovering...", data);
-              hls.recoverMediaError();
+              if (mediaRecoveries < 2) {
+                mediaRecoveries += 1;
+                hls.recoverMediaError();
+              } else {
+                hls.destroy();
+                hlsRef.current = null;
+                setIsBuffering(false);
+                setErrorMessage("This video stream could not be decoded.");
+              }
               break;
             default:
-              console.error("[HlsPlayer] Unrecoverable HLS error:", data);
               hls.destroy();
+              hlsRef.current = null;
+              setIsBuffering(false);
+              setErrorMessage("Playback interrupted by an unrecoverable stream error.");
               break;
           }
         }
@@ -258,7 +296,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
         hlsRef.current = null;
       }
     };
-  }, [src, autoPlay]);
+  }, [src, fallbackUrl, autoPlay, performInitialSeek, retryNonce]);
 
   // Video event listeners
   useEffect(() => {
@@ -313,7 +351,8 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
       video.pause();
       setCenterBurst("pause");
     }
-    setTimeout(() => setCenterBurst(null), 500);
+    if (burstTimeoutRef.current) clearTimeout(burstTimeoutRef.current);
+    burstTimeoutRef.current = setTimeout(() => setCenterBurst(null), 500);
   }, []);
 
   // Keyboard Shortcuts
@@ -430,21 +469,22 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
   };
 
   // External seek helper for parent components (e.g. clicking chapter)
-  const seekTo = (seconds) => {
+  const seekTo = useCallback((seconds) => {
     const video = videoRef.current;
     if (!video) return;
     video.currentTime = seconds;
-    if (!isPlaying) {
+    if (video.paused || video.ended) {
       video.play().catch(() => {});
     }
-  };
+  }, []);
 
   // Expose seekTo on container DOM element for parent usage
   useEffect(() => {
-    if (containerRef.current) {
-      containerRef.current.seekTo = seekTo;
+    const container = containerRef.current;
+    if (container) {
+      container.seekTo = seekTo;
     }
-  }, []);
+  }, [seekTo]);
 
   const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
 
@@ -510,11 +550,30 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
       )}
 
       {/* Buffering Spinner */}
-      {isBuffering && (
+      {isBuffering && !errorMessage && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/40 backdrop-blur-[2px] pointer-events-none z-10">
           <div className="flex flex-col items-center gap-2">
             <div className="w-10 h-10 border-3 border-white/20 border-t-[#FF7328] rounded-full animate-spin" />
             <span className="text-xs font-mono font-medium text-white/80 tracking-wide">Loading stream...</span>
+          </div>
+        </div>
+      )}
+
+      {/* Playback Error Overlay */}
+      {errorMessage && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#0A0E14]/90 backdrop-blur-sm z-40 p-6">
+          <div className="max-w-sm text-center space-y-3">
+            <p className="text-sm font-semibold text-white">{errorMessage}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMessage(null);
+                setRetryNonce((n) => n + 1);
+              }}
+              className="px-4 py-2 rounded-lg bg-[#FF7328] hover:bg-[#e5631e] text-white text-xs font-bold transition-colors cursor-pointer"
+            >
+              Retry Playback
+            </button>
           </div>
         </div>
       )}
@@ -538,9 +597,13 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
                 : qualities.find((q) => q.index === currentQuality)?.name}
             </span>
           </span>
-        ) : (
+        ) : activeBitrateName ? (
           <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-white/10 text-white/80 border border-white/15">
-            1080p HD
+            {activeBitrateName}
+          </span>
+        ) : (
+          <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-white/10 text-white/75 border border-white/15">
+            HLS Stream
           </span>
         )}
       </div>
