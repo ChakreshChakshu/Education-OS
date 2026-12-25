@@ -11,6 +11,11 @@ const { createExpressLimiter } = require('../src/middleware/rateLimiters');
 const mediaRoutes = require('../src/routes/v1/internal/media');
 const adminRoutes = require('../src/routes/v1/admin');
 const academicsRoutes = require('../src/routes/v1/internal/academics');
+const internalRoutes = require('../src/routes/v1/internal');
+const healthRoutes = require('../src/routes/health');
+const { Container } = require('../src/bootstrap/container');
+const { registerProviders } = require('../src/bootstrap/providers');
+const { registerServices } = require('../src/bootstrap/services');
 const { infraDatabase } = require('../src/bootstrap/domain-bridge');
 
 test('express-rate-limit through @fastify/middie enforces max requests and returns 429 JSON', async (t) => {
@@ -281,4 +286,142 @@ test('academics module mutations validate body schema and check course.organizat
   });
   assert.equal(okRes.statusCode, 201);
   assert.ok(checkedOrgs.includes(courseOrgId));
+});
+
+test('suspending a member in Tenant A does not affect their access or sessions in Tenant B', async (t) => {
+  const pg = new PGlite();
+  t.after(() => pg.close());
+  const db = {
+    query: async (sql, params) => {
+      const res = await pg.query(sql, params);
+      return { ...res, rowCount: res.affectedRows || res.rows.length };
+    },
+    connect: async () => db,
+    transaction: (work) => pg.transaction((client) => work({
+      query: async (s, p) => {
+        const r = await client.query(s, p);
+        return { ...r, rowCount: r.affectedRows || r.rows.length };
+      }
+    }))
+  };
+
+  await infraDatabase.runMigrations(db);
+  await infraDatabase.seedRbacDefaults(db);
+
+  const tenantA = randomUUID();
+  const tenantB = randomUUID();
+  const adminA = randomUUID();
+  const instructorId = randomUUID();
+
+  await db.query(
+    `INSERT INTO tenants (id, name, slug, status) VALUES ($1, 'Tenant A', 'tenant-a', 'ACTIVE'), ($2, 'Tenant B', 'tenant-b', 'ACTIVE')`,
+    [tenantA, tenantB]
+  );
+  await db.query(
+    `INSERT INTO users (id, email, password_hash, name, status) VALUES
+      ($1, 'admin-a@example.test', 'hash', 'Admin A', 'ACTIVE'),
+      ($2, 'shared@example.test', 'hash', 'Shared Instructor', 'ACTIVE')`,
+    [adminA, instructorId]
+  );
+
+  const roleRepo = new infraDatabase.DrizzleRoleAssignmentRepository(db);
+  await roleRepo.assignRole({ userId: adminA, tenantId: tenantA, roleName: 'ADMIN' });
+  await roleRepo.assignRole({ userId: instructorId, tenantId: tenantA, roleName: 'INSTRUCTOR' });
+  await roleRepo.assignRole({ userId: instructorId, tenantId: tenantB, roleName: 'INSTRUCTOR' });
+
+  const sessionId = randomUUID();
+  await db.query(
+    `INSERT INTO user_sessions (id, user_id, refresh_token_hash, expires_at)
+     VALUES ($1, $2, $3, NOW() + interval '1 day')`,
+    [sessionId, instructorId, 'hash-shared-session']
+  );
+
+  const services = {
+    DatabaseClient: db,
+    RoleAssignmentRepository: roleRepo,
+    TokenService: { verifyToken: (tok) => ({ userId: tok === 'adminA' ? adminA : instructorId }) }
+  };
+
+  const app = Fastify();
+  t.after(() => app.close());
+  await app.register(internalRoutes, { prefix: '/api/v1/internal', container: { resolve: (k) => services[k] } });
+
+  const suspendRes = await app.inject({
+    method: 'PATCH',
+    url: `/api/v1/internal/team/${instructorId}/status`,
+    headers: { authorization: 'Bearer adminA', 'x-tenant-id': tenantA },
+    payload: { status: 'SUSPENDED' }
+  });
+  assert.equal(suspendRes.statusCode, 200);
+
+  // Blocked in Tenant A
+  assert.equal(await roleRepo.hasPermission({ userId: instructorId, tenantId: tenantA, permissionKey: 'course.read' }), false);
+  // Still active in Tenant B
+  assert.equal(await roleRepo.hasPermission({ userId: instructorId, tenantId: tenantB, permissionKey: 'course.read' }), true);
+  const tenants = await roleRepo.findTenantsWithRolesForUser(instructorId);
+  assert.deepEqual(tenants.map((entry) => entry.tenantId), [tenantB]);
+
+  // Global user record and session remain active
+  const { rows: [userRow] } = await db.query('SELECT status FROM users WHERE id = $1', [instructorId]);
+  assert.equal(userRow.status, 'ACTIVE');
+  const { rows: [sessionRow] } = await db.query('SELECT revoked_at FROM user_sessions WHERE id = $1', [sessionId]);
+  assert.equal(sessionRow.revoked_at, null);
+
+  // Reactivating in Tenant A restores Tenant A access
+  const reactivateRes = await app.inject({
+    method: 'PATCH',
+    url: `/api/v1/internal/team/${instructorId}/status`,
+    headers: { authorization: 'Bearer adminA', 'x-tenant-id': tenantA },
+    payload: { status: 'ACTIVE' }
+  });
+  assert.equal(reactivateRes.statusCode, 200);
+  assert.equal(await roleRepo.hasPermission({ userId: instructorId, tenantId: tenantA, permissionKey: 'course.read' }), true);
+});
+
+test('/ready probe checks DB and storage, returns 503 when shutting down, and storage bootstrap is not duplicated', async (t) => {
+  let dbHealthy = true;
+  let shuttingDown = false;
+  const mockContainer = {
+    resolve: (name) => {
+      if (name === 'DatabaseClient') {
+        return { query: async () => { if (!dbHealthy) throw new Error('DB down'); return { rows: [{ '?column?': 1 }] }; } };
+      }
+      if (name === 'StorageProvider' || name === 'PrivateStorageProvider') {
+        return { client: {} };
+      }
+      throw new Error(`Unexpected resolve: ${name}`);
+    }
+  };
+
+  const app = Fastify();
+  t.after(() => app.close());
+  await app.register(healthRoutes, { container: mockContainer, isShuttingDown: () => shuttingDown });
+
+  assert.equal((await app.inject({ method: 'GET', url: '/health' })).statusCode, 200);
+  const readyOk = await app.inject({ method: 'GET', url: '/ready' });
+  assert.equal(readyOk.statusCode, 200);
+  assert.equal(readyOk.json().status, 'ready');
+
+  dbHealthy = false;
+  const readyFail = await app.inject({ method: 'GET', url: '/ready' });
+  assert.equal(readyFail.statusCode, 503);
+  assert.equal(readyFail.json().checks.database, 'error');
+
+  dbHealthy = true;
+  shuttingDown = true;
+  const readyDrain = await app.inject({ method: 'GET', url: '/ready' });
+  assert.equal(readyDrain.statusCode, 503);
+  assert.equal(readyDrain.json().status, 'shutting_down');
+
+  // Unified storage bootstrap: registerServices preserves providers registered by registerProviders
+  const prevEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'test';
+  t.after(() => { process.env.NODE_ENV = prevEnv; });
+  const c = new Container();
+  registerProviders(c);
+  const initialPublic = c.resolve('StorageProvider');
+  const initialPrivate = c.resolve('PrivateStorageProvider');
+  registerServices(c, { databaseClient: { query: async () => ({ rows: [] }) }, signingSecret: 'test-secret' });
+  assert.equal(c.resolve('StorageProvider'), initialPublic);
+  assert.equal(c.resolve('PrivateStorageProvider'), initialPrivate);
 });

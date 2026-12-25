@@ -107,30 +107,40 @@ function registerServices(container, { databaseClient, signingSecret } = {}) {
     console.warn('[RBAC Seed] Skipped — could not seed default roles/permissions:', err.message);
   });
 
-  // Storage Provider: Auto-switch between Cloudflare R2 & Local Disk
-  container.register('StorageProvider', () => {
-    if (process.env.R2_BUCKET_NAME || process.env.R2_ACCOUNT_ID) {
-      return new R2StorageProvider({
-        accountId: process.env.R2_ACCOUNT_ID,
-        accessKeyId: process.env.R2_ACCESS_KEY_ID,
-        secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
-        bucketName: process.env.R2_BUCKET_NAME,
-        publicDomain: process.env.R2_PUBLIC_DOMAIN
-      });
-    }
-    return new LocalStorageProvider({ uploadDir: './uploads' });
-  });
-
-  container.register('PrivateStorageProvider', () => {
-    if (!process.env.R2_BUCKET_NAME && !process.env.R2_ACCOUNT_ID && !process.env.R2_PRIVATE_BUCKET_NAME) {
+  // Register fallback storage only when registerProviders() was not called (e.g. test fixtures)
+  if (!container.has?.('StorageProvider')) {
+    container.register('StorageProvider', () => {
+      if (process.env.R2_BUCKET_NAME || process.env.R2_ACCOUNT_ID) {
+        return new R2StorageProvider({
+          accountId: process.env.R2_ACCOUNT_ID,
+          accessKeyId: process.env.R2_ACCESS_KEY_ID,
+          secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
+          bucketName: process.env.R2_BUCKET_NAME,
+          publicDomain: process.env.R2_PUBLIC_DOMAIN
+        });
+      }
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error('[StorageProvider FATAL] Cloudflare R2 credentials are required in production.');
+      }
       return new LocalStorageProvider({ uploadDir: './uploads' });
-    }
-    const bucketName = process.env.R2_PRIVATE_BUCKET_NAME;
-    if (!bucketName || (bucketName === process.env.R2_BUCKET_NAME && (process.env.R2_PUBLIC_DOMAIN || process.env.MEDIA_CDN_URL))) {
-      throw new Error('Configure R2_PRIVATE_BUCKET_NAME for private uploads.');
-    }
-    return new R2StorageProvider({ bucketName, privateUrls: true });
-  });
+    });
+  }
+
+  if (!container.has?.('PrivateStorageProvider')) {
+    container.register('PrivateStorageProvider', () => {
+      if (!process.env.R2_BUCKET_NAME && !process.env.R2_ACCOUNT_ID && !process.env.R2_PRIVATE_BUCKET_NAME) {
+        if (process.env.NODE_ENV === 'production') {
+          throw new Error('[PrivateStorageProvider FATAL] Cloudflare R2 credentials are required in production.');
+        }
+        return new LocalStorageProvider({ uploadDir: './uploads' });
+      }
+      const bucketName = process.env.R2_PRIVATE_BUCKET_NAME;
+      if (!bucketName || (bucketName === process.env.R2_BUCKET_NAME && (process.env.R2_PUBLIC_DOMAIN || process.env.MEDIA_CDN_URL))) {
+        throw new Error('Configure R2_PRIVATE_BUCKET_NAME for private uploads.');
+      }
+      return new R2StorageProvider({ bucketName, privateUrls: true });
+    });
+  }
 
   // Mail Provider: Resend Email Provider
   container.register('MailProvider', () => {

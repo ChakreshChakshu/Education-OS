@@ -64,7 +64,7 @@ function resolveInputVideoPath(storageKey, uploadPath) {
 }
 
 const PROCESSORS = {
-  [JOBS.VIDEO_TRANSCODE]: async (payload, job) => {
+  [JOBS.VIDEO_TRANSCODE]: async (payload, job, context = {}) => {
     const mediaAssetId = payload.mediaAssetId || payload.id;
     console.log(`[Processor:video.transcode] Processing mediaAssetId=${mediaAssetId}, filename=${payload.filename}`);
 
@@ -128,6 +128,7 @@ const PROCESSORS = {
         skipUpscale: true,
         deleteUploadedFiles: Boolean(privateStorage),
         uploadConcurrency: 12,
+        signal: context?.signal,
         onFileReady: privateStorage
           ? async (fullPath, relativePath) => {
               const targetKey = `${r2Prefix}/${relativePath.replace(/\\/g, '/')}`;

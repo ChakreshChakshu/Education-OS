@@ -133,14 +133,28 @@ class OutboxPublisher {
         try {
           const jobSpec = this.translateEventToJob(event);
           const dispatched = await this.outboxRepo.dispatchIfPending(event.id, (client) => (
-            this.queue.enqueue(jobSpec.jobName, jobSpec.payload, { queueName: jobSpec.queueName, priority: 0, client })
+            this.queue.enqueue(jobSpec.jobName, jobSpec.payload, {
+              queueName: jobSpec.queueName,
+              priority: 0,
+              idempotencyKey: `outbox:${event.id}`,
+              client
+            })
           ));
           if (dispatched) {
             console.log(`[OutboxPublisher] Dispatched outbox event '${event.eventName}' (${event.id}) -> Job '${jobSpec.jobName}'`);
           }
         } catch (dispatchErr) {
           console.error(`[OutboxPublisher] Error dispatching event ${event.id}:`, dispatchErr.message);
-          await this.outboxRepo.markFailed(event.id, dispatchErr.message);
+          if (typeof this.outboxRepo.markRetryOrFailed === 'function') {
+            const updated = await this.outboxRepo.markRetryOrFailed(event.id, dispatchErr.message);
+            if (updated?.status === 'FAILED') {
+              console.error(`[OutboxPublisher] 💀 Outbox event '${event.eventName}' (${event.id}) permanently FAILED after ${updated.attempts} attempts`);
+            } else if (updated) {
+              console.warn(`[OutboxPublisher] Scheduled retry for outbox event ${event.id} (attempt ${updated.attempts})`);
+            }
+          } else {
+            await this.outboxRepo.markFailed(event.id, dispatchErr.message);
+          }
         }
       }
     } catch (err) {
