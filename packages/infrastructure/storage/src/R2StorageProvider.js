@@ -139,8 +139,7 @@ class R2StorageProvider extends StorageProvider {
   }
 
   async downloadToFile(key, destinationPath, { signal } = {}) {
-    this._requireClient('downloadToFile');
-    if (GetObjectCommand) {
+    if (this.client && GetObjectCommand) {
       try {
         const command = new GetObjectCommand({
           Bucket: this.config.bucketName,
@@ -158,7 +157,12 @@ class R2StorageProvider extends StorageProvider {
       }
     }
 
-    throw new Error('[R2StorageProvider FATAL] GetObjectCommand unavailable for R2 download.');
+    const buffer = await this.download(key, { signal });
+    if (buffer?.length) {
+      fs.writeFileSync(destinationPath, buffer);
+      return true;
+    }
+    return false;
   }
 
   async download(key, options = {}) {

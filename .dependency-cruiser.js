@@ -15,10 +15,10 @@ module.exports = {
       severity: 'error',
       comment: 'Domain code must never depend on Infrastructure code or providers.',
       from: {
-        path: 'packages/modules/[^/]+/domain/'
+        path: '^packages/domains/[^/]+/domain/'
       },
       to: {
-        path: 'packages/infrastructure/|packages/modules/[^/]+/infrastructure/'
+        path: '^packages/infrastructure/|^packages/domains/[^/]+/infrastructure/'
       }
     },
     {
@@ -26,10 +26,10 @@ module.exports = {
       severity: 'error',
       comment: 'Domain code must never depend on Presentation code.',
       from: {
-        path: 'packages/modules/[^/]+/domain/'
+        path: '^packages/domains/[^/]+/domain/'
       },
       to: {
-        path: 'packages/modules/[^/]+/presentation/'
+        path: '^packages/domains/[^/]+/presentation/'
       }
     },
     {
@@ -37,10 +37,10 @@ module.exports = {
       severity: 'error',
       comment: 'Application use cases must never depend on Presentation handlers.',
       from: {
-        path: 'packages/modules/[^/]+/application/'
+        path: '^packages/domains/[^/]+/application/'
       },
       to: {
-        path: 'packages/modules/[^/]+/presentation/'
+        path: '^packages/domains/[^/]+/presentation/'
       }
     }
   ],

@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Lint, Architecture, Tests & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Enable Corepack and pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@8.15.4 --activate
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install FFmpeg for media pipeline tests
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check module boundaries (dependency-cruiser)
+        run: pnpm run depcruise
+
+      - name: Lint modified/core packages
+        run: pnpm --filter @eos/web lint
+
+      - name: Run automated tests across workspace
+        run: pnpm run test
+
+      - name: Build Next.js web app
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:3001
+        run: pnpm --filter @eos/web build

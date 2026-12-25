@@ -6,6 +6,6 @@
   "scripts": {
     "build": "echo \"core build: no-op\"",
     "lint": "eslint src/**/*.js",
-    "test": "echo \"core test: no-op\""
+    "test": "node --test test/*.test.js"
   }
 }

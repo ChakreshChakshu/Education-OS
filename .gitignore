@@ -44,6 +44,14 @@ coverage/
 # Media Uploads & HLS Transcode outputs
 uploads/
 apps/api/uploads/
+scratch/
+apps/worker/scratch/
+test-uploads/
+
+# Prevent accidental npm/yarn lockfile drift (repo standardized on pnpm)
+package-lock.json
+apps/*/package-lock.json
+yarn.lock
 
 # Agent Skills & Workspace Customizations
 .agents/
