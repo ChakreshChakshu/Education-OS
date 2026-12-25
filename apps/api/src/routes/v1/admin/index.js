@@ -177,7 +177,7 @@ async function adminRoutes(fastify, options) {
               (SELECT COUNT(DISTINCT ra.user_id)::int
                FROM role_assignments ra
                JOIN roles r ON r.id = ra.role_id
-               WHERE ra.tenant_id = t.id AND r.name IN ('ADMIN', 'INSTRUCTOR')) AS staff_count
+               WHERE ra.tenant_id = t.id AND ra.status = 'ACTIVE' AND r.name IN ('ADMIN', 'INSTRUCTOR')) AS staff_count
        FROM tenants t
        WHERE t.deleted_at IS NULL
        ORDER BY t.created_at DESC`
@@ -236,7 +236,7 @@ async function adminRoutes(fastify, options) {
     const q = typeof request.query?.q === 'string' ? request.query.q.trim().toLowerCase() : '';
     const { rows } = await db.query(
       `SELECT u.id, u.name, u.email, u.status, u.is_platform_admin, u.created_at,
-              (SELECT COUNT(DISTINCT ra.tenant_id)::int FROM role_assignments ra WHERE ra.user_id = u.id) AS tenant_count
+              (SELECT COUNT(DISTINCT ra.tenant_id)::int FROM role_assignments ra WHERE ra.user_id = u.id AND ra.status = 'ACTIVE') AS tenant_count
        FROM users u
        WHERE u.deleted_at IS NULL
          AND ($1 = '' OR strpos(lower(concat_ws(' ', u.name, u.email)), $1) > 0)

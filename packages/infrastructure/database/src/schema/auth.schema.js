@@ -80,6 +80,7 @@ const roleAssignmentsTable = pgTable(
     tenantId: uuid('tenant_id').notNull(),
     organizationId: uuid('organization_id'),
     roleId: uuid('role_id').notNull(),
+    status: varchar('status', { length: 50 }).notNull().default('ACTIVE'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
   },
   (table) => ({

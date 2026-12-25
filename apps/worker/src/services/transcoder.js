@@ -52,9 +52,9 @@ class VideoTranscoder {
     return entries.filter((name, idx) => idx < entries.length - 1 || listed.has(name));
   }
 
-  async _encodeSinglePassWithStreaming(args, outputDir, profiles, enqueueFile) {
+  async _encodeSinglePassWithStreaming(args, outputDir, profiles, enqueueFile, signal) {
     if (!enqueueFile) {
-      await this._exec(this.ffmpegPath, args);
+      await this._exec(this.ffmpegPath, args, { signal });
       return;
     }
 
@@ -73,22 +73,36 @@ class VideoTranscoder {
     };
 
     await new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        return reject(signal.reason || new Error('Transcoding aborted'));
+      }
+
       const child = spawn(this.ffmpegPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
       let stderr = '';
       child.stderr.on('data', (chunk) => {
         if (stderr.length < 64 * 1024) stderr += chunk.toString();
       });
 
+      const onAbort = () => {
+        try { child.kill('SIGKILL'); } catch { /* process already exited */ }
+        clearInterval(timer);
+        reject(signal.reason || new Error('Transcoding aborted'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+
       const timer = setInterval(() => scanCompleted(false), 300);
       timer.unref();
 
       child.on('error', (err) => {
         clearInterval(timer);
+        signal?.removeEventListener('abort', onAbort);
         reject(new Error(`Command ${this.ffmpegPath} failed: ${err.message}\nStderr: ${stderr}`));
       });
 
       child.on('close', (code) => {
         clearInterval(timer);
+        signal?.removeEventListener('abort', onAbort);
+        if (signal?.aborted) return;
         if (code !== 0) {
           return reject(new Error(`Command ${this.ffmpegPath} failed with exit code ${code}\nStderr: ${stderr}`));
         }
@@ -109,9 +123,9 @@ class VideoTranscoder {
   /**
    * Helper to execute a command wrapped in a Promise
    */
-  _exec(cmd, args) {
+  _exec(cmd, args, { signal } = {}) {
     return new Promise((resolve, reject) => {
-      execFile(cmd, args, { maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+      execFile(cmd, args, { maxBuffer: 10 * 1024 * 1024, signal }, (err, stdout, stderr) => {
         if (err) {
           return reject(new Error(`Command ${cmd} failed: ${err.message}\nStderr: ${stderr}`));
         }
@@ -309,7 +323,7 @@ class VideoTranscoder {
     );
 
     console.log(`[VideoTranscoder] Single-pass encoding variants: ${profiles.map((p) => `${p.name} (${p.width}x${p.height})`).join(', ')}...`);
-    await this._encodeSinglePassWithStreaming(args, outputDir, profiles, enqueueFile);
+    await this._encodeSinglePassWithStreaming(args, outputDir, profiles, enqueueFile, options.signal);
     await flushUploads();
 
     // 2. Generate master.m3u8 playlist

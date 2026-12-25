@@ -15,8 +15,8 @@ Core domain logic (`academics`, `learning`, `media`, `assignments`, `liveClasses
 | **Core Learning / Academics / Media Domains** | **READY** | Strong tenant checks, enrollment guards, rubrics, advisory locks, AES-GCM OAuth tokens. |
 | **`apps/api` `internal/learning`, `assignments`, `liveClasses`** | **READY** | Clean authorization, validation, and tenant scoping. |
 | **`apps/api` `public`, `admin`, `academics`, `media`, auth middleware** | **READY** | DB-backed single-use reset tokens, `timingSafeEqual` CSRF + `/admin/login` exemption, `express-rate-limit`, route schemas, 10 MiB Base64 cap, fixed admin job SQL, `course.organizationId` checks, `media.js` tenant joins, `HS256` JWT pinning, refresh token reuse revocation. |
-| **`apps/api` core & `internal/team`** | **NOT READY** | No graceful shutdown, no `/ready` probe, duplicate storage bootstrap, cross-tenant global suspension bug. |
-| **`apps/worker` Queue & Outbox** | **PARTIAL** | PostgreSQL `SKIP LOCKED` works, but no per-job timeout, silent permanent outbox failure, in-memory idempotency. |
+| **`apps/api` core & `internal/team`** | **READY** | Graceful `SIGTERM`/`SIGINT` shutdown, DB/R2 `/ready` probe (`503` on drain), unified storage bootstrap, tenant-scoped `role_assignments.status` suspension. |
+| **`apps/worker` Queue & Outbox** | **READY** | PostgreSQL `SKIP LOCKED`, per-job `AbortController` timeouts, outbox retry/backoff (`available_at`), DB-backed job idempotency (`idempotency_key`), safe `cancel()`. |
 | **`apps/worker` `video.transcode`** | **NOT READY** | Buffers entire video in RAM, opens/closes 2 DB pools per job, no FFmpeg timeout/abort, partial R2 orphans. |
 | **`apps/worker` `email.send`** | **PARTIAL** | Silent mock success if `RESEND_API_KEY` missing; sync `.env` reads inside `sendMail()`. |
 | **`apps/worker` `billing.recurring`, Scheduler & Observability** | **NOT READY** | Stubs/mocks only; raw `console.*`; no liveness check; missing `@eos/infra-*` deps in `package.json`. |
@@ -34,11 +34,8 @@ Core domain logic (`academics`, `learning`, `media`, `assignments`, `liveClasses
    - `.dockerignore:1-11` uses root-only `.env*` → `apps/api/.env` (untracked local creds) enters Docker build context on `COPY . .`. Change to `**/.env*`.
    - `docker/api.Dockerfile`, `docker/web.Dockerfile`, `docker/worker.Dockerfile` use EOL `node:18-alpine` (Next `16.3.3` requires `>=20.9.0`), wrong `--filter` names (`api`/`web`/`worker` vs `@eos/*`), copy nonexistent `dist/` (builds are no-op), omit `node_modules/` & `src/`, omit `ffmpeg` in worker, run as `root`, lack `HEALTHCHECK` & `NODE_ENV=production`.
    - `docker/api.Dockerfile:20` exposes `4000`, while `apps/api/src/index.js:62` defaults to `3001`.
-2. **Cross-tenant global account suspension (`apps/api/src/routes/v1/internal/team.js:161-214`)**
-   - Admin of Tenant A verifies user belongs to Tenant A, then sets `users.status = 'SUSPENDED'` globally and revokes all `user_sessions` across **every** tenant (lines `206-211`).
-3. **No API graceful shutdown or real readiness probe (`apps/api/src/index.js:1-72`)**
-   - Zero `SIGTERM`/`SIGINT` handlers; never calls `fastify.close()` or closes DB pool.
-   - `HealthService.getHealth()` (`apps/api/src/bootstrap/services.js:69-71`) returns static `{ status: 'ok' }` without probing PostgreSQL or R2.
+2. ~~**Cross-tenant global account suspension (`apps/api/src/routes/v1/internal/team.js:161-214`)**~~ *(Fixed: migrated to tenant-scoped `role_assignments.status`, leaving other tenants and sessions intact)*
+3. ~~**No API graceful shutdown or real readiness probe (`apps/api/src/index.js:1-72`)**~~ *(Fixed: added `SIGTERM`/`SIGINT` drain + DB disconnect, `/ready` DB/R2 probe returning `503` on drain, and unified storage bootstrap)*
 4. ~~**Broken admin job/outbox monitoring SQL (`apps/api/src/routes/v1/admin/index.js:269-330`)**~~ *(Fixed: updated to query `attempts`, `available_at`, and `'DEAD_LETTER'`/`'FAILED'`)*
 5. **Silent email/storage mock fallbacks in production**
    - `ResendMailProvider.js:56-68` returns `{ success: true, mock: true }` when `RESEND_API_KEY` is missing → jobs ACK as `COMPLETED` while dropping emails.

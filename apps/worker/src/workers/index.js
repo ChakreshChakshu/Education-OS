@@ -8,9 +8,19 @@ class WorkerPool {
     this.pollIntervalMs = options.pollIntervalMs || 1000;
     this.leaseSeconds = 120;
     this.recoveryIntervalMs = 30_000;
+    this.defaultTimeoutMs = options.defaultTimeoutMs || 120_000;
+    this.queueTimeoutsMs = {
+      video: 30 * 60 * 1000,
+      ...(options.queueTimeoutsMs || {})
+    };
     this.active = false;
     this.inFlightJobs = new Set();
-    this.processedIdempotencyKeys = new Set(); // In-memory LRU/dedup set for duplicate rejection
+    this.processedIdempotencyKeys = new Set(); // In-memory fast-path cache backed by DB idempotency
+  }
+
+  getTimeoutMs(job) {
+    if (Number.isFinite(job.timeoutMs) && job.timeoutMs > 0) return job.timeoutMs;
+    return this.queueTimeoutsMs[job.queueName] || this.defaultTimeoutMs;
   }
 
   start() {
@@ -84,11 +94,15 @@ class WorkerPool {
     const { id, jobName, payload, attempts, maxAttempts } = job;
     console.log(`[WorkerPool] Executing job '${jobName}' (${id}) - Attempt ${attempts}/${maxAttempts}`);
 
-    // Idempotency check: guard against duplicate task executions
+    // DB-backed + in-memory idempotency check: guard against duplicate task executions
     const idempotencyKey = payload && (payload.idempotencyKey || payload._idempotencyKey);
     if (idempotencyKey) {
-      if (this.processedIdempotencyKeys.has(idempotencyKey)) {
+      const alreadyProcessed = this.processedIdempotencyKeys.has(idempotencyKey) ||
+        (typeof this.queue.hasCompletedIdempotencyKey === 'function' &&
+          await this.queue.hasCompletedIdempotencyKey(idempotencyKey));
+      if (alreadyProcessed) {
         console.warn(`[WorkerPool] Idempotent skip: Key '${idempotencyKey}' already processed. Acknowledging duplicate job ${id}.`);
+        this.processedIdempotencyKeys.add(idempotencyKey);
         await this.queue.ack(id, attempts);
         return;
       }
@@ -102,14 +116,33 @@ class WorkerPool {
       return;
     }
 
+    const controller = new AbortController();
+    const timeoutMs = this.getTimeoutMs(job);
+    let timedOut = false;
+    let timeoutTimer;
     const heartbeat = setInterval(() => {
+      if (timedOut) return;
       this.queue.renewLease(id, attempts, this.leaseSeconds).then((renewed) => {
         if (!renewed) clearInterval(heartbeat);
       }).catch((err) => console.error('[WorkerPool] Could not renew job lease:', err.message));
     }, this.recoveryIntervalMs);
     heartbeat.unref();
+
     try {
-      await processor(payload, job);
+      const executionPromise = Promise.resolve().then(() =>
+        processor(payload, job, { signal: controller.signal })
+      );
+      const timeoutPromise = new Promise((_, reject) => {
+        timeoutTimer = setTimeout(() => {
+          timedOut = true;
+          clearInterval(heartbeat);
+          const timeoutErr = new Error(`Job '${jobName}' (${id}) timed out after ${timeoutMs}ms`);
+          controller.abort(timeoutErr);
+          reject(timeoutErr);
+        }, timeoutMs);
+      });
+
+      await Promise.race([executionPromise, timeoutPromise]);
       if (!(await this.queue.ack(id, attempts))) return;
 
       if (idempotencyKey) {
@@ -132,6 +165,7 @@ class WorkerPool {
         console.warn(`[WorkerPool] Scheduled retry for job '${jobName}' (${id}) after backoff delay`);
       }
     } finally {
+      clearTimeout(timeoutTimer);
       clearInterval(heartbeat);
     }
   }

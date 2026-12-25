@@ -11,6 +11,7 @@ const outboxEventsTable = pgTable(
     status: varchar('status', { length: 50 }).notNull().default('PENDING'), // PENDING, DISPATCHED, FAILED
     attempts: integer('attempts').notNull().default(0),
     lastError: text('last_error'),
+    availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
     processedAt: timestamp('processed_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
   },
@@ -25,6 +26,7 @@ const jobsTable = pgTable(
     id: uuid('id').primaryKey(),
     jobName: varchar('job_name', { length: 100 }).notNull(),
     queueName: varchar('queue_name', { length: 50 }).notNull().default('default'),
+    idempotencyKey: varchar('idempotency_key', { length: 255 }),
     payload: jsonb('payload').notNull(),
     status: varchar('status', { length: 50 }).notNull().default('PENDING'), // PENDING, RUNNING, COMPLETED, FAILED, CANCELLED, DEAD_LETTER
     priority: integer('priority').notNull().default(0),
