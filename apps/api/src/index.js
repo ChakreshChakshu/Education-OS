@@ -2,7 +2,7 @@ const Fastify = require('fastify');
 const cors = require('@fastify/cors');
 const cookie = require('@fastify/cookie');
 const helmet = require('@fastify/helmet');
-const rateLimit = require('@fastify/rate-limit');
+const middie = require('@fastify/middie');
 const dotenv = require('dotenv');
 const uploadRoutes = require('./routes/uploads');
 const { container } = require('./bootstrap/container');
@@ -12,6 +12,7 @@ const internalV1Routes = require('./routes/v1/internal');
 const publicV1Routes = require('./routes/v1/public');
 const adminV1Routes = require('./routes/v1/admin');
 const { verifyCsrf } = require('./middleware/csrf');
+const { registerRateLimiters } = require('./middleware/rateLimiters');
 const { requestLogDetails } = require('./bootstrap/requestLogging');
 
 dotenv.config();
@@ -35,7 +36,8 @@ fastify.setErrorHandler((error, request, reply) => {
 
 async function start() {
   await fastify.register(helmet);
-  await fastify.register(rateLimit, { global: false });
+  await fastify.register(middie);
+  registerRateLimiters(fastify, { trustedProxies });
 
   // credentials:true + an explicit origin (never '*') are both required for the
   // browser to accept and send httpOnly auth cookies cross-port (web:3000 -> api:3001).

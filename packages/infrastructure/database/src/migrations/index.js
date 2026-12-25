@@ -6,8 +6,15 @@ const { DatabaseClient } = require('../client');
 async function runMigrations(db) {
   const journal = JSON.parse(await readFile(path.join(__dirname, 'meta/_journal.json'), 'utf8'));
   const migrations = await Promise.all(journal.entries.map(async ({ tag, when }) => {
-    const sql = await readFile(path.join(__dirname, `${tag}.sql`), 'utf8');
-    return { tag, when, sql, hash: createHash('sha256').update(sql).digest('hex') };
+    const rawSql = await readFile(path.join(__dirname, `${tag}.sql`), 'utf8');
+    const sql = rawSql.replace(/\r\n/g, '\n');
+    return {
+      tag,
+      when,
+      sql,
+      hash: createHash('sha256').update(sql).digest('hex'),
+      rawHash: createHash('sha256').update(rawSql).digest('hex')
+    };
   }));
 
   await db.transaction(async (client) => {
@@ -21,7 +28,9 @@ async function runMigrations(db) {
     for (const migration of migrations) {
       const appliedHash = installed.get(migration.when);
       if (appliedHash) {
-        if (appliedHash !== migration.hash) throw new Error(`Applied migration changed: ${migration.tag}`);
+        if (appliedHash !== migration.hash && appliedHash !== migration.rawHash) {
+          throw new Error(`Applied migration changed: ${migration.tag}`);
+        }
         continue;
       }
       for (const sql of migration.sql.split('--> statement-breakpoint')) {

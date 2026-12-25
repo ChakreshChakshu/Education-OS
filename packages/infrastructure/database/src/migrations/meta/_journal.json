@@ -50,6 +50,13 @@
       "when": 1770000000006,
       "tag": "0006_platform_admin",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1770000000007,
+      "tag": "0007_password_reset_tokens",
+      "breakpoints": true
     }
   ]
 }
