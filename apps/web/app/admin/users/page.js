@@ -13,21 +13,43 @@ export default function PlatformUsersPage() {
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
 
   const load = async (q = query) => {
     setLoading(true);
+    setError("");
     const res = await ApiClient.getPlatformUsers(q);
-    if (res?.success) setUsers(res.data);
+    if (res?.success) {
+      setUsers(res.data || []);
+    } else {
+      setError(res?.error || "Failed to load platform users.");
+    }
     setLoading(false);
   };
 
   useEffect(() => {
-    load("");
+    let active = true;
+    ApiClient.getPlatformUsers("").then((res) => {
+      if (!active) return;
+      if (res?.success) {
+        setUsers(res.data || []);
+      } else {
+        setError(res?.error || "Failed to load platform users.");
+      }
+      setLoading(false);
+    });
+    return () => { active = false; };
   }, []);
 
   const handleRevoke = async (userId) => {
+    setError("");
+    setMessage("");
     const res = await ApiClient.revokeUserSessions(userId);
-    if (res?.success) setMessage(`Revoked ${res.revokedCount} active session(s).`);
+    if (res?.success) {
+      setMessage(`Revoked ${res.revokedCount} active session(s).`);
+    } else {
+      setError(res?.error || "Could not revoke user sessions.");
+    }
   };
 
   return (
@@ -48,6 +70,15 @@ export default function PlatformUsersPage() {
           <Button type="submit" size="sm" className="cursor-pointer">Search</Button>
         </form>
       </div>
+
+      {error && (
+        <div className="p-3 rounded-xl border border-destructive/30 bg-destructive/10 text-destructive text-xs font-semibold flex items-center justify-between gap-3">
+          <span>{error}</span>
+          <Button type="button" size="sm" variant="outline" onClick={() => load(query)} className="h-7 text-xs cursor-pointer">
+            Retry
+          </Button>
+        </div>
+      )}
 
       {message && <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 text-xs font-semibold">{message}</div>}
 

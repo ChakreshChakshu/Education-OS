@@ -96,38 +96,18 @@ export default function CourseDetailClient({ course, tenant }) {
                 Curriculum & Lesson Modules
               </h2>
               <span className="text-xs text-zinc-400">
-                {course.modules?.length || 3} Modules
+                {course.modules?.length || 0} Modules
               </span>
             </div>
 
             <div className="space-y-3">
-              {(course.modules && course.modules.length > 0
-                ? course.modules
-                : [
-                    {
-                      id: "mod-1",
-                      order: 1,
-                      title: "1. Core Architectural Foundations & Environment Setup",
-                      contentType: "VIDEO",
-                      isPreview: true,
-                      contentUrl: "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
-                    },
-                    {
-                      id: "mod-2",
-                      order: 2,
-                      title: "2. Data Modeling & High-Throughput Storage",
-                      contentType: "VIDEO",
-                      isPreview: false
-                    },
-                    {
-                      id: "mod-3",
-                      order: 3,
-                      title: "3. Cryptographic Verification & Graduation Capstone",
-                      contentType: "QUIZ",
-                      isPreview: false
-                    }
-                  ]
-              ).map((mod, idx) => (
+              {(!course.modules || course.modules.length === 0) ? (
+                <div className="p-6 rounded-xl bg-zinc-900/60 border border-zinc-800 text-center space-y-1">
+                  <p className="text-sm font-semibold text-zinc-200">Syllabus coming soon</p>
+                  <p className="text-xs text-zinc-400">No lesson modules have been published for this course yet.</p>
+                </div>
+              ) : (
+                course.modules.map((mod, idx) => (
                 <div
                   key={mod.id || idx}
                   className="flex items-center justify-between p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 hover:border-zinc-700 transition-colors"
@@ -159,7 +139,8 @@ export default function CourseDetailClient({ course, tenant }) {
                     )}
                   </div>
                 </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
         </div>
