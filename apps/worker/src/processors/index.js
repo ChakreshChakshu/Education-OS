@@ -1,30 +1,27 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('node:os');
+const { DatabaseClient } = require('@eos/infra-database');
+const { R2StorageProvider } = require('@eos/infra-storage');
+const { ResendMailProvider, createPasswordResetLink } = require('@eos/infra-mail');
+const { createLogger } = require('@eos/infra-logger');
 const { JOBS } = require('../jobs');
 const { VideoTranscoder } = require('../services/transcoder');
+const { BillingService } = require('../services/billing');
 
-let DatabaseClient, R2StorageProvider, ResendMailProvider, createPasswordResetLink;
-try {
-  DatabaseClient = require('@eos/infra-database').DatabaseClient;
-} catch (e) {
-  DatabaseClient = require('../../../../packages/infrastructure/database/src').DatabaseClient;
-}
-
-try {
-  R2StorageProvider = require('@eos/infra-storage').R2StorageProvider;
-} catch (e) {
-  R2StorageProvider = require('../../../../packages/infrastructure/storage/src').R2StorageProvider;
-}
-
-try {
-  ({ ResendMailProvider, createPasswordResetLink } = require('@eos/infra-mail'));
-} catch (e) {
-  ({ ResendMailProvider, createPasswordResetLink } = require('../../../../packages/infrastructure/mail/src'));
-}
-
-const transcoder = new VideoTranscoder();
+const logger = createLogger({ service: 'eos-worker', component: 'processors' });
+const transcoder = new VideoTranscoder({ logger: logger.child({ component: 'transcoder' }) });
 const mailProvider = new ResendMailProvider();
+const billingService = new BillingService({ logger: logger.child({ component: 'billing' }) });
+let sharedDbClient = null;
+
+function getDbClient(context = {}) {
+  if (context?.dbClient) return context.dbClient;
+  if (!sharedDbClient) {
+    sharedDbClient = new DatabaseClient({ connectionString: process.env.DATABASE_URL });
+  }
+  return sharedDbClient;
+}
 
 function escapeHtml(value) {
   const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -66,7 +63,7 @@ function resolveInputVideoPath(storageKey, uploadPath) {
 const PROCESSORS = {
   [JOBS.VIDEO_TRANSCODE]: async (payload, job, context = {}) => {
     const mediaAssetId = payload.mediaAssetId || payload.id;
-    console.log(`[Processor:video.transcode] Processing mediaAssetId=${mediaAssetId}, filename=${payload.filename}`);
+    logger.info({ mediaAssetId, filename: payload.filename, jobId: job?.id }, 'Processing video.transcode job');
 
     if (!mediaAssetId) {
       throw new Error('[video.transcode] Missing mediaAssetId in job payload.');
@@ -80,17 +77,12 @@ const PROCESSORS = {
     }
     const privateStorage = hasR2 ? new R2StorageProvider({ bucketName: privateBucket, privateUrls: true }) : null;
 
-    const dbClient = new DatabaseClient({ connectionString: process.env.DATABASE_URL });
-    let assetRow;
-    try {
-      const { rows } = await dbClient.query(
-        'SELECT tenant_id, storage_key, storage_url FROM media_assets WHERE id = $1 AND deleted_at IS NULL',
-        [mediaAssetId]
-      );
-      assetRow = rows[0];
-    } finally {
-      await dbClient.disconnect();
-    }
+    const dbClient = getDbClient(context);
+    const { rows } = await dbClient.query(
+      'SELECT tenant_id, storage_key, storage_url FROM media_assets WHERE id = $1 AND deleted_at IS NULL',
+      [mediaAssetId]
+    );
+    const assetRow = rows[0];
     if (!assetRow?.storage_key || (payload.tenantId && payload.tenantId !== assetRow.tenant_id)) {
       throw new Error('[video.transcode] Media asset not found for this tenant.');
     }
@@ -103,13 +95,27 @@ const PROCESSORS = {
       ? (assetRow.storage_key.startsWith('private/') ? privateStorage : new R2StorageProvider())
       : null;
 
+    const r2Prefix = `private/hls/${mediaAssetId}`;
+    const uploadedKeys = [];
+
     try {
       let inputPath = resolveInputVideoPath(assetRow.storage_key, payload.filePath);
       if (!inputPath && sourceStorage) {
-        const buffer = await sourceStorage.download(assetRow.storage_key);
-        if (buffer?.length) {
-          inputPath = path.join(tempWorkDir, `source_${path.basename(assetRow.storage_key)}`);
-          fs.writeFileSync(inputPath, buffer);
+        const downloadedPath = path.join(tempWorkDir, `source_${path.basename(assetRow.storage_key)}`);
+        let downloaded = false;
+        if (typeof sourceStorage.downloadToFile === 'function') {
+          downloaded = await sourceStorage.downloadToFile(assetRow.storage_key, downloadedPath, {
+            signal: context?.signal
+          });
+        } else {
+          const buffer = await sourceStorage.download(assetRow.storage_key);
+          if (buffer?.length) {
+            fs.writeFileSync(downloadedPath, buffer);
+            downloaded = true;
+          }
+        }
+        if (downloaded && fs.existsSync(downloadedPath) && fs.statSync(downloadedPath).size > 0) {
+          inputPath = downloadedPath;
         }
       }
       if (!inputPath) {
@@ -121,8 +127,7 @@ const PROCESSORS = {
       if (!fs.existsSync(hlsOutputDir)) fs.mkdirSync(hlsOutputDir, { recursive: true });
 
       // 5. Execute Multi-bitrate HLS Transcoding via FFmpeg (streaming chunks directly to R2)
-      const r2Prefix = `private/hls/${mediaAssetId}`;
-      console.log(`[video.transcode] Starting FFmpeg HLS encoding into: ${hlsOutputDir}`);
+      logger.info({ mediaAssetId, hlsOutputDir }, 'Starting FFmpeg HLS encoding');
       const transcodeResult = await transcoder.transcodeHLS(inputPath, hlsOutputDir, {
         segmentDuration: 10,
         skipUpscale: true,
@@ -132,7 +137,13 @@ const PROCESSORS = {
         onFileReady: privateStorage
           ? async (fullPath, relativePath) => {
               const targetKey = `${r2Prefix}/${relativePath.replace(/\\/g, '/')}`;
-              await privateStorage.upload(targetKey, fs.readFileSync(fullPath), getMimeTypeForFile(fullPath));
+              const mime = getMimeTypeForFile(fullPath);
+              if (typeof privateStorage.uploadFromFile === 'function') {
+                await privateStorage.uploadFromFile(targetKey, fullPath, mime);
+              } else {
+                await privateStorage.upload(targetKey, fs.readFileSync(fullPath), mime);
+              }
+              uploadedKeys.push(targetKey);
             }
           : undefined
       });
@@ -146,38 +157,34 @@ const PROCESSORS = {
       }
 
       // Match direct uploads by their recorded URL. Explicit module links still require an owned course.
-      try {
-        await dbClient.query(
-          `WITH updated_asset AS (
-             UPDATE media_assets
-             SET status = 'READY', hls_manifest_url = $1, updated_at = NOW()
-             WHERE id = $2 AND tenant_id = $3 AND deleted_at IS NULL
-             RETURNING tenant_id, storage_url, storage_key
-           )
-           UPDATE lesson_modules AS lesson
-           SET content_url = $1, updated_at = NOW()
-           FROM courses AS course, updated_asset AS asset
-           WHERE lesson.course_id = course.id AND course.tenant_id = asset.tenant_id
-             AND course.deleted_at IS NULL AND lesson.deleted_at IS NULL
-             AND (lesson.content_type = 'VIDEO' OR lesson.content_type IS NULL)
-             AND (
-               ($4::uuid IS NOT NULL AND lesson.id = $4)
-               OR ($4::uuid IS NULL AND (
-                 NULLIF(asset.storage_url, '') = lesson.content_url
-                 OR ('/uploads/' || asset.storage_key) = lesson.content_url
-                 OR lesson.hls_url = $1
-               ))
-             )`,
-          [manifestUrl, mediaAssetId, assetRow.tenant_id, payload.moduleId || null]
-        );
-      } finally {
-        await dbClient.disconnect();
-      }
+      await dbClient.query(
+        `WITH updated_asset AS (
+           UPDATE media_assets
+           SET status = 'READY', hls_manifest_url = $1, updated_at = NOW()
+           WHERE id = $2 AND tenant_id = $3 AND deleted_at IS NULL
+           RETURNING tenant_id, storage_url, storage_key
+         )
+         UPDATE lesson_modules AS lesson
+         SET content_url = $1, updated_at = NOW()
+         FROM courses AS course, updated_asset AS asset
+         WHERE lesson.course_id = course.id AND course.tenant_id = asset.tenant_id
+           AND course.deleted_at IS NULL AND lesson.deleted_at IS NULL
+           AND (lesson.content_type = 'VIDEO' OR lesson.content_type IS NULL)
+           AND (
+             ($4::uuid IS NOT NULL AND lesson.id = $4)
+             OR ($4::uuid IS NULL AND (
+               NULLIF(asset.storage_url, '') = lesson.content_url
+               OR ('/uploads/' || asset.storage_key) = lesson.content_url
+               OR lesson.hls_url = $1
+             ))
+           )`,
+        [manifestUrl, mediaAssetId, assetRow.tenant_id, payload.moduleId || null]
+      );
 
       // Remove original source file from R2 so R2 retains only the HLS chunks and manifests
       if (sourceStorage && !assetRow.storage_key.startsWith('private/hls/')) {
         await sourceStorage.delete(assetRow.storage_key).catch((delErr) => {
-          console.warn(`[video.transcode] Could not delete original R2 object ${assetRow.storage_key}:`, delErr.message);
+          logger.warn({ mediaAssetId, storageKey: assetRow.storage_key, err: delErr.message }, 'Could not delete original R2 object');
         });
       }
 
@@ -187,12 +194,23 @@ const PROCESSORS = {
         manifestUrl,
         variants: transcodeResult.variants.map((v) => v.resolution)
       };
+    } catch (err) {
+      if (privateStorage && uploadedKeys.length > 0) {
+        if (typeof privateStorage.deletePrefix === 'function') {
+          await privateStorage.deletePrefix(`${r2Prefix}/`).catch((cleanErr) => {
+            logger.warn({ mediaAssetId, r2Prefix, err: cleanErr.message }, 'Failed to clean partial R2 prefix');
+          });
+        } else {
+          await Promise.allSettled(uploadedKeys.map((key) => privateStorage.delete(key)));
+        }
+      }
+      throw err;
     } finally {
       fs.rmSync(tempWorkDir, { recursive: true, force: true });
     }
   },
 
-  [JOBS.EMAIL_SEND]: async (payload, job) => {
+  [JOBS.EMAIL_SEND]: async (payload, job, context = {}) => {
     const to = payload.to;
     const template = payload.template || 'welcome';
     const appUrl = process.env.APP_URL || 'http://localhost:3000';
@@ -323,23 +341,28 @@ const PROCESSORS = {
       subject,
       html,
       text,
-      idempotencyKey: job?.id
+      idempotencyKey: job?.id,
+      signal: context?.signal
     }).catch((err) => {
       if (template === 'password_reset') throw new Error('Password reset email delivery failed.');
       throw err;
     });
 
+    if (process.env.NODE_ENV === 'production' && result?.mock) {
+      throw new Error('Email delivery failed: mock email transport is disallowed in production.');
+    }
+
     if (template === 'password_reset') {
-      console.log('[Processor:email.send] Password reset email processed.');
+      logger.info({ jobId: job?.id, template }, 'Password reset email processed');
     } else {
-      console.log(`[Processor:email.send] Dispatched email to ${to} (id: ${result.id}, mock: ${!!result.mock})`);
+      logger.info({ jobId: job?.id, to, emailId: result.id, mock: Boolean(result.mock), template }, 'Dispatched email');
     }
     return { success: true, emailId: result.id, mock: !!result.mock };
   },
 
-  [JOBS.BILLING_RECURRING]: async (payload, job) => {
-    console.log(`[Processor:billing.recurring] Processing recurring billing for tenant ${payload.tenantId}`);
-    return { success: true };
+  [JOBS.BILLING_RECURRING]: async (payload, job, context = {}) => {
+    const dbClient = getDbClient(context);
+    return billingService.handleJob(payload, job, { ...context, dbClient });
   }
 };
 

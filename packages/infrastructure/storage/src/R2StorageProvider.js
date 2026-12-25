@@ -1,6 +1,8 @@
+const fs = require('node:fs');
+const { pipeline } = require('node:stream/promises');
 const { StorageProvider } = require('./StorageProvider');
 
-let S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, getSignedUrl;
+let S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, ListObjectsV2Command, getSignedUrl;
 
 try {
   const s3 = require('@aws-sdk/client-s3');
@@ -10,6 +12,8 @@ try {
   GetObjectCommand = s3.GetObjectCommand;
   HeadObjectCommand = s3.HeadObjectCommand;
   DeleteObjectCommand = s3.DeleteObjectCommand;
+  DeleteObjectsCommand = s3.DeleteObjectsCommand;
+  ListObjectsV2Command = s3.ListObjectsV2Command;
   getSignedUrl = presigner.getSignedUrl;
 } catch (e) {
   // S3 client fallback mode when AWS SDK is not installed in local workspace
@@ -55,13 +59,15 @@ class R2StorageProvider extends StorageProvider {
     return await this.getSignedGetUrl(key, expiresInSeconds);
   }
 
-  async upload(key, fileBuffer, mimeType) {
+  async upload(key, fileBody, mimeType, contentLength = null) {
     if (this.client && PutObjectCommand) {
+      const length = contentLength ?? (Buffer.isBuffer(fileBody) ? fileBody.length : undefined);
       const command = new PutObjectCommand({
         Bucket: this.config.bucketName,
         Key: key,
-        Body: fileBuffer,
-        ContentType: mimeType
+        Body: fileBody,
+        ContentType: mimeType,
+        ...(length !== undefined ? { ContentLength: length } : {})
       });
       await this.client.send(command);
       const url = this.config.privateUrls ? null : await this.getDownloadUrl(key);
@@ -69,6 +75,46 @@ class R2StorageProvider extends StorageProvider {
     }
 
     throw new Error('[R2StorageProvider FATAL] AWS S3 client not initialized. Cannot upload to Cloudflare R2.');
+  }
+
+  async uploadFromFile(key, filePath, mimeType) {
+    const fh = await fs.promises.open(filePath, 'r');
+    const { size } = await fh.stat();
+    const stream = fh.createReadStream({ autoClose: false });
+    stream.on('error', () => { /* handled via upload/finally */ });
+    try {
+      return await this.upload(key, stream, mimeType, size);
+    } finally {
+      if (!stream.destroyed) stream.destroy();
+      await fh.close().catch(() => { /* already closed */ });
+    }
+  }
+
+  async downloadToFile(key, destinationPath, { signal } = {}) {
+    if (this.client && GetObjectCommand) {
+      try {
+        const command = new GetObjectCommand({
+          Bucket: this.config.bucketName,
+          Key: key
+        });
+        const response = await this.client.send(command, signal ? { abortSignal: signal } : undefined);
+        if (!response.Body) return false;
+        await pipeline(response.Body, fs.createWriteStream(destinationPath), signal ? { signal } : undefined);
+        return true;
+      } catch (err) {
+        if (err.name === 'NoSuchKey' || err.$metadata?.httpStatusCode === 404) {
+          return false;
+        }
+        throw err;
+      }
+    }
+
+    const buffer = await this.download(key);
+    if (buffer?.length) {
+      fs.writeFileSync(destinationPath, buffer);
+      return true;
+    }
+    return false;
   }
 
   async download(key) {
@@ -112,6 +158,32 @@ class R2StorageProvider extends StorageProvider {
 
     console.log(`[R2StorageProvider] Mock deleting ${key} from R2 bucket ${this.config.bucketName}`);
     return true;
+  }
+
+  async deletePrefix(prefix) {
+    if (!prefix) return 0;
+    if (!this.client || !ListObjectsV2Command || !DeleteObjectsCommand) {
+      return 0;
+    }
+    let deletedCount = 0;
+    let continuationToken;
+    do {
+      const list = await this.client.send(new ListObjectsV2Command({
+        Bucket: this.config.bucketName,
+        Prefix: prefix,
+        ContinuationToken: continuationToken
+      }));
+      const objects = (list.Contents || []).map((item) => ({ Key: item.Key }));
+      if (objects.length > 0) {
+        await this.client.send(new DeleteObjectsCommand({
+          Bucket: this.config.bucketName,
+          Delete: { Objects: objects, Quiet: true }
+        }));
+        deletedCount += objects.length;
+      }
+      continuationToken = list.IsTruncated ? list.NextContinuationToken : undefined;
+    } while (continuationToken);
+    return deletedCount;
   }
 
   async getSignedUrl(key, expiresInSeconds = 3600, { contentType, sizeBytes } = {}) {

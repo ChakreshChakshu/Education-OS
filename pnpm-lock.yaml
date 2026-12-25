@@ -172,9 +172,24 @@ importers:
 
   apps/worker:
     dependencies:
+      '@eos/infra-database':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/database
+      '@eos/infra-logger':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/logger
       '@eos/infra-mail':
         specifier: workspace:*
         version: link:../../packages/infrastructure/mail
+      '@eos/infra-monitoring':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/monitoring
+      '@eos/infra-queue':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/queue
+      '@eos/infra-storage':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/storage
       dotenv:
         specifier: ^16.4.5
         version: 16.6.1
