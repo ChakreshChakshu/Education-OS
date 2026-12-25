@@ -206,7 +206,11 @@ const PROCESSORS = {
       }
       throw err;
     } finally {
-      fs.rmSync(tempWorkDir, { recursive: true, force: true });
+      try {
+        fs.rmSync(tempWorkDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      } catch (cleanupErr) {
+        logger.warn({ mediaAssetId, tempWorkDir, err: cleanupErr.message }, 'Failed to clean temporary transcode directory');
+      }
     }
   },
 
