@@ -14,7 +14,7 @@ Core domain logic (`academics`, `learning`, `media`, `assignments`, `liveClasses
 | --- | --- | --- |
 | **Core Learning / Academics / Media Domains** | **READY** | Strong tenant checks, enrollment guards, rubrics, advisory locks, AES-GCM OAuth tokens. |
 | **`apps/api` `internal/learning`, `assignments`, `liveClasses`** | **READY** | Clean authorization, validation, and tenant scoping. |
-| **`apps/api` `public`, `admin`, `academics`, `media`, auth middleware** | **PARTIAL** | Reusable reset JWT, non-timing-safe CSRF, missing schemas/rate limits, 100 MiB base64 upload in RAM. |
+| **`apps/api` `public`, `admin`, `academics`, `media`, auth middleware** | **READY** | DB-backed single-use reset tokens, `timingSafeEqual` CSRF + `/admin/login` exemption, `express-rate-limit`, route schemas, 10 MiB Base64 cap, fixed admin job SQL, `course.organizationId` checks, `media.js` tenant joins, `HS256` JWT pinning, refresh token reuse revocation. |
 | **`apps/api` core & `internal/team`** | **NOT READY** | No graceful shutdown, no `/ready` probe, duplicate storage bootstrap, cross-tenant global suspension bug. |
 | **`apps/worker` Queue & Outbox** | **PARTIAL** | PostgreSQL `SKIP LOCKED` works, but no per-job timeout, silent permanent outbox failure, in-memory idempotency. |
 | **`apps/worker` `video.transcode`** | **NOT READY** | Buffers entire video in RAM, opens/closes 2 DB pools per job, no FFmpeg timeout/abort, partial R2 orphans. |
@@ -39,9 +39,7 @@ Core domain logic (`academics`, `learning`, `media`, `assignments`, `liveClasses
 3. **No API graceful shutdown or real readiness probe (`apps/api/src/index.js:1-72`)**
    - Zero `SIGTERM`/`SIGINT` handlers; never calls `fastify.close()` or closes DB pool.
    - `HealthService.getHealth()` (`apps/api/src/bootstrap/services.js:69-71`) returns static `{ status: 'ok' }` without probing PostgreSQL or R2.
-4. **Broken admin job/outbox monitoring SQL (`apps/api/src/routes/v1/admin/index.js:269-330`)**
-   - Queries nonexistent columns `outbox_events.retry_count` (schema uses `attempts`), `jobs.updated_at`, `jobs.run_at` (schema uses `available_at`).
-   - Filters `jobs.status = 'FAILED'`, but `PostgresQueueProvider.moveToDeadLetter` writes `'DEAD_LETTER'` (`PostgresQueueProvider.js:231`).
+4. ~~**Broken admin job/outbox monitoring SQL (`apps/api/src/routes/v1/admin/index.js:269-330`)**~~ *(Fixed: updated to query `attempts`, `available_at`, and `'DEAD_LETTER'`/`'FAILED'`)*
 5. **Silent email/storage mock fallbacks in production**
    - `ResendMailProvider.js:56-68` returns `{ success: true, mock: true }` when `RESEND_API_KEY` is missing → jobs ACK as `COMPLETED` while dropping emails.
    - `R2StorageProvider.js:100-101,115-116,131-133,154` returns empty `Buffer`, `true`, or fake unsigned URLs when S3 client isn't initialized.
@@ -50,8 +48,7 @@ Core domain logic (`academics`, `learning`, `media`, `assignments`, `liveClasses
    - No FFmpeg/ffprobe timeout or child-process kill on shutdown; `WorkerPool.stop()` drains only 5s (`workers/index.js:26`).
    - `video.transcode` buffers entire source video in RAM (`apps/worker/src/processors/index.js:109-112`) and creates/closes **two** DB pools per job (lines `84-93, 148-170`).
    - `apps/api/src/routes/v1/internal/media.js:12-30` accepts 100 MiB base64 JSON in RAM with no rate limit.
-7. **Reusable password reset tokens (`apps/api/src/routes/v1/public/index.js:545-580`)**
-   - Verified only by JWT signature + `type === 'password_reset'`; no nonce/JTI revocation or password-hash binding. Replayable for full 1h TTL.
+7. ~~**Reusable password reset tokens (`apps/api/src/routes/v1/public/index.js:545-580`)**~~ *(Fixed: DB-backed SHA-256 `password_reset_tokens` with atomic single-use consumption)*
 8. **Zero frontend error boundaries & hardcoded test media**
    - 0 `error.js`, `global-error.js`, `not-found.js`, or `loading.js` files under `apps/web/app`.
    - `CourseDetailClient.jsx:104-127` falls back to `https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8` (line `113`).

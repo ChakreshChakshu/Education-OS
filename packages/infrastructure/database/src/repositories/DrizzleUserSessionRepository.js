@@ -46,6 +46,23 @@ class DrizzleUserSessionRepository extends BaseRepository {
     return session;
   }
 
+  async findByRefreshTokenHash(hash) {
+    const db = await this.db.connect();
+    if (db.select) {
+      const rows = await db
+        .select()
+        .from(this.table)
+        .where(eq(this.table.refreshTokenHash, hash))
+        .limit(1);
+      return rows[0] ? rowToSession(rows[0]) : null;
+    }
+    const res = await db.query(
+      `SELECT * FROM user_sessions WHERE refresh_token_hash = $1 LIMIT 1`,
+      [hash]
+    );
+    return res.rows[0] ? rowToSession(res.rows[0]) : null;
+  }
+
   async findActiveByRefreshTokenHash(hash) {
     const db = await this.db.connect();
     if (db.select) {

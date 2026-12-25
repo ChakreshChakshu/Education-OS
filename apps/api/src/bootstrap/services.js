@@ -50,6 +50,7 @@ const {
   DrizzleEnrollmentRepository,
   DrizzleMediaAssetRepository,
   DrizzleUserSessionRepository,
+  DrizzlePasswordResetTokenRepository,
   DrizzleRoleAssignmentRepository,
   DrizzleOutboxRepository,
   DatabaseClient,
@@ -80,10 +81,11 @@ function registerServices(container, { databaseClient, signingSecret } = {}) {
   };
 
   const tokenService = {
-    generateToken: (payload, options = {}) => jwt.sign(payload, jwtSecret, { expiresIn: options.expiresIn || '15m' }),
+    generateToken: (payload, options = {}) =>
+      jwt.sign(payload, jwtSecret, { algorithm: 'HS256', expiresIn: options.expiresIn || '15m' }),
     verifyToken: (token) => {
       try {
-        return jwt.verify(token, jwtSecret);
+        return jwt.verify(token, jwtSecret, { algorithms: ['HS256'] });
       } catch (err) {
         return null;
       }
@@ -144,6 +146,7 @@ function registerServices(container, { databaseClient, signingSecret } = {}) {
   container.register('TenantRepository', () => new DrizzleTenantRepository(dbClient));
   container.register('OrganizationRepository', () => new DrizzleOrganizationRepository(dbClient));
   container.register('UserSessionRepository', () => new DrizzleUserSessionRepository(dbClient));
+  container.register('PasswordResetTokenRepository', () => new DrizzlePasswordResetTokenRepository(dbClient));
   container.register('RoleAssignmentRepository', () => new DrizzleRoleAssignmentRepository(dbClient));
 
   // Academics Repositories

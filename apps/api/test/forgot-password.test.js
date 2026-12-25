@@ -59,10 +59,33 @@ async function buildFixture(t) {
   const events = [];
   const sentEmails = [];
   const revokedSessions = [];
+  const resetTokens = new Map();
+  const passwordResetTokenRepository = {
+    create: async ({ id = randomUUID(), userId, tokenHash, expiresAt }) => {
+      for (const existing of resetTokens.values()) {
+        if (existing.userId === userId && !existing.usedAt) existing.usedAt = new Date();
+      }
+      const record = { id, userId, tokenHash, expiresAt, usedAt: null };
+      resetTokens.set(tokenHash, record);
+      return record;
+    },
+    findActiveByTokenHash: async (tokenHash) => {
+      const record = resetTokens.get(tokenHash);
+      if (!record || record.usedAt || record.expiresAt <= new Date()) return null;
+      return record;
+    },
+    consumeByTokenHash: async (tokenHash) => {
+      const record = resetTokens.get(tokenHash);
+      if (!record || record.usedAt || record.expiresAt <= new Date()) return null;
+      record.usedAt = new Date();
+      return record;
+    }
+  };
   const services = {
     UserRepository: userRepository,
     PasswordHasher: passwordHasher,
     TokenService: tokenService,
+    PasswordResetTokenRepository: passwordResetTokenRepository,
     UserSessionRepository: { revokeAllForUser: async (id) => revokedSessions.push(id) },
     OutboxRepository: { create: async (event) => events.push(event) },
     LoginUserUseCase: new LoginUserUseCase({ userRepository, passwordHasher, tokenService })
@@ -140,6 +163,14 @@ test('reset delivery uses configured HTTPS and keeps tokens out of public respon
   });
   assert.equal(reset.statusCode, 200);
   assert.deepEqual(revokedSessions, [user.id]);
+
+  // Single-use enforcement: same token cannot be verified or reused after reset
+  assert.equal((await app.inject({
+    method: 'POST', url: verifyPath, payload: { token: resetToken }
+  })).statusCode, 400);
+  assert.equal((await app.inject({
+    method: 'POST', url: `${prefix}/auth/reset-password`, payload: { token: resetToken, password: 'AnotherPassword123!' }
+  })).statusCode, 400);
 
   const login = (password) => app.inject({
     method: 'POST', url: `${prefix}/auth/login`, payload: { email, password }
