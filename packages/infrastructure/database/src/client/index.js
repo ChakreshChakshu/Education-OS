@@ -1,4 +1,4 @@
-let drizzleNodePg, drizzleNeon, pg, neonPool;
+let drizzleNodePg, drizzleNeon, pg, neonPool, createLogger;
 
 const path = require('path');
 const { AsyncLocalStorage } = require('node:async_hooks');
@@ -9,7 +9,7 @@ try {
   try {
     const apiDrizzlePath = path.resolve(__dirname, '../../../../../apps/api/node_modules/drizzle-orm/node-postgres');
     drizzleNodePg = require(apiDrizzlePath).drizzle;
-  } catch (err) {}
+  } catch (err) { /* drizzle-orm optional */ }
 }
 
 try {
@@ -18,13 +18,28 @@ try {
   try {
     const apiPgPath = path.resolve(__dirname, '../../../../../apps/api/node_modules/pg');
     pg = require(apiPgPath);
-  } catch (err) {}
+  } catch (err) { /* pg resolved from workspace */ }
 }
 
 try {
   drizzleNeon = require('drizzle-orm/neon-serverless').drizzle;
   neonPool = require('@neondatabase/serverless').Pool;
-} catch (e) {}
+} catch (e) { /* neon optional */ }
+
+try {
+  ({ createLogger } = require('../../../../logger/src'));
+} catch (e) { /* @eos/infra-logger optional */
+  createLogger = null;
+}
+
+const TRANSIENT_ERROR_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ECONNREFUSED', '57P01', '57P03', '08001', '08006']);
+
+function isTransientDbError(err) {
+  if (!err) return false;
+  if (TRANSIENT_ERROR_CODES.has(err.code)) return true;
+  const msg = String(err.message || '');
+  return /ECONNRESET|ETIMEDOUT|Connection terminated unexpectedly/i.test(msg);
+}
 
 class DatabaseClient {
   constructor(config = {}) {
@@ -32,54 +47,85 @@ class DatabaseClient {
     this.connected = false;
     this.db = null;
     this.pool = null;
+    this._connectPromise = null;
     this.transactions = new AsyncLocalStorage();
+    this.logger = config.logger || (createLogger ? createLogger({ service: 'eos-database', component: 'db-client' }) : null);
+  }
+
+  _log(level, msg, meta = {}) {
+    if (this.logger && typeof this.logger[level] === 'function') {
+      this.logger[level](meta, msg);
+    }
   }
 
   async connect() {
     const client = this.transactions.getStore();
     if (client) return client;
-    if (this.connected) return this.db;
+    if (this.connected && this.db) return this.db;
+    if (this._connectPromise) return this._connectPromise;
+
+    this._connectPromise = this._connectInternal().finally(() => {
+      this._connectPromise = null;
+    });
+    return this._connectPromise;
+  }
+
+  async _connectInternal() {
+    if (this.connected && this.db) return this.db;
 
     const connStr = (this.config && this.config.connectionString) || process.env.DATABASE_URL;
-
     if (!connStr) {
       throw new Error('[DatabaseClient FATAL] DATABASE_URL environment variable is missing! Direct Neon PostgreSQL connection is strictly required. Local memory fallback is disabled.');
     }
 
+    const connectionTimeoutMillis = this.config.connectionTimeoutMillis || 10_000;
+    const idleTimeoutMillis = this.config.idleTimeoutMillis || 30_000;
+    const statementTimeoutMs = this.config.statementTimeoutMs || 30_000;
+    const queryTimeoutMs = this.config.queryTimeoutMs || 30_000;
+
     // 1. Try Neon Serverless Pool if available & target URL is Neon DB
     if (drizzleNeon && neonPool && connStr.includes('neon.tech')) {
       try {
-        this.pool = new neonPool({ connectionString: connStr });
+        this.pool = new neonPool({
+          connectionString: connStr,
+          connectionTimeoutMillis,
+          idleTimeoutMillis
+        });
         this.pool.on?.('error', (err) => {
-          console.error('[DatabaseClient] Idle pool client error:', err.message);
+          this._log('error', 'Idle Neon pool client error', { err: err.message });
         });
         this.db = drizzleNeon(this.pool);
         this.connected = true;
-        console.log('[DatabaseClient] Connected to Neon PostgreSQL Cloud (Serverless Driver)');
+        this._log('info', 'Connected to Neon PostgreSQL Cloud (Serverless Driver)');
         return this.db;
       } catch (err) {
-        console.warn('[DatabaseClient] Neon Serverless pool connection warning:', err.message);
+        this._log('warn', 'Neon Serverless pool connection warning; falling back to pg', { err: err.message });
       }
     }
 
-    // 2. Standard pg driver
+    // 2. Standard pg driver with explicit pool timeouts
     if (pg) {
-      this.pool = new pg.Pool({
+      const pool = new pg.Pool({
         connectionString: connStr,
-        ssl: { rejectUnauthorized: true },
-        max: (this.config && this.config.maxConnections) || 10
+        ssl: this.config.ssl !== undefined ? this.config.ssl : { rejectUnauthorized: true },
+        max: (this.config && this.config.maxConnections) || 10,
+        connectionTimeoutMillis,
+        idleTimeoutMillis,
+        statement_timeout: statementTimeoutMs,
+        query_timeout: queryTimeoutMs
       });
-      this.pool.on('error', (err) => {
-        console.error('[DatabaseClient] Idle pool client error:', err.message);
+      pool.on('error', (err) => {
+        this._log('error', 'Idle pool client error', { err: err.message });
       });
 
-      if (drizzleNodePg) {
-        this.db = drizzleNodePg(this.pool);
-      } else {
-        this.db = this.pool;
-      }
+      this.pool = pool;
+      this.db = drizzleNodePg ? drizzleNodePg(this.pool) : this.pool;
       this.connected = true;
-      console.log('[DatabaseClient] Connected directly to Neon PostgreSQL Cloud (pg Driver)');
+      this._log('info', 'Connected to PostgreSQL pool (pg driver)', {
+        maxConnections: (this.config && this.config.maxConnections) || 10,
+        connectionTimeoutMillis,
+        idleTimeoutMillis
+      });
       return this.db;
     }
 
@@ -92,13 +138,30 @@ class DatabaseClient {
     if (!this.connected) {
       await this.connect();
     }
-    if (this.pool && typeof this.pool.query === 'function') {
-      return this.pool.query(...args);
+
+    const executor = this.pool && typeof this.pool.query === 'function'
+      ? this.pool
+      : (this.db && typeof this.db.query === 'function' ? this.db : null);
+
+    if (!executor) {
+      throw new Error('[DatabaseClient] Query failed: client not connected');
     }
-    if (this.db && typeof this.db.query === 'function') {
-      return this.db.query(...args);
+
+    const maxRetries = Number.isInteger(this.config.queryRetries) ? this.config.queryRetries : 1;
+    let lastError;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        return await executor.query(...args);
+      } catch (err) {
+        lastError = err;
+        if (attempt < maxRetries && isTransientDbError(err)) {
+          await new Promise((r) => setTimeout(r, 100 * (attempt + 1)));
+          continue;
+        }
+        throw err;
+      }
     }
-    throw new Error('[DatabaseClient] Query failed: client not connected');
+    throw lastError;
   }
 
   async transaction(work) {
@@ -107,7 +170,7 @@ class DatabaseClient {
     if (!this.connected) await this.connect();
     const client = await this.pool.connect();
     const onClientError = (err) => {
-      console.error('[DatabaseClient] Transaction client error:', err.message);
+      this._log('error', 'Transaction client error', { err: err.message });
     };
     client.on?.('error', onClientError);
     let rollbackError;
@@ -130,14 +193,15 @@ class DatabaseClient {
   }
 
   async disconnect() {
+    this._connectPromise = null;
     if (this.pool && typeof this.pool.end === 'function') {
       await this.pool.end();
     }
     this.connected = false;
     this.db = null;
     this.pool = null;
-    console.log('[DatabaseClient] Disconnected from PostgreSQL instance');
+    this._log('info', 'Disconnected from PostgreSQL instance');
   }
 }
 
-module.exports = { DatabaseClient };
+module.exports = { DatabaseClient, isTransientDbError };

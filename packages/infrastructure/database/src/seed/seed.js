@@ -3,7 +3,11 @@ const { User, Tenant, Organization, UserTenantMembership, OrganizationMembership
 const { Course, Batch } = require('../domain-academics-bridge');
 const { LessonModule, StudentProgress, QuizSubmission } = require('../domain-learning-bridge');
 
-async function seedDatabase(repos = {}) {
+async function seedDatabase(repos = {}, options = {}) {
+  if (process.env.NODE_ENV === 'production' && options.allowInProduction !== true) {
+    throw new Error('[Seed FATAL] Refusing to execute sample seedDatabase() in NODE_ENV=production.');
+  }
+
   const {
     userRepository,
     tenantRepository,

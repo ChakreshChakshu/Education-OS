@@ -1,4 +1,4 @@
-const { pgTable, uuid, varchar, text, timestamp, integer, index } = require('../drizzle-bridge');
+const { pgTable, uuid, varchar, text, timestamp, bigint, index } = require('../drizzle-bridge');
 const { tenantsTable, usersTable } = require('./identity.schema');
 
 const mediaAssetsTable = pgTable(
@@ -9,7 +9,7 @@ const mediaAssetsTable = pgTable(
     uploaderUserId: uuid('uploader_user_id').references(() => usersTable.id),
     filename: varchar('filename', { length: 255 }).notNull(),
     mimeType: varchar('mime_type', { length: 100 }).notNull(),
-    sizeBytes: integer('size_bytes').notNull(),
+    sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
     storageKey: text('storage_key').notNull(),
     status: varchar('status', { length: 50 }).notNull().default('PENDING_UPLOAD'),
     hlsManifestUrl: text('hls_manifest_url'),

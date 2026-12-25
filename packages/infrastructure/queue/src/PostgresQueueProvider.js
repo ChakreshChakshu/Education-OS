@@ -9,7 +9,7 @@ try {
   try {
     const apiPgPath = path.resolve(__dirname, '../../../../apps/api/node_modules/pg');
     pg = require(apiPgPath);
-  } catch (err) {}
+  } catch (err) { /* pg resolved from workspace */ }
 }
 
 class PostgresQueueProvider extends QueueProvider {
@@ -50,10 +50,12 @@ class PostgresQueueProvider extends QueueProvider {
       ssl: { rejectUnauthorized: true },
       max: 10,
       connectionTimeoutMillis: 10_000,
-      idleTimeoutMillis: 30_000
+      idleTimeoutMillis: 30_000,
+      statement_timeout: 30_000,
+      query_timeout: 30_000
     });
-    this._pool.on('error', (err) => {
-      console.error('[PostgresQueueProvider] Idle pool client error:', err.message);
+    this._pool.on('error', () => {
+      // Transient idle pool errors are handled on subsequent queries
     });
 
     return this._pool;

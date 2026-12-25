@@ -1,7 +1,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
+let PGlite;
+try {
+  ({ PGlite } = require('@electric-sql/pglite'));
+} catch {
+  ({ PGlite } = require('../../../../apps/api/node_modules/@electric-sql/pglite'));
+}
+
 const {
+  runMigrations,
   seedDatabase,
   DrizzleUserRepository,
   DrizzleTenantRepository,
@@ -13,16 +21,40 @@ const {
   DrizzleQuizSubmissionRepository
 } = require('../src');
 
-test('seedDatabase populates multi-tenant data across all 3 bounded contexts', async () => {
+function createPGliteClient(pg) {
+  const executor = {
+    query: async (sql, params) => {
+      const res = await pg.query(sql, params);
+      return { ...res, rowCount: res.affectedRows || res.rows.length };
+    }
+  };
+  return {
+    connect: async () => executor,
+    query: executor.query,
+    transaction: (fn) => pg.transaction((c) => fn({
+      query: async (s, p) => {
+        const res = await c.query(s, p);
+        return { ...res, rowCount: res.affectedRows || res.rows.length };
+      }
+    }))
+  };
+}
+
+test('seedDatabase populates multi-tenant data across all 3 bounded contexts', async (t) => {
+  const pg = new PGlite();
+  t.after(() => pg.close());
+  const db = createPGliteClient(pg);
+  await runMigrations(db);
+
   const repos = {
-    userRepository: new DrizzleUserRepository(),
-    tenantRepository: new DrizzleTenantRepository(),
-    organizationRepository: new DrizzleOrganizationRepository(),
-    courseRepository: new DrizzleCourseRepository(),
-    batchRepository: new DrizzleBatchRepository(),
-    lessonModuleRepository: new DrizzleLessonModuleRepository(),
-    studentProgressRepository: new DrizzleStudentProgressRepository(),
-    quizSubmissionRepository: new DrizzleQuizSubmissionRepository()
+    userRepository: new DrizzleUserRepository(db),
+    tenantRepository: new DrizzleTenantRepository(db),
+    organizationRepository: new DrizzleOrganizationRepository(db),
+    courseRepository: new DrizzleCourseRepository(db),
+    batchRepository: new DrizzleBatchRepository(db),
+    lessonModuleRepository: new DrizzleLessonModuleRepository(db),
+    studentProgressRepository: new DrizzleStudentProgressRepository(db),
+    quizSubmissionRepository: new DrizzleQuizSubmissionRepository(db)
   };
 
   const seedResult = await seedDatabase(repos);
