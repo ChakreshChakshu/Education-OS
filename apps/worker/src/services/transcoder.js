@@ -1,11 +1,13 @@
 const fs = require('fs');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
+const { createLogger } = require('@eos/infra-logger');
 
 class VideoTranscoder {
   constructor(options = {}) {
     this.ffmpegPath = options.ffmpegPath || 'ffmpeg';
     this.ffprobePath = options.ffprobePath || 'ffprobe';
+    this.logger = options.logger || createLogger({ service: 'eos-worker', component: 'transcoder' });
   }
 
   async _removeFileWithRetry(filePath) {
@@ -123,9 +125,9 @@ class VideoTranscoder {
   /**
    * Helper to execute a command wrapped in a Promise
    */
-  _exec(cmd, args, { signal } = {}) {
+  _exec(cmd, args, { signal, timeoutMs = 300_000 } = {}) {
     return new Promise((resolve, reject) => {
-      execFile(cmd, args, { maxBuffer: 10 * 1024 * 1024, signal }, (err, stdout, stderr) => {
+      execFile(cmd, args, { maxBuffer: 10 * 1024 * 1024, signal, timeout: timeoutMs }, (err, stdout, stderr) => {
         if (err) {
           return reject(new Error(`Command ${cmd} failed: ${err.message}\nStderr: ${stderr}`));
         }
@@ -161,7 +163,7 @@ class VideoTranscoder {
   /**
    * Extract video duration and dimensions
    */
-  async probe(inputPath) {
+  async probe(inputPath, { signal, timeoutMs = 30_000 } = {}) {
     try {
       const args = [
         '-v', 'error',
@@ -169,7 +171,7 @@ class VideoTranscoder {
         '-of', 'json',
         inputPath
       ];
-      const { stdout } = await this._exec(this.ffprobePath, args);
+      const { stdout } = await this._exec(this.ffprobePath, args, { signal, timeoutMs });
       const data = JSON.parse(stdout);
       const streams = data.streams || [];
       const videoStream = streams.find(s => s.width && s.height) || {};
@@ -182,6 +184,7 @@ class VideoTranscoder {
         hasAudio
       };
     } catch (err) {
+      if (signal?.aborted) throw err;
       // Fallback if ffprobe isn't present: default to 720p 16:9
       return { duration: 0, width: 1280, height: 720, codec: 'h264', hasAudio: true };
     }
@@ -204,7 +207,16 @@ class VideoTranscoder {
       { name: '720p', width: 1280, height: 720, videoBitrate: '2500k', audioBitrate: '128k', bandwidth: 2628000 }
     ];
 
-    const info = await this.probe(inputPath);
+    const ffmpegController = new AbortController();
+    const ffmpegTimeoutMs = options.ffmpegTimeoutMs || 30 * 60 * 1000;
+    const onExternalAbort = () => ffmpegController.abort(options.signal.reason || new Error('Transcode aborted'));
+    options.signal?.addEventListener('abort', onExternalAbort, { once: true });
+    const ffmpegTimer = setTimeout(() => {
+      ffmpegController.abort(new Error(`FFmpeg timed out after ${ffmpegTimeoutMs}ms`));
+    }, ffmpegTimeoutMs);
+    ffmpegTimer.unref?.();
+
+    const info = await this.probe(inputPath, { signal: ffmpegController.signal });
     let profiles = allProfiles;
     if (options.skipUpscale) {
       const sourceLongEdge = Math.max(info.width, info.height);
@@ -242,7 +254,10 @@ class VideoTranscoder {
             await this._removeFileWithRetry(fullPath);
           }
         } catch (err) {
-          if (!firstError) firstError = err;
+          if (!firstError) {
+            firstError = err;
+            ffmpegController.abort(err);
+          }
         } finally {
           inFlight--;
           const next = waiting.shift();
@@ -260,6 +275,8 @@ class VideoTranscoder {
         if (firstError) throw firstError;
       };
     }
+
+    try {
 
     // 1. Transcode all selected resolution profiles in a single decode pass (streaming segments as they complete)
     for (const profile of profiles) {
@@ -322,8 +339,8 @@ class VideoTranscoder {
       playlistPattern
     );
 
-    console.log(`[VideoTranscoder] Single-pass encoding variants: ${profiles.map((p) => `${p.name} (${p.width}x${p.height})`).join(', ')}...`);
-    await this._encodeSinglePassWithStreaming(args, outputDir, profiles, enqueueFile, options.signal);
+    this.logger.info({ variants: profiles.map((p) => `${p.name} (${p.width}x${p.height})`) }, 'Single-pass encoding HLS variants');
+    await this._encodeSinglePassWithStreaming(args, outputDir, profiles, enqueueFile, ffmpegController.signal);
     await flushUploads();
 
     // 2. Generate master.m3u8 playlist
@@ -336,7 +353,7 @@ class VideoTranscoder {
     }
 
     fs.writeFileSync(masterPlaylistPath, masterContent, 'utf-8');
-    console.log(`[VideoTranscoder] Master playlist written to ${masterPlaylistPath}`);
+    this.logger.info({ masterPlaylistPath }, 'Master playlist written');
     if (enqueueFile) {
       enqueueFile(masterPlaylistPath, 'master.m3u8');
     }
@@ -353,13 +370,14 @@ class VideoTranscoder {
     ];
 
     try {
-      await this._exec(this.ffmpegPath, thumbArgs);
-      console.log(`[VideoTranscoder] Poster thumbnail saved to ${posterPath}`);
+      await this._exec(this.ffmpegPath, thumbArgs, { signal: ffmpegController.signal, timeoutMs: 30_000 });
+      this.logger.info({ posterPath }, 'Poster thumbnail saved');
     } catch (thumbErr) {
-      console.warn(`[VideoTranscoder] Poster generation warning (using frame 0): ${thumbErr.message}`);
+      if (ffmpegController.signal.aborted) throw thumbErr;
+      this.logger.warn({ err: thumbErr.message }, 'Poster generation failed at 1s mark; falling back to frame 0');
       // Fallback: frame 0
       const fallbackArgs = ['-y', '-i', inputPath, '-vframes', '1', '-q:v', '2', posterPath];
-      await this._exec(this.ffmpegPath, fallbackArgs).catch(() => {});
+      await this._exec(this.ffmpegPath, fallbackArgs, { signal: ffmpegController.signal, timeoutMs: 30_000 }).catch(() => {});
     }
 
     if (enqueueFile && fs.existsSync(posterPath)) {
@@ -378,6 +396,10 @@ class VideoTranscoder {
         playlistPath: path.join(outputDir, v.name, 'index.m3u8')
       }))
     };
+    } finally {
+      clearTimeout(ffmpegTimer);
+      options.signal?.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
