@@ -13,26 +13,46 @@ export default function PlatformJobsPage() {
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
+  const [error, setError] = useState("");
 
   const load = async () => {
     setLoading(true);
+    setError("");
     const res = await ApiClient.getPlatformJobs();
     if (res?.success) {
-      setOutbox(res.data.outbox || []);
-      setJobs(res.data.jobs || []);
+      setOutbox(res.data?.outbox || []);
+      setJobs(res.data?.jobs || []);
+    } else {
+      setError(res?.error || "Failed to load outbox and queue telemetry.");
     }
     setLoading(false);
   };
 
   useEffect(() => {
-    load();
+    let active = true;
+    ApiClient.getPlatformJobs().then((res) => {
+      if (!active) return;
+      if (res?.success) {
+        setOutbox(res.data?.outbox || []);
+        setJobs(res.data?.jobs || []);
+      } else {
+        setError(res?.error || "Failed to load outbox and queue telemetry.");
+      }
+      setLoading(false);
+    });
+    return () => { active = false; };
   }, []);
 
   const handleRetry = async (id, kind) => {
     setBusyId(id);
+    setError("");
     const res = await ApiClient.retryPlatformJob(id, kind);
     setBusyId(null);
-    if (res?.success) load();
+    if (res?.success) {
+      load();
+    } else {
+      setError(res?.error || "Could not schedule retry for this item.");
+    }
   };
 
   const renderList = (items, kind, title) => (
@@ -84,6 +104,15 @@ export default function PlatformJobsPage() {
           <span>Refresh</span>
         </Button>
       </div>
+
+      {error && (
+        <div className="p-3 rounded-xl border border-destructive/30 bg-destructive/10 text-destructive text-xs font-semibold flex items-center justify-between gap-3">
+          <span>{error}</span>
+          <Button type="button" size="sm" variant="outline" onClick={load} className="h-7 text-xs cursor-pointer">
+            Retry
+          </Button>
+        </div>
+      )}
 
       {renderList(outbox, "outbox", "Outbox Events")}
       {renderList(jobs, "job", "Worker Jobs")}

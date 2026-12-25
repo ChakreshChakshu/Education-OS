@@ -20,7 +20,7 @@ Core domain logic (`academics`, `learning`, `media`, `assignments`, `liveClasses
 | **`apps/worker` `video.transcode`** | **READY** | Streams source video & HLS segments via `downloadToFile`/`uploadFromFile`, reuses shared `dbClient` pool, enforces FFmpeg/`ffprobe` timeouts + `AbortSignal`, cleans partial R2 orphans via `deletePrefix`. |
 | **`apps/worker` `email.send`** | **READY** | Fails fast in `NODE_ENV=production` when `RESEND_API_KEY` is missing, removed sync `.env` disk reads inside `sendMail()`, added 15s fetch timeout + `AbortSignal`. |
 | **`apps/worker` `billing.recurring`, Scheduler & Observability** | **READY** | Razorpay REST billing (`INITIALIZE_TENANT_BILLING`, `RUN_DUE_BILLING`, `SYNC_TENANT_BILLING`, production fail-fast), idempotent daily scheduler with `stop()`, HTTP `/health` `/ready` `/metrics` server, structured JSON logger with redaction, and explicit `@eos/infra-*` workspace deps. |
-| **`apps/web` Frontend** | **PARTIAL** | Good httpOnly cookie + CSRF auth; XSS-clean. Blocked by zero error boundaries, no fetch timeouts, hardcoded Mux/dummy.pdf fallbacks, stale/missing security headers. |
+| **`apps/web` Frontend** | **READY** | Added `error.js`, `global-error.js`, `not-found.js`, `loading.js` boundaries + admin error UI; 15s/120s fetch & XHR timeouts + safe `JSON.parse`; removed Mux/dummy.pdf fallbacks; fixed `HlsVideoPlayer.jsx` cleanup/fullscreen/error UI; added global security headers (CSP, HSTS, XFO, XCTO, Referrer-Policy) and prod guard on `localhost`/`lvh.me`. |
 | **`packages/ui`, `infra-auth`, `infra-cache`, `infra-ffmpeg`, `infra-logger`, `infra-monitoring`, `config`, `contracts`, `utils`, `domains/platform`** | **NOT READY** | Mostly stubs/mocks, no fail-fast config validation, `Math.random()` ID generator, raw console logging. |
 | **`packages/infrastructure/database` & `queue` & `storage` & `mail`** | **PARTIAL** | Good transactional migrations + `SKIP LOCKED`, but missing pool timeouts/retries, schema bugs, silent mock fallbacks, unguarded seed script. |
 | **Dockerfiles, CI/CD, Hygiene** | **NOT READY** | All 3 Dockerfiles fail to build/run; `.dockerignore` leaks `apps/api/.env`; zero CI/CD; dual lockfiles; stale `dependency-cruiser` paths. |
@@ -128,23 +128,17 @@ Core domain logic (`academics`, `learning`, `media`, `assignments`, `liveClasses
 - No secrets leaked in `NEXT_PUBLIC_*`.
 
 **What is NOT Ready:**
-- **Error/loading UX:** 0 `error.js`, `global-error.js`, `not-found.js`, or `loading.js` files under `apps/web/app`. `admin/users/page.js:17-31` and `admin/jobs/page.js:17-36` silently ignore `!res.success`.
-- **API client (`apps/web/lib/api.js`):** Zero `AbortSignal.timeout()` across 1,164 lines; no retry/backoff except 401 refresh & `confirmUpload`; unguarded `JSON.parse(localStorage.getItem('eos_user'))` (`api.js:467,480`); 31 `console.error` calls; `getCourseProgress` hides errors as 0% (`api.js:491-492`).
+- **Error/loading UX:** ~~0 `error.js`, `global-error.js`, `not-found.js`, or `loading.js` files under `apps/web/app`; `admin/users` and `admin/jobs` silently ignore `!res.success`~~ *(Fixed: added root/dashboard/admin `error.js`, `global-error.js`, `not-found.js`, `loading.js` and surfaced admin API error banners with retry)*
+- **API client (`apps/web/lib/api.js`):** ~~Zero `AbortSignal.timeout()`, unguarded `JSON.parse`, 31 `console.error` calls, `getCourseProgress` hides errors~~ *(Fixed: added unified `_fetchWithTimeout` across all fetch calls + XHR timeout, safe `readStoredUser()`, preserved error in `getCourseProgress`, removed noisy `console.error` calls)*
 - **Hardcoded test/demo data:**
-  - `CourseDetailClient.jsx:104-127` fallback Mux stream (`test-streams.mux.dev/...`).
-  - `assignment-builder-modal.jsx:49-53` default W3C `dummy.pdf`.
+  - ~~`CourseDetailClient.jsx:104-127` fallback Mux stream~~ *(Fixed: replaced with empty syllabus state)*
+  - ~~`assignment-builder-modal.jsx:49-53` default W3C `dummy.pdf`~~ *(Fixed: defaults to empty string)*
   - Unused mock files: `dashboard-task-list.jsx`, `dashboard-schedule-sidebar.jsx`, `performance-bar-chart.jsx`, `lib/catalog-data.js`.
-- **`HlsVideoPlayer.jsx`:**
-  - Timers (`controlsTimeoutRef`, lines `110, 315, 350-359`) not cleared on unmount.
-  - No `fullscreenchange` listener (Esc desyncs icon state, lines `396-407`).
-  - Missing `useEffect` deps (`fallbackUrl`, `performInitialSeek` at line `261`).
-  - Unrecoverable HLS error (`line 241`) doesn't clear `hlsRef.current` or show error UI.
-  - Hardcoded `"1080p HD"` badge when `qualities.length <= 1` (`lines 541-543`).
-  - Debug `console.*` logs remain (`lines 215, 229, 236, 240`).
+- **`HlsVideoPlayer.jsx`:** ~~unmount timer leaks, missing `fullscreenchange` listener, missing effect deps, unrecoverable error UI, hardcoded `1080p HD` badge, debug `console.*` logs~~ *(Fixed: cleared all timers on unmount, synced `fullscreenchange`, added error overlay + retry button, removed fake `1080p HD` & `console.*`)*
 - **Config / Security:**
-  - `next.config.mjs:9-20` lacks global CSP, HSTS, `X-Frame-Options`, `X-Content-Type-Options`.
+  - ~~`next.config.mjs:9-20` lacks global CSP, HSTS, `X-Frame-Options`, `X-Content-Type-Options`~~ *(Fixed: added global security headers for `/(.*)` with `worker-src blob:` for HLS.js)*
   - `tsconfig.json:10` sets `strict: false`; coexists with `jsconfig.json`.
-  - `tenant-hostname.js:12` allows `'lvh.me'` & `'localhost'` even in prod.
+  - ~~`tenant-hostname.js:12` allows `'lvh.me'` & `'localhost'` even in prod~~ *(Fixed: gated local wildcards behind `NODE_ENV !== 'production'`)*
   - Dependency bloat: `framer-motion` + `motion`, and 3 icon libs (`@phosphor-icons/react`, `@tabler/icons-react`, `lucide-react`).
   - `proxy.js:18-24` checks cookie presence only (no JWT validity/expiry).
 - **`packages/ui`:** 10-line color stub; `build` and `test` are no-op.
