@@ -30,6 +30,7 @@ try {
     text: (name) => chainable(),
     timestamp: (name) => chainable(),
     integer: (name) => chainable(),
+    bigint: (name) => chainable(),
     jsonb: (name) => chainable(),
     boolean: (name) => chainable(),
     real: (name) => chainable(),

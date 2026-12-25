@@ -3,10 +3,22 @@ const { coursesTable } = require('../schema/academics.schema');
 const { eq, and, isNull } = require('../drizzle-bridge');
 
 class DrizzleCourseRepository extends BaseRepository {
-  constructor(db) {
+  constructor(db, options = {}) {
     super(db);
     this.table = coursesTable;
+    this._allowMemoryFallback = options.allowMemoryFallback === true || process.env.NODE_ENV !== 'production';
+    if (!db && process.env.NODE_ENV === 'production') {
+      throw new Error('[DrizzleCourseRepository FATAL] Database instance is required in production.');
+    }
     this._courseStore = new Map();
+  }
+
+  _requireDbOrMemory() {
+    if (this.db) return this.db;
+    if (process.env.NODE_ENV === 'production' || !this._allowMemoryFallback) {
+      throw new Error('[DrizzleCourseRepository FATAL] Database instance is required; in-memory fallback is disabled.');
+    }
+    return null;
   }
 
   static toDomain(row) {
@@ -73,11 +85,11 @@ class DrizzleCourseRepository extends BaseRepository {
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
     if (!isUuid) return null;
 
-    if (!this.db) {
+    const db = this._requireDbOrMemory();
+    if (!db) {
       const raw = this._courseStore.get(id);
       return raw ? DrizzleCourseRepository.toDomain(raw) : null;
     }
-    const db = this.db;
     if (typeof db.query === 'function') {
       const res = await db.query(`
         SELECT c.*, CASE WHEN m.storage_key IS NOT NULL THEN '/uploads/' || m.storage_key END as thumbnail_url
@@ -101,7 +113,8 @@ class DrizzleCourseRepository extends BaseRepository {
 
   async findByCode(tenantId, codeStr) {
     const upperCode = codeStr.toUpperCase();
-    if (!this.db) {
+    const db = this._requireDbOrMemory();
+    if (!db) {
       for (const raw of this._courseStore.values()) {
         if (raw.tenantId === tenantId && raw.code?.toUpperCase() === upperCode && !raw.deletedAt) {
           return DrizzleCourseRepository.toDomain(raw);
@@ -109,7 +122,6 @@ class DrizzleCourseRepository extends BaseRepository {
       }
       return null;
     }
-    const db = this.db;
     if (typeof db.query === 'function') {
       const res = await db.query(`
         SELECT c.*, CASE WHEN m.storage_key IS NOT NULL THEN '/uploads/' || m.storage_key END as thumbnail_url
