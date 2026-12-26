@@ -6,6 +6,6 @@
   "scripts": {
     "build": "echo \"infra-queue build: no-op\"",
     "lint": "eslint src/**/*.js",
-    "test": "echo \"infra-queue test: no-op\""
+    "test": "node --test test/*.test.js"
   }
 }

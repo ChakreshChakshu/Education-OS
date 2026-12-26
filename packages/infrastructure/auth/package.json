@@ -6,6 +6,6 @@
   "scripts": {
     "build": "echo \"infra-auth build: no-op\"",
     "lint": "eslint src/**/*.js",
-    "test": "echo \"infra-auth test: no-op\""
+    "test": "node --test test/*.test.js"
   }
 }

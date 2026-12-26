@@ -16,12 +16,14 @@ try {
   ListObjectsV2Command = s3.ListObjectsV2Command;
   getSignedUrl = presigner.getSignedUrl;
 } catch (e) {
-  // S3 client fallback mode when AWS SDK is not installed in local workspace
+  // AWS S3 SDK missing from local workspace
 }
 
 class R2StorageProvider extends StorageProvider {
   constructor(config = {}) {
     super();
+    this.requestTimeoutMs = config.requestTimeoutMs || 30_000;
+    this.maxAttempts = config.maxAttempts || 3;
     this.config = {
       accountId: config.accountId || process.env.R2_ACCOUNT_ID || '',
       accessKeyId: config.accessKeyId || process.env.R2_ACCESS_KEY_ID || '',
@@ -31,15 +33,58 @@ class R2StorageProvider extends StorageProvider {
       privateUrls: config.privateUrls === true
     };
 
-    if (S3Client && this.config.accessKeyId && this.config.secretAccessKey && this.config.accountId) {
+    if (config.client) {
+      this.client = config.client;
+    } else if (S3Client && this.config.accessKeyId && this.config.secretAccessKey && this.config.accountId) {
       this.client = new S3Client({
         region: 'auto',
         endpoint: `https://${this.config.accountId}.r2.cloudflarestorage.com`,
+        maxAttempts: this.maxAttempts,
         credentials: {
           accessKeyId: this.config.accessKeyId,
           secretAccessKey: this.config.secretAccessKey
         }
       });
+    } else if (process.env.NODE_ENV === 'production' && config.allowMock !== true) {
+      throw new Error('[R2StorageProvider FATAL] Cloudflare R2 credentials (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY) are required in production.');
+    }
+  }
+
+  _requireClient(operation) {
+    if (!this.client) {
+      throw new Error(`[R2StorageProvider FATAL] R2 S3 client is not configured; cannot perform '${operation}'.`);
+    }
+    return this.client;
+  }
+
+  async _send(command, { signal, timeoutMs = this.requestTimeoutMs } = {}) {
+    const client = this._requireClient(command?.constructor?.name || 'S3Command');
+    if (signal?.aborted) {
+      throw signal.reason instanceof Error ? signal.reason : new Error('R2 request aborted');
+    }
+
+    const controller = new AbortController();
+    let timedOut = false;
+    const onAbort = () => controller.abort(signal.reason);
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+    const timer = timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort(new Error(`R2 request timed out after ${timeoutMs}ms`));
+        }, timeoutMs)
+      : null;
+
+    try {
+      return await client.send(command, { abortSignal: controller.signal });
+    } catch (err) {
+      if (timedOut) {
+        throw new Error(`R2 request timed out after ${timeoutMs}ms`);
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
     }
   }
 
@@ -59,7 +104,7 @@ class R2StorageProvider extends StorageProvider {
     return await this.getSignedGetUrl(key, expiresInSeconds);
   }
 
-  async upload(key, fileBody, mimeType, contentLength = null) {
+  async upload(key, fileBody, mimeType, contentLength = null, options = {}) {
     if (this.client && PutObjectCommand) {
       const length = contentLength ?? (Buffer.isBuffer(fileBody) ? fileBody.length : undefined);
       const command = new PutObjectCommand({
@@ -69,7 +114,10 @@ class R2StorageProvider extends StorageProvider {
         ContentType: mimeType,
         ...(length !== undefined ? { ContentLength: length } : {})
       });
-      await this.client.send(command);
+      await this._send(command, {
+        signal: options.signal,
+        timeoutMs: options.timeoutMs || Math.max(this.requestTimeoutMs, 120_000)
+      });
       const url = this.config.privateUrls ? null : await this.getDownloadUrl(key);
       return { key, url };
     }
@@ -77,13 +125,13 @@ class R2StorageProvider extends StorageProvider {
     throw new Error('[R2StorageProvider FATAL] AWS S3 client not initialized. Cannot upload to Cloudflare R2.');
   }
 
-  async uploadFromFile(key, filePath, mimeType) {
+  async uploadFromFile(key, filePath, mimeType, options = {}) {
     const fh = await fs.promises.open(filePath, 'r');
     const { size } = await fh.stat();
     const stream = fh.createReadStream({ autoClose: false });
     stream.on('error', () => { /* handled via upload/finally */ });
     try {
-      return await this.upload(key, stream, mimeType, size);
+      return await this.upload(key, stream, mimeType, size, options);
     } finally {
       if (!stream.destroyed) stream.destroy();
       await fh.close().catch(() => { /* already closed */ });
@@ -91,13 +139,14 @@ class R2StorageProvider extends StorageProvider {
   }
 
   async downloadToFile(key, destinationPath, { signal } = {}) {
-    if (this.client && GetObjectCommand) {
+    this._requireClient('downloadToFile');
+    if (GetObjectCommand) {
       try {
         const command = new GetObjectCommand({
           Bucket: this.config.bucketName,
           Key: key
         });
-        const response = await this.client.send(command, signal ? { abortSignal: signal } : undefined);
+        const response = await this._send(command, { signal, timeoutMs: Math.max(this.requestTimeoutMs, 120_000) });
         if (!response.Body) return false;
         await pipeline(response.Body, fs.createWriteStream(destinationPath), signal ? { signal } : undefined);
         return true;
@@ -109,22 +158,18 @@ class R2StorageProvider extends StorageProvider {
       }
     }
 
-    const buffer = await this.download(key);
-    if (buffer?.length) {
-      fs.writeFileSync(destinationPath, buffer);
-      return true;
-    }
-    return false;
+    throw new Error('[R2StorageProvider FATAL] GetObjectCommand unavailable for R2 download.');
   }
 
-  async download(key) {
-    if (this.client && GetObjectCommand) {
+  async download(key, options = {}) {
+    this._requireClient('download');
+    if (GetObjectCommand) {
       try {
         const command = new GetObjectCommand({
           Bucket: this.config.bucketName,
           Key: key
         });
-        const response = await this.client.send(command);
+        const response = await this._send(command, options);
         if (response.Body && typeof response.Body.transformToByteArray === 'function') {
           const bytes = await response.Body.transformToByteArray();
           return Buffer.from(bytes);
@@ -142,43 +187,49 @@ class R2StorageProvider extends StorageProvider {
       }
     }
 
-    console.log(`[R2StorageProvider] Mock downloading ${key}`);
-    return Buffer.from('');
+    throw new Error('[R2StorageProvider FATAL] GetObjectCommand unavailable for R2 download.');
   }
 
-  async delete(key) {
-    if (this.client && DeleteObjectCommand) {
+  async delete(key, options = {}) {
+    this._requireClient('delete');
+    if (DeleteObjectCommand) {
       const command = new DeleteObjectCommand({
         Bucket: this.config.bucketName,
         Key: key
       });
-      await this.client.send(command);
+      await this._send(command, options);
       return true;
     }
 
-    console.log(`[R2StorageProvider] Mock deleting ${key} from R2 bucket ${this.config.bucketName}`);
-    return true;
+    throw new Error('[R2StorageProvider FATAL] DeleteObjectCommand unavailable for R2 delete.');
   }
 
-  async deletePrefix(prefix) {
+  async deletePrefix(prefix, options = {}) {
     if (!prefix) return 0;
-    if (!this.client || !ListObjectsV2Command || !DeleteObjectsCommand) {
-      return 0;
+    this._requireClient('deletePrefix');
+    if (!ListObjectsV2Command || !DeleteObjectsCommand) {
+      throw new Error('[R2StorageProvider FATAL] ListObjectsV2Command/DeleteObjectsCommand unavailable.');
     }
     let deletedCount = 0;
     let continuationToken;
     do {
-      const list = await this.client.send(new ListObjectsV2Command({
-        Bucket: this.config.bucketName,
-        Prefix: prefix,
-        ContinuationToken: continuationToken
-      }));
+      const list = await this._send(
+        new ListObjectsV2Command({
+          Bucket: this.config.bucketName,
+          Prefix: prefix,
+          ContinuationToken: continuationToken
+        }),
+        options
+      );
       const objects = (list.Contents || []).map((item) => ({ Key: item.Key }));
       if (objects.length > 0) {
-        await this.client.send(new DeleteObjectsCommand({
-          Bucket: this.config.bucketName,
-          Delete: { Objects: objects, Quiet: true }
-        }));
+        await this._send(
+          new DeleteObjectsCommand({
+            Bucket: this.config.bucketName,
+            Delete: { Objects: objects, Quiet: true }
+          }),
+          options
+        );
         deletedCount += objects.length;
       }
       continuationToken = list.IsTruncated ? list.NextContinuationToken : undefined;
@@ -200,15 +251,21 @@ class R2StorageProvider extends StorageProvider {
       return await getSignedUrl(this.client, command, { expiresIn: expiresInSeconds, signableHeaders });
     }
 
-    if (this.config.privateUrls) throw new Error('Private upload signing is unavailable.');
+    if (this.config.privateUrls || process.env.NODE_ENV === 'production') {
+      throw new Error('[R2StorageProvider FATAL] Signed URL generation requires configured S3Client credentials.');
+    }
     const publicUrl = this.getPublicUrl(key);
     return `${publicUrl}?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=${expiresInSeconds}`;
   }
 
-  async metadata(key) {
-    if (!this.client || !HeadObjectCommand) throw new Error('Storage metadata is unavailable.');
+  async metadata(key, options = {}) {
+    this._requireClient('metadata');
+    if (!HeadObjectCommand) throw new Error('Storage metadata is unavailable.');
     try {
-      const response = await this.client.send(new HeadObjectCommand({ Bucket: this.config.bucketName, Key: key }));
+      const response = await this._send(
+        new HeadObjectCommand({ Bucket: this.config.bucketName, Key: key }),
+        options
+      );
       return { contentType: response.ContentType, sizeBytes: response.ContentLength };
     } catch (error) {
       if (error.$metadata?.httpStatusCode === 404) return null;
@@ -223,6 +280,9 @@ class R2StorageProvider extends StorageProvider {
         Key: key
       });
       return await getSignedUrl(this.client, command, { expiresIn: expiresInSeconds });
+    }
+    if (this.config.privateUrls || process.env.NODE_ENV === 'production') {
+      throw new Error('[R2StorageProvider FATAL] Signed GET URL generation requires configured S3Client credentials.');
     }
     return this.getPublicUrl(key);
   }

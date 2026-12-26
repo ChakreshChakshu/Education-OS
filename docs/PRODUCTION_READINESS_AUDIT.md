@@ -21,8 +21,8 @@ Core domain logic (`academics`, `learning`, `media`, `assignments`, `liveClasses
 | **`apps/worker` `email.send`** | **READY** | Fails fast in `NODE_ENV=production` when `RESEND_API_KEY` is missing, removed sync `.env` disk reads inside `sendMail()`, added 15s fetch timeout + `AbortSignal`. |
 | **`apps/worker` `billing.recurring`, Scheduler & Observability** | **READY** | Razorpay REST billing (`INITIALIZE_TENANT_BILLING`, `RUN_DUE_BILLING`, `SYNC_TENANT_BILLING`, production fail-fast), idempotent daily scheduler with `stop()`, HTTP `/health` `/ready` `/metrics` server, structured JSON logger with redaction, and explicit `@eos/infra-*` workspace deps. |
 | **`apps/web` Frontend** | **READY** | Added `error.js`, `global-error.js`, `not-found.js`, `loading.js` boundaries + admin error UI; 15s/120s fetch & XHR timeouts + safe `JSON.parse`; removed Mux/dummy.pdf fallbacks; fixed `HlsVideoPlayer.jsx` cleanup/fullscreen/error UI; added global security headers (CSP, HSTS, XFO, XCTO, Referrer-Policy) and prod guard on `localhost`/`lvh.me`. |
-| **`packages/ui`, `infra-auth`, `infra-cache`, `infra-ffmpeg`, `infra-logger`, `infra-monitoring`, `config`, `contracts`, `utils`, `domains/platform`** | **NOT READY** | Mostly stubs/mocks, no fail-fast config validation, `Math.random()` ID generator, raw console logging. |
-| **`packages/infrastructure/database` & `queue` & `storage` & `mail`** | **PARTIAL** | Good transactional migrations + `SKIP LOCKED`, but missing pool timeouts/retries, schema bugs, silent mock fallbacks, unguarded seed script. |
+| **`packages/ui`, `infra-auth`, `infra-cache`, `infra-ffmpeg`, `infra-logger`, `infra-monitoring`, `config`, `contracts`, `utils`, `domains/platform`** | **READY** | Added fail-fast `validateConfig()` + port `3001` in `config`, `crypto.randomUUID()` in `utils`, constant-time/HMAC auth helpers in `infra-auth`, bounded/fail-fast `infra-cache`, real `execFile` FFmpeg in `infra-ffmpeg`, structured JSON `infra-logger`, Prometheus `infra-monitoring`, validated `contracts`, shared `ui` tokens/helpers, and `AuditLog` domain/use-case in `domains/platform` with unit tests. |
+| **`packages/infrastructure/database` & `queue` & `storage` & `mail`** | **READY** | Added DB/queue pool timeouts & transient query retries, `connect()` race guard, deduplicated `updatedAt`, `BIGINT` `size_bytes` migration (`0010`), production guards on `seed.js` & `DrizzleCourseRepository`, `seedRbacDefaults` SQL executor fix, and fail-fast `R2StorageProvider` with S3 timeouts/retries. |
 | **Dockerfiles, CI/CD, Hygiene** | **NOT READY** | All 3 Dockerfiles fail to build/run; `.dockerignore` leaks `apps/api/.env`; zero CI/CD; dual lockfiles; stale `dependency-cruiser` paths. |
 | **Automated Testing** | **PARTIAL** | 21 test files (`node --test`), but 12 of 19 packages have zero tests and `seed.test.js` is skipped. |
 
@@ -37,15 +37,12 @@ Core domain logic (`academics`, `learning`, `media`, `assignments`, `liveClasses
 2. ~~**Cross-tenant global account suspension (`apps/api/src/routes/v1/internal/team.js:161-214`)**~~ *(Fixed: migrated to tenant-scoped `role_assignments.status`, leaving other tenants and sessions intact)*
 3. ~~**No API graceful shutdown or real readiness probe (`apps/api/src/index.js:1-72`)**~~ *(Fixed: added `SIGTERM`/`SIGINT` drain + DB disconnect, `/ready` DB/R2 probe returning `503` on drain, and unified storage bootstrap)*
 4. ~~**Broken admin job/outbox monitoring SQL (`apps/api/src/routes/v1/admin/index.js:269-330`)**~~ *(Fixed: updated to query `attempts`, `available_at`, and `'DEAD_LETTER'`/`'FAILED'`)*
-5. **Silent email/storage mock fallbacks in production**
+5. ~~**Silent email/storage mock fallbacks in production**~~
    - ~~`ResendMailProvider.js` returns `{ success: true, mock: true }` when `RESEND_API_KEY` is missing~~ *(Fixed: fails fast in `NODE_ENV=production` and disallows mock mode in `email.send`)*
-   - `R2StorageProvider.js:100-101,115-116,131-133,154` returns empty `Buffer`, `true`, or fake unsigned URLs when S3 client isn't initialized.
+   - ~~`R2StorageProvider.js:100-101,115-116,131-133,154` returns empty `Buffer`, `true`, or fake unsigned URLs when S3 client isn't initialized~~ *(Fixed: fails fast in production when creds missing, throws on unconfigured download/delete/signed-URLs, adds `maxAttempts=3` and 30s/120s S3 request timeouts)*
 6. ~~**Worker/Transcoder reliability & RAM bombs**~~ *(Fixed: per-job & FFmpeg/ffprobe timeouts + `AbortController` kill on timeout/SIGTERM, `15s` drain + abort, streaming `downloadToFile`/`uploadFromFile`, shared `dbClient` pool, partial R2 cleanup, and `10 MiB` Base64 cap on `/internal/media/upload`)*
 7. ~~**Reusable password reset tokens (`apps/api/src/routes/v1/public/index.js:545-580`)**~~ *(Fixed: DB-backed SHA-256 `password_reset_tokens` with atomic single-use consumption)*
-8. **Zero frontend error boundaries & hardcoded test media**
-   - 0 `error.js`, `global-error.js`, `not-found.js`, or `loading.js` files under `apps/web/app`.
-   - `CourseDetailClient.jsx:104-127` falls back to `https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8` (line `113`).
-   - `assignment-builder-modal.jsx:49-53` defaults `templatePdfUrl` to W3C `dummy.pdf`.
+8. ~~**Zero frontend error boundaries & hardcoded test media**~~ *(Fixed: added root/dashboard/admin `error.js`, `global-error.js`, `not-found.js`, `loading.js` and removed Mux & `dummy.pdf` fallbacks)*
 9. **No CI/CD pipeline & dual lockfiles**
    - `.github/` does not exist. Both `package-lock.json` and `pnpm-lock.yaml` are committed (`package.json:33` uses `pnpm@8.15.4`).
    - `test-uploads/lesson-1.mp4` is committed to git.
@@ -154,28 +151,14 @@ Core domain logic (`academics`, `learning`, `media`, `assignments`, `liveClasses
 - `packages/core` DDD primitives (`Result`, `Entity`, `AggregateRoot`, typed `AppError`).
 
 **What is NOT Ready:**
-- **Database (`packages/infrastructure/database`):**
-  - No pool connection/idle/statement timeouts or retries (`client/index.js:51,66-70`).
-  - `connect()` lacks race guard (`client/index.js:40-41`).
-  - Duplicate `updatedAt` key in `lessonBookmarksTable` (`learning.schema.js:133-134`).
-  - `lessonNotesTable.lessonModuleId` & `lessonBookmarksTable.lessonModuleId` are `varchar(255)` with no FK to `uuid` (`learning.schema.js:108,128`).
-  - Non-partial unique indexes conflict with `deleted_at` soft-deletes (`0000_baseline.sql:3,24`, `academics.schema.js:46`).
-  - `mediaAssetsTable.sizeBytes` is `integer` (~2.14 GB cap, `media.schema.js:11`).
-  - `seed/seed.js:34,45,56` inserts plaintext fake hashes with no `NODE_ENV !== 'production'` guard or `ON CONFLICT`.
-  - `seed/rbac-defaults.js:38-42` silently no-ops when Drizzle wrapper lacks raw `db.query`.
-  - `DrizzleCourseRepository.findById()` falls back to in-memory `Map` if `this.db` falsy (`DrizzleCourseRepository.js:76-78`).
-  - `DrizzleUserRepository.save()` raw `pg` branch omits `email_verified_at`, `deleted_at`, `version`, `status` update (`DrizzleUserRepository.js:99-111`).
-- **Queue (`packages/infrastructure/queue`):**
-  - Own `pg.Pool` lacks `pool.on('error')` and timeouts (`PostgresQueueProvider.js:47-51`).
-  - No `tenant_id` scoping/fairness (`schema/queue.schema.js:23-44`).
-  - `cancel(jobId)` overwrites already-`COMPLETED`/`RUNNING` jobs (`PostgresQueueProvider.js:232-241`).
-- **Storage / Mail:**
-  - Silent mock fallbacks in `R2StorageProvider.js` & `ResendMailProvider.js`.
-  - No timeouts/retries/circuit breakers on S3 or Resend `fetch`.
-  - `ResendMailProvider.js:22-53` reads `.env` synchronously at send-time.
-- **Stub packages:** `infra-cache` (Redis stub returning `null`), `infra-ffmpeg` (stub), `infra-auth` (empty `{}`), `infra-logger` (raw `console.*`), `infra-monitoring` (raw `console.*`), `contracts` (placeholders).
-- **`packages/config`:** No Zod/Joi fail-fast validation; hardcoded DB password fallback (`config/src/index.js:5`); unvalidated `JWT_SECRET` (`line 8`); `PORT` defaults to `4000` (vs `3001` in API).
-- **`packages/utils`:** `generateId()` uses non-cryptographic `Math.random()` (`utils/src/index.js:6-9`).
+- **Database & Queue (`packages/infrastructure/database`, `packages/infrastructure/queue`):**
+  - ~~No pool timeouts/retries, unguarded `connect()`, duplicate `updatedAt`, `integer` `sizeBytes`, unguarded `seed.js`, silent `rbac-defaults.js` no-op, unguarded `DrizzleCourseRepository` memory fallback, pool missing error handler/timeouts, unsafe `cancel()`~~ *(Fixed: added pool timeouts + query retry + `connect()` race guard, deduplicated `updatedAt`, upgraded `sizeBytes` to `BIGINT` via `0010_schema_hardening.sql`, guarded `seed.js` & `DrizzleCourseRepository` in prod, fixed `rbac-defaults.js`, added `statement_timeout`/`query_timeout` & pool error handler in `PostgresQueueProvider`, and safe `cancel()`)*
+  - Remaining schema note (existing live DB columns): `lesson_notes`/`lesson_bookmarks` `lesson_module_id` (`varchar(255)`), legacy non-partial unique indexes on soft-deleted rows, `DrizzleUserRepository.save()` raw `pg` branch fields, and queue `tenant_id` fairness require coordinated migration planning if needed.
+- **Storage / Mail (`packages/infrastructure/storage`, `packages/infrastructure/mail`):**
+  - ~~Silent mock fallbacks, missing S3/Resend timeouts/retries, sync `.env` reads~~ *(Fixed: fail-fast in `NODE_ENV=production` for both R2 and Resend, S3 `maxAttempts=3` + 30s/120s timeouts, Resend 15s timeout, removed sync `.env` reads)*
+- **Stub packages:** ~~`infra-cache`, `infra-ffmpeg`, `infra-auth`, `infra-logger`, `infra-monitoring`, `contracts`~~ *(Fixed: replaced placeholders/console stubs with real fail-fast cache, `execFile` FFmpeg, HMAC/timing-safe auth helpers, structured JSON logger, Prometheus metrics, and validated DTO/event contracts)*
+- **`packages/config`:** ~~No fail-fast validation; hardcoded DB password fallback; unvalidated `JWT_SECRET`; `PORT` defaults to `4000`~~ *(Fixed: added `validateConfig()`, removed hardcoded DB password, aligned default port `3001`)*
+- **`packages/utils`:** ~~`generateId()` uses `Math.random()`~~ *(Fixed: uses `crypto.randomUUID()` & `crypto.randomBytes()`)*
 
 ---
 
@@ -201,12 +184,12 @@ Core domain logic (`academics`, `learning`, `media`, `assignments`, `liveClasses
 | --- | --- |
 | ~~`apps/worker/src/processors/index.js` `billing.recurring`~~ | Resolved via Razorpay `BillingService` |
 | ~~`apps/worker/src/scheduler/index.js`~~ | Resolved via idempotent daily scheduler + `stop()` |
-| `packages/domains/platform/*` | Empty `{}` exports across all layers |
-| `packages/infrastructure/auth/src/index.js:1` | Empty `{}` export |
-| `packages/infrastructure/cache/src/index.js:43-55` | `RedisCacheProvider` stub returning `null` |
-| `packages/infrastructure/ffmpeg/src/index.js:2-15` | Unused mock `FfmpegProcessor` |
+| ~~`packages/domains/platform/*`~~ | Resolved via `AuditLog` entity, `RecordAuditLogUseCase`, `DrizzleAuditLogRepository`, and schemas |
+| ~~`packages/infrastructure/auth/src/index.js`~~ | Resolved via timing-safe comparison, SHA-256, HMAC, and Bearer extraction helpers |
+| ~~`packages/infrastructure/cache/src/index.js`~~ | Resolved via bounded `InMemoryCacheProvider` + fail-fast `RedisCacheProvider` |
+| ~~`packages/infrastructure/ffmpeg/src/index.js`~~ | Resolved via real `execFile` `FfmpegProcessor` (`probe`, thumbnail, HLS) |
 | ~~`packages/infrastructure/monitoring/src/index.js`~~ | Resolved via Prometheus metrics + `trackException` hooks |
-| `packages/ui/src/index.js:1-10` | 3-color theme stub |
+| ~~`packages/ui/src/index.js`~~ | Resolved via shared tokens, `STATUS_VARIANTS`, `getStatusBadgeVariant`, and `cn` |
 | `apps/web/components/dashboard/dashboard-task-list.jsx` | Unused hardcoded demo |
 | `apps/web/components/dashboard/dashboard-schedule-sidebar.jsx` | Unused hardcoded demo |
 | `apps/web/components/dashboard/performance-bar-chart.jsx` | Unused hardcoded demo |
