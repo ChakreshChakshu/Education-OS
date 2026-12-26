@@ -29,6 +29,7 @@ function buildCspHeader() {
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  output: 'standalone',
   experimental: {
     proxyTimeout: 300000,
     proxyClientMaxBodySize: '150mb',

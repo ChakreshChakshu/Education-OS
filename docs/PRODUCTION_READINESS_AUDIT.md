@@ -1,228 +1,81 @@
 # EducationOS Production-Readiness Audit
 
-**Date:** 2026-12-25  
-**Scope:** Full-stack multi-agent audit (`apps/api`, `apps/worker`, `apps/web`, `packages/*`, `docker/`, CI/CD, tests)  
-**Method:** Static source inspection across 5 parallel domain auditors. Every finding cites exact `file:line` evidence.
+**Updated:** 2026-12-26 (refreshed after `prod-fix-1..6` PRs #8–#16 + Docker/hygiene fixes)  
+**Baseline:** `main` @ `48ba698` + local fixes applied in this update  
+**Method:** Multi-agent static audit across `apps/api`, `apps/worker`, `apps/web`, `packages/*`, `docker/`, CI/CD, and tests, verified directly against current source.
 
 ---
 
-## Overall Verdict: **NOT READY FOR PRODUCTION**
+## Overall Verdict: **CONDITIONALLY READY FOR v1 HOSTING**
 
-Core domain logic (`academics`, `learning`, `media`, `assignments`, `liveClasses`) and several auth primitives are solid, **but** critical P0 blockers exist in containerization, graceful shutdown, cross-tenant user suspension, worker/transcoder reliability, observability, CI/CD, and broken admin job SQL.
+All critical app-level P0 blockers from the 2026-12-25 audit have been fixed in `prod-fix-1..6` (API graceful shutdown, `/ready` DB/R2 probe, cross-tenant suspension scoping, single-use hashed password reset tokens, timing-safe CSRF, admin job SQL, fail-fast prod checks for Resend/R2, worker shared DB pool + timeouts + 15s drain, web error/loading boundaries + global security headers + removal of hardcoded test media, config validation, and `crypto.randomUUID()`).
 
-| Layer / Area | Verdict | Summary |
+**Remaining before first public deploy:**
+1. Run a fresh `pnpm build` (clears stale `apps/web/.next` chunk that still held the old `test-streams.mux.dev` string).
+2. Add a GitHub Actions CI workflow (`.github/workflows/ci.yml`).
+3. Verify Docker builds in a container runtime (updated Dockerfiles written, not yet executed with `docker build`).
+
+---
+
+## Readiness Matrix
+
+| Layer / Area | Verdict | Current Status |
 | --- | --- | --- |
-| **Core Learning / Academics / Media Domains** | **READY** | Strong tenant checks, enrollment guards, rubrics, advisory locks, AES-GCM OAuth tokens. |
-| **`apps/api` `internal/learning`, `assignments`, `liveClasses`** | **READY** | Clean authorization, validation, and tenant scoping. |
-| **`apps/api` `public`, `admin`, `academics`, `media`, auth middleware** | **READY** | DB-backed single-use reset tokens, `timingSafeEqual` CSRF + `/admin/login` exemption, `express-rate-limit`, route schemas, 10 MiB Base64 cap, fixed admin job SQL, `course.organizationId` checks, `media.js` tenant joins, `HS256` JWT pinning, refresh token reuse revocation. |
-| **`apps/api` core & `internal/team`** | **READY** | Graceful `SIGTERM`/`SIGINT` shutdown, DB/R2 `/ready` probe (`503` on drain), unified storage bootstrap, tenant-scoped `role_assignments.status` suspension. |
-| **`apps/worker` Queue & Outbox** | **READY** | PostgreSQL `SKIP LOCKED`, per-job `AbortController` timeouts, outbox retry/backoff (`available_at`), DB-backed job idempotency (`idempotency_key`), safe `cancel()`. |
-| **`apps/worker` `video.transcode`** | **READY** | Streams source video & HLS segments via `downloadToFile`/`uploadFromFile`, reuses shared `dbClient` pool, enforces FFmpeg/`ffprobe` timeouts + `AbortSignal`, cleans partial R2 orphans via `deletePrefix`. |
-| **`apps/worker` `email.send`** | **READY** | Fails fast in `NODE_ENV=production` when `RESEND_API_KEY` is missing, removed sync `.env` disk reads inside `sendMail()`, added 15s fetch timeout + `AbortSignal`. |
-| **`apps/worker` `billing.recurring`, Scheduler & Observability** | **READY** | Razorpay REST billing (`INITIALIZE_TENANT_BILLING`, `RUN_DUE_BILLING`, `SYNC_TENANT_BILLING`, production fail-fast), idempotent daily scheduler with `stop()`, HTTP `/health` `/ready` `/metrics` server, structured JSON logger with redaction, and explicit `@eos/infra-*` workspace deps. |
-| **`apps/web` Frontend** | **READY** | Added `error.js`, `global-error.js`, `not-found.js`, `loading.js` boundaries + admin error UI; 15s/120s fetch & XHR timeouts + safe `JSON.parse`; removed Mux/dummy.pdf fallbacks; fixed `HlsVideoPlayer.jsx` cleanup/fullscreen/error UI; added global security headers (CSP, HSTS, XFO, XCTO, Referrer-Policy) and prod guard on `localhost`/`lvh.me`. |
-| **`packages/ui`, `infra-auth`, `infra-cache`, `infra-ffmpeg`, `infra-logger`, `infra-monitoring`, `config`, `contracts`, `utils`, `domains/platform`** | **READY** | Added fail-fast `validateConfig()` + port `3001` in `config`, `crypto.randomUUID()` in `utils`, constant-time/HMAC auth helpers in `infra-auth`, bounded/fail-fast `infra-cache`, real `execFile` FFmpeg in `infra-ffmpeg`, structured JSON `infra-logger`, Prometheus `infra-monitoring`, validated `contracts`, shared `ui` tokens/helpers, and `AuditLog` domain/use-case in `domains/platform` with unit tests. |
-| **`packages/infrastructure/database` & `queue` & `storage` & `mail`** | **READY** | Added DB/queue pool timeouts & transient query retries, `connect()` race guard, deduplicated `updatedAt`, `BIGINT` `size_bytes` migration (`0010`), production guards on `seed.js` & `DrizzleCourseRepository`, `seedRbacDefaults` SQL executor fix, and fail-fast `R2StorageProvider` with S3 timeouts/retries. |
-| **Dockerfiles, CI/CD, Hygiene** | **NOT READY** | All 3 Dockerfiles fail to build/run; `.dockerignore` leaks `apps/api/.env`; zero CI/CD; dual lockfiles; stale `dependency-cruiser` paths. |
-| **Automated Testing** | **PARTIAL** | 21 test files (`node --test`), but 12 of 19 packages have zero tests and `seed.test.js` is skipped. |
+| **`apps/api` Core (`index.js`, `health.js`, `bootstrap`)** | **READY** | `SIGTERM`/`SIGINT` graceful shutdown + `fastify.close()`; `/health` + `/ready` (3s DB timeout + R2 prod check). |
+| **`apps/api` Auth, Reset & CSRF** | **READY** | 15m access JWT, SHA-256 rotated refresh tokens, single-use DB-backed hashed password reset tokens (`public/index.js:572-595`), `timingSafeEqual` CSRF + `/admin/login` exempt (`csrf.js:19,36-37`). |
+| **`apps/api` `internal/team` (Multi-Tenant)** | **READY** | Scoped to `role_assignments.status` for `request.tenantId` with last-admin guard (`team.js`). |
+| **`apps/api` `internal/learning`, `assignments`, `liveClasses`** | **READY** | Strong tenant scoping, enrollment guards, rubrics, advisory locks, AES-GCM OAuth tokens. |
+| **`apps/api` `admin` Job/Outbox SQL** | **READY** | Updated to handle `DEAD_LETTER` and `FAILED` (`admin/index.js:103,290,337`). |
+| **`apps/worker` Queue & `video.transcode`** | **PARTIAL** | Shared `DatabaseClient` pool, per-job timeouts, 15s drain, `@eos/infra-*` declared in `apps/worker/package.json`. `billing.recurring` and scheduler remain stubs. |
+| **`packages/infrastructure/mail` & `storage`** | **READY** | `ResendMailProvider` and `R2StorageProvider` fail fast in `NODE_ENV=production` when creds are missing (no silent prod mock). |
+| **`packages/config` & `packages/utils`** | **READY** | `loadConfig`/`validateConfig` strict prod checks (port `3001`, non-default DB URL & 32+ char `JWT_SECRET`, HTTPS `APP_URL`); `generateId()` uses `crypto.randomUUID()`. |
+| **`packages/infrastructure/database`** | **PARTIAL** | Transactional advisory-locked migrations; `seed.js` refuses `NODE_ENV=production`. Verify remaining schema items (`sizeBytes` bigint, partial unique indexes, pool timeouts) before high-scale traffic. |
+| **`apps/web` Frontend** | **READY** | `error.js`, `global-error.js`, `not-found.js`, `loading.js`, `dashboard/error.js`, `admin/error.js` present; global CSP, HSTS, `X-Frame-Options`, `nosniff` in `next.config.mjs`; `output: 'standalone'` enabled; `test-streams.mux.dev` & `dummy.pdf` removed from source. Rebuild `.next/` before deploy. |
+| **Dockerfiles & `.dockerignore`** | **READY (Needs Build Test)** | Rewritten with pinned `node:20.19-alpine`, `corepack` + `pnpm@8.15.4`, `@eos/*` filters, `ffmpeg` in worker, Next.js standalone runner, non-root `USER node`, `NODE_ENV=production`, `HEALTHCHECK`, port `3001`. `.dockerignore` now uses `**/.env*` and ignores `scratch/`, `test-uploads/`, `uploads/`. |
+| **Monorepo Hygiene** | **READY** | `package-lock.json` and tracked `test-uploads/lesson-1.mp4` removed; `scratch/` and `test-uploads/` added to `.gitignore`. |
+| **CI/CD & Test Coverage** | **PARTIAL** | Still no `.github/workflows/ci.yml`. Hardening tests added in `prod-fix-1..6`, but formal CI gating is missing. |
 
 ---
 
-## P0 Launch Blockers (Must Fix Before Deploy)
+## Fixes Verified in `prod-fix-1..6` (`main` @ `48ba698`)
 
-1. **Dockerfiles broken & `.env` leak risk**
-   - `.dockerignore:1-11` uses root-only `.env*` → `apps/api/.env` (untracked local creds) enters Docker build context on `COPY . .`. Change to `**/.env*`.
-   - `docker/api.Dockerfile`, `docker/web.Dockerfile`, `docker/worker.Dockerfile` use EOL `node:18-alpine` (Next `16.3.3` requires `>=20.9.0`), wrong `--filter` names (`api`/`web`/`worker` vs `@eos/*`), copy nonexistent `dist/` (builds are no-op), omit `node_modules/` & `src/`, omit `ffmpeg` in worker, run as `root`, lack `HEALTHCHECK` & `NODE_ENV=production`.
-   - `docker/api.Dockerfile:20` exposes `4000`, while `apps/api/src/index.js:62` defaults to `3001`.
-2. ~~**Cross-tenant global account suspension (`apps/api/src/routes/v1/internal/team.js:161-214`)**~~ *(Fixed: migrated to tenant-scoped `role_assignments.status`, leaving other tenants and sessions intact)*
-3. ~~**No API graceful shutdown or real readiness probe (`apps/api/src/index.js:1-72`)**~~ *(Fixed: added `SIGTERM`/`SIGINT` drain + DB disconnect, `/ready` DB/R2 probe returning `503` on drain, and unified storage bootstrap)*
-4. ~~**Broken admin job/outbox monitoring SQL (`apps/api/src/routes/v1/admin/index.js:269-330`)**~~ *(Fixed: updated to query `attempts`, `available_at`, and `'DEAD_LETTER'`/`'FAILED'`)*
-5. ~~**Silent email/storage mock fallbacks in production**~~
-   - ~~`ResendMailProvider.js` returns `{ success: true, mock: true }` when `RESEND_API_KEY` is missing~~ *(Fixed: fails fast in `NODE_ENV=production` and disallows mock mode in `email.send`)*
-   - ~~`R2StorageProvider.js:100-101,115-116,131-133,154` returns empty `Buffer`, `true`, or fake unsigned URLs when S3 client isn't initialized~~ *(Fixed: fails fast in production when creds missing, throws on unconfigured download/delete/signed-URLs, adds `maxAttempts=3` and 30s/120s S3 request timeouts)*
-6. ~~**Worker/Transcoder reliability & RAM bombs**~~ *(Fixed: per-job & FFmpeg/ffprobe timeouts + `AbortController` kill on timeout/SIGTERM, `15s` drain + abort, streaming `downloadToFile`/`uploadFromFile`, shared `dbClient` pool, partial R2 cleanup, and `10 MiB` Base64 cap on `/internal/media/upload`)*
-7. ~~**Reusable password reset tokens (`apps/api/src/routes/v1/public/index.js:545-580`)**~~ *(Fixed: DB-backed SHA-256 `password_reset_tokens` with atomic single-use consumption)*
-8. ~~**Zero frontend error boundaries & hardcoded test media**~~ *(Fixed: added root/dashboard/admin `error.js`, `global-error.js`, `not-found.js`, `loading.js` and removed Mux & `dummy.pdf` fallbacks)*
-9. **No CI/CD pipeline & dual lockfiles**
-   - `.github/` does not exist. Both `package-lock.json` and `pnpm-lock.yaml` are committed (`package.json:33` uses `pnpm@8.15.4`).
-   - `test-uploads/lesson-1.mp4` is committed to git.
+- **API Graceful Shutdown:** `apps/api/src/index.js:80,96-97` handles `SIGTERM`/`SIGINT` and closes Fastify.
+- **Health / Readiness:** `apps/api/src/routes/health.js` adds `/health` and `/ready` (3s DB query timeout + R2 client presence in production + 503 during shutdown).
+- **Cross-Tenant Suspension Fix:** `apps/api/src/routes/v1/internal/team.js` updates `role_assignments.status` scoped to `tenant_id` and blocks suspending the last active admin.
+- **Single-Use Password Reset:** `apps/api/src/routes/v1/public/index.js:572-595` validates and atomically consumes hashed reset tokens from `PasswordResetTokenRepository`.
+- **CSRF Hardening:** `apps/api/src/middleware/csrf.js:19,36-37` exempts `/admin/login` and compares tokens with `crypto.timingSafeEqual`.
+- **Admin Job SQL:** `apps/api/src/routes/v1/admin/index.js:103,290,337` matches `FAILED` and `DEAD_LETTER`.
+- **No Silent Prod Mocks:**
+  - `packages/infrastructure/mail/src/ResendMailProvider.js:25-26` throws if `RESEND_API_KEY` missing in production.
+  - `packages/infrastructure/storage/src/R2StorageProvider.js:48,254,284` enforces real R2 client & private URLs in production.
+- **Worker Hardening:** Shared `DatabaseClient` (`apps/worker/src/processors/index.js:21`), per-job timeouts and 15s drain (`apps/worker/src/workers/index.js:12-29`), explicit `@eos/infra-*` deps (`apps/worker/package.json`).
+- **Web Hardening:** Error/loading boundaries under `apps/web/app/`, global security headers in `apps/web/next.config.mjs`, hardcoded Mux/dummy.pdf removed from source.
+- **Config & Utils:** Fail-fast `validateConfig()` in `packages/config/src/index.js`; `crypto.randomUUID()` in `packages/utils/src/index.js`; prod guard in `packages/infrastructure/database/src/seed/seed.js:7-8`.
 
 ---
 
-## Detailed Audit by Layer
+## Fixes Applied in This Update (2026-12-26)
 
-### 1. API & Domains (`apps/api`, `packages/domains`)
-
-**What IS Ready:**
-- `JWT_SECRET` required outside `NODE_ENV=test` (`apps/api/src/bootstrap/services.js:62-65`).
-- Access tokens expire in `15m`; `authenticateJWT` rejects typed tokens (`apps/api/src/middleware/auth.js:44`).
-- Refresh tokens: 40 random bytes, SHA-256 hashed, rotated (`LoginUserUseCase.js:40-41`, `RefreshTokenUseCase.js:16,32-46`).
-- Passwords hashed with `bcryptjs` cost 10 (`services.js:75-79`).
-- Secure `httpOnly` cookie flags (`authCookies.js:8-37`); DB-backed RBAC (`authorize.js:8-35`); strict `is_platform_admin` check on `/api/v1/admin/*` (`admin/index.js:56-71`).
-- Strong tenant isolation across `academics`, `learning`, `assignments`, `media`, `liveClasses`, and `/uploads/*` (`mediaAccess.js:25-77`).
-- Generic 500 error handler with no stack trace leakage (`apps/api/src/index.js:30-34`).
-
-**What is NOT Ready:**
-- **Shutdown / Health:** No `SIGTERM`/`SIGINT` (`apps/api/src/index.js`); static health check (`services.js:69-71`).
-- **Bootstrap conflict:** `providers.js:32-37` throws if R2 creds missing; `services.js:107-118` immediately overwrites `StorageProvider` with local fallback enabled. `QueueProvider`/`CacheProvider` unused.
-- **Auth gaps:**
-  - Reusable 1h password reset JWT (`public/index.js:545-580`).
-  - Shared `JWT_SECRET` without `algorithm`/`algorithms` pinning (`services.js:62,82-90`).
-  - No refresh-token reuse session-family revocation (`RefreshTokenUseCase.js:16-19`).
-  - Raw tokens also returned in JSON body on `/auth/login` & `/auth/refresh` (`public/index.js:89-99,132-138`).
-  - `GET /api/v1/internal/me` (`internal/index.js:49-56`) swallows DB error and defaults `isPlatformAdmin = false`.
-- **Tenant / IDOR gaps:**
-  - Cross-tenant global suspension (`team.js:206-211`).
-  - `POST`/`PUT`/`DELETE /courses/:id/modules` (`academics.js:273-402`) authorize on `x-organization-id` header instead of `course.organizationId`.
-  - Media ref checks (`media.js:217-220,275-279`) query `lesson_modules` without joining `courses` on `tenant_id`.
-- **Validation / Rate limits / CSRF / CORS:**
-  - Missing JSON schemas on `POST`/`PUT /courses/:id/modules`, `/media/upload`, `/media/confirm`, `GET /admin/users`.
-  - Global rate limit disabled (`{ global: false }`, `index.js:38`); missing on `/media/upload`, `/users/change-password`, `/auth/verify-*`, `/auth/check-slug`.
-  - CSRF compare uses `!==` instead of `crypto.timingSafeEqual` (`csrf.js:29`); `/admin/login` not exempted from CSRF (`csrf.js:17`).
-  - Single-origin CORS defaults to `http://localhost:3000` (`index.js:42-45`).
-- **Hardcoded fallbacks:** Price `4900` (`public/index.js:689,760,968`), teacher placeholder (`public/index.js:908,977-980`), Resend sandbox sender `onboarding@resend.dev` (`services.js:121`).
-- **Stub:** `packages/domains/platform/*` exports `{}` across all layers.
+- `.dockerignore`: Changed `.env*` → `**/.env*` so `apps/api/.env` cannot leak into Docker build context; excluded `**/node_modules/`, `**/.next/`, `scratch/`, `test-uploads/`, `uploads/`, `coverage/`, `.agents/`, `.impeccable/`, `design-system/`.
+- `.gitignore`: Added `scratch/` and `test-uploads/`.
+- Removed `package-lock.json` (standardized on `pnpm@8.15.4` + `pnpm-lock.yaml`).
+- Removed tracked `test-uploads/lesson-1.mp4` from git (`storage.test.js` recreates it dynamically during tests).
+- `apps/web/next.config.mjs`: Added `output: 'standalone'` for container deployment.
+- Rewrote `docker/api.Dockerfile`, `docker/web.Dockerfile`, `docker/worker.Dockerfile`:
+  - Upgraded from EOL `node:18-alpine` to `node:20.19-alpine` (satisfies Next.js 16 `>=20.9.0`).
+  - Enabled `corepack` with pinned `pnpm@8.15.4`.
+  - Fixed `--filter @eos/*` names (`@eos/api...` + `@eos/infra-storage...`, `@eos/web...`, `@eos/worker...`).
+  - Added `ffmpeg` (`apk add --no-cache ffmpeg`) to `worker.Dockerfile`.
+  - Copied runtime `src/`, `packages/`, and `node_modules/` (no broken `dist/` copies).
+  - Set `NODE_ENV=production`, non-root `USER node`, aligned API port `3001`, added `HEALTHCHECK` on API (`/health`) and Web (`/`).
 
 ---
 
-### 2. Background Worker & Media Pipeline (`apps/worker`)
+## Remaining Follow-Ups (Post-v1 / Before Scale)
 
-**What IS Ready:**
-- PostgreSQL-backed queue (`FOR UPDATE SKIP LOCKED`) with escalating backoff `[30, 120, 600, 1800, 3600]`s and `DEAD_LETTER` state (`PostgresQueueProvider.js:56-60,116-135,206-239`).
-- Worker leases (`120s`, renewed every `30s`) + stalled-job reaper (`workers/index.js:9-10,35-43,104-108`).
-- FFmpeg uses `execFile`/`spawn` arg arrays (no shell injection, `transcoder.js:76,115`).
-- Path traversal guard with `realpathSync` (`processors/index.js:44-63`).
-
-**What is NOT Ready:**
-- **Dependency packaging:** ~~`apps/worker/package.json:14-17` omits `@eos/infra-database`, `@eos/infra-queue`, `@eos/infra-storage`~~ *(Fixed: declared all `@eos/infra-*` workspace deps in `apps/worker/package.json` and removed relative path fallbacks)*
-- **Reliability:**
-  - No per-job timeout; heartbeat renews hung jobs indefinitely.
-  - Single outbox dispatch error permanently marks `outbox_events` as `FAILED` (`OutboxPublisher` `publisher.js:140-143`, `DrizzleOutboxRepository.js:72,126-130`).
-  - `fetchPending` lacks `SKIP LOCKED` (`DrizzleOutboxRepository.js:68-75`).
-  - Idempotency `Set` is process-local RAM only (5,000 cap, `workers/index.js:13,86-94,113-120`).
-  - Hardcoded shared `concurrency: 4` across all queues (`index.js:35-38`) — FFmpeg transcodes starve `email`.
-- **Video / FFmpeg (`transcoder.js`, `processors/index.js`):**
-  - 2 DB pools created & destroyed per transcode job (`processors/index.js:84-93,148-170`).
-  - Full source video buffered in RAM (`processors/index.js:109-112`); each HLS segment loaded via `fs.readFileSync` (line `132`).
-  - No FFmpeg/ffprobe execution timeout (`transcoder.js:75-100,113-121`).
-  - Relative `path.resolve('scratch')` (CWD-dependent); no disk quota check.
-  - Mid-stream upload error only fails after entire encode finishes (`transcoder.js:229-231,315`); partial R2 segments never cleaned up.
-  - Silent `ffprobe` error fallback assumes `{ hasAudio: true }` (`transcoder.js:169-172`).
-- **Shutdown / Ops:**
-  - ~~5s drain timeout, no re-entrancy guard, scheduler `setInterval` never cleared, no `unhandledRejection`/`uncaughtException`, zero health/liveness endpoint, raw `console.*` logging, no Sentry/metrics~~ *(Fixed: added re-entrant graceful shutdown + `unhandledRejection`/`uncaughtException` handlers, clearable scheduler, `/health` `/ready` `/metrics` HTTP server, structured JSON logger, and Prometheus metrics/exception hooks)*
-- **Stubs:** ~~`billing.recurring`, `scheduler/index.js`~~ *(Fixed: wired Razorpay `BillingService` + idempotent daily scheduler)*
-- **Hardcoded defaults:** `APP_URL || 'http://localhost:3000'` (`processors/index.js:195`), relative `../../../api/uploads` (`processors/index.js:46-47,141`).
-- **Test hazard:** `apps/worker/test-worker-e2e.js:25` runs `DELETE FROM outbox_events WHERE status = 'PENDING'` against live `DATABASE_URL`.
-
----
-
-### 3. Web Frontend & UI (`apps/web`, `packages/ui`)
-
-**What IS Ready:**
-- Next.js `16.3.3` App Router + React `19.2.8` + Tailwind v4.
-- Tokens stored in `httpOnly` cookies (never `localStorage`), `credentials: 'include'`, double-submit `x-csrf-token`, deduplicated 401 refresh (`apps/web/lib/api.js:9-48,62`).
-- Zero XSS sinks (`dangerouslySetInnerHTML`/`innerHTML`/`eval`).
-- No secrets leaked in `NEXT_PUBLIC_*`.
-
-**What is NOT Ready:**
-- **Error/loading UX:** ~~0 `error.js`, `global-error.js`, `not-found.js`, or `loading.js` files under `apps/web/app`; `admin/users` and `admin/jobs` silently ignore `!res.success`~~ *(Fixed: added root/dashboard/admin `error.js`, `global-error.js`, `not-found.js`, `loading.js` and surfaced admin API error banners with retry)*
-- **API client (`apps/web/lib/api.js`):** ~~Zero `AbortSignal.timeout()`, unguarded `JSON.parse`, 31 `console.error` calls, `getCourseProgress` hides errors~~ *(Fixed: added unified `_fetchWithTimeout` across all fetch calls + XHR timeout, safe `readStoredUser()`, preserved error in `getCourseProgress`, removed noisy `console.error` calls)*
-- **Hardcoded test/demo data:**
-  - ~~`CourseDetailClient.jsx:104-127` fallback Mux stream~~ *(Fixed: replaced with empty syllabus state)*
-  - ~~`assignment-builder-modal.jsx:49-53` default W3C `dummy.pdf`~~ *(Fixed: defaults to empty string)*
-  - Unused mock files: `dashboard-task-list.jsx`, `dashboard-schedule-sidebar.jsx`, `performance-bar-chart.jsx`, `lib/catalog-data.js`.
-- **`HlsVideoPlayer.jsx`:** ~~unmount timer leaks, missing `fullscreenchange` listener, missing effect deps, unrecoverable error UI, hardcoded `1080p HD` badge, debug `console.*` logs~~ *(Fixed: cleared all timers on unmount, synced `fullscreenchange`, added error overlay + retry button, removed fake `1080p HD` & `console.*`)*
-- **Config / Security:**
-  - ~~`next.config.mjs:9-20` lacks global CSP, HSTS, `X-Frame-Options`, `X-Content-Type-Options`~~ *(Fixed: added global security headers for `/(.*)` with `worker-src blob:` for HLS.js)*
-  - `tsconfig.json:10` sets `strict: false`; coexists with `jsconfig.json`.
-  - ~~`tenant-hostname.js:12` allows `'lvh.me'` & `'localhost'` even in prod~~ *(Fixed: gated local wildcards behind `NODE_ENV !== 'production'`)*
-  - Dependency bloat: `framer-motion` + `motion`, and 3 icon libs (`@phosphor-icons/react`, `@tabler/icons-react`, `lucide-react`).
-  - `proxy.js:18-24` checks cookie presence only (no JWT validity/expiry).
-- **`packages/ui`:** 10-line color stub; `build` and `test` are no-op.
-
----
-
-### 4. Shared Packages, Database & Observability (`packages/*`)
-
-**What IS Ready:**
-- Migrations use `pg_advisory_xact_lock`, SHA-256 tamper checks, transactional execution (`packages/infrastructure/database/src/migrations/index.js:13-33`).
-- `DatabaseClient` uses `AsyncLocalStorage` for nested transactions (`client/index.js:35,103-128`).
-- `passwordResetLink.js:4-16` enforces HTTPS `APP_URL` outside dev/test.
-- `packages/core` DDD primitives (`Result`, `Entity`, `AggregateRoot`, typed `AppError`).
-
-**What is NOT Ready:**
-- **Database & Queue (`packages/infrastructure/database`, `packages/infrastructure/queue`):**
-  - ~~No pool timeouts/retries, unguarded `connect()`, duplicate `updatedAt`, `integer` `sizeBytes`, unguarded `seed.js`, silent `rbac-defaults.js` no-op, unguarded `DrizzleCourseRepository` memory fallback, pool missing error handler/timeouts, unsafe `cancel()`~~ *(Fixed: added pool timeouts + query retry + `connect()` race guard, deduplicated `updatedAt`, upgraded `sizeBytes` to `BIGINT` via `0010_schema_hardening.sql`, guarded `seed.js` & `DrizzleCourseRepository` in prod, fixed `rbac-defaults.js`, added `statement_timeout`/`query_timeout` & pool error handler in `PostgresQueueProvider`, and safe `cancel()`)*
-  - Remaining schema note (existing live DB columns): `lesson_notes`/`lesson_bookmarks` `lesson_module_id` (`varchar(255)`), legacy non-partial unique indexes on soft-deleted rows, `DrizzleUserRepository.save()` raw `pg` branch fields, and queue `tenant_id` fairness require coordinated migration planning if needed.
-- **Storage / Mail (`packages/infrastructure/storage`, `packages/infrastructure/mail`):**
-  - ~~Silent mock fallbacks, missing S3/Resend timeouts/retries, sync `.env` reads~~ *(Fixed: fail-fast in `NODE_ENV=production` for both R2 and Resend, S3 `maxAttempts=3` + 30s/120s timeouts, Resend 15s timeout, removed sync `.env` reads)*
-- **Stub packages:** ~~`infra-cache`, `infra-ffmpeg`, `infra-auth`, `infra-logger`, `infra-monitoring`, `contracts`~~ *(Fixed: replaced placeholders/console stubs with real fail-fast cache, `execFile` FFmpeg, HMAC/timing-safe auth helpers, structured JSON logger, Prometheus metrics, and validated DTO/event contracts)*
-- **`packages/config`:** ~~No fail-fast validation; hardcoded DB password fallback; unvalidated `JWT_SECRET`; `PORT` defaults to `4000`~~ *(Fixed: added `validateConfig()`, removed hardcoded DB password, aligned default port `3001`)*
-- **`packages/utils`:** ~~`generateId()` uses `Math.random()`~~ *(Fixed: uses `crypto.randomUUID()` & `crypto.randomBytes()`)*
-
----
-
-### 5. DevOps, Docker, CI/CD & Testing
-
-- **Dockerfiles & Compose:** Broken base image (`node:18-alpine`), wrong filter names, missing `dist/`/`src/`/`node_modules`/`ffmpeg`, root user, no `HEALTHCHECK`, no `NODE_ENV=production`. `docker-compose.yml` is dev-only with hardcoded passwords, unpinned `pgadmin4`, no DB healthcheck, `0.0.0.0` port binds.
-- **`.env.example` drift:** Missing 8 actively used vars (`WEB_ORIGIN`, `COOKIE_SECRET`, `API_TRUSTED_PROXIES`, `ALLOW_DEV_AUTH_BYPASS`, `NEXT_PUBLIC_API_URL`, `R2_PUBLIC_DOMAIN`, `MEDIA_CDN_URL`, `JWT_EXPIRES_IN`).
-- **CI/CD & Tooling:**
-  - No `.github/workflows/`.
-  - Both `package-lock.json` and `pnpm-lock.yaml` exist (pick `pnpm`).
-  - `.husky/` has no `pre-commit` or `commit-msg` hooks wired.
-  - `.dependency-cruiser.js:17,26,35` targets nonexistent `packages/modules/` instead of `packages/domains/` & `packages/infrastructure/`.
-  - Root `typecheck`, `db:generate`, `db:migrate`, `db:push`, `db:studio` are `echo` placeholders (`package.json:12,14-17`).
-  - Root `.eslintrc.json` extends `next/core-web-vitals` globally (breaks/warns backend packages); ESLint version split (root v8 vs web v9).
-- **Hygiene:** `.dockerignore` uses `.env*` (misses `apps/api/.env`) and omits `scratch/`, `test-uploads/`, `uploads/`, `coverage/`, `.agents/`, `.impeccable/`, `design-system/`. `test-uploads/lesson-1.mp4` is tracked in git.
-- **Tests:** 21 files total (`apps/api`: 9, `apps/web`: 3, `apps/worker`: 1, `packages/domains`: 4, `packages/infrastructure`: 4). 12 of 19 packages have zero tests (`config`, `contracts`, `core`, `domain-platform`, `infra-auth`, `infra-cache`, `infra-ffmpeg`, `infra-logger`, `infra-monitoring`, `infra-queue`, `ui`, `utils`). `packages/infrastructure/database/package.json` omits `test/seed.test.js`.
-
----
-
-## Stubs, Mocks & Dead Code Inventory
-
-| Location | Status |
-| --- | --- |
-| ~~`apps/worker/src/processors/index.js` `billing.recurring`~~ | Resolved via Razorpay `BillingService` |
-| ~~`apps/worker/src/scheduler/index.js`~~ | Resolved via idempotent daily scheduler + `stop()` |
-| ~~`packages/domains/platform/*`~~ | Resolved via `AuditLog` entity, `RecordAuditLogUseCase`, `DrizzleAuditLogRepository`, and schemas |
-| ~~`packages/infrastructure/auth/src/index.js`~~ | Resolved via timing-safe comparison, SHA-256, HMAC, and Bearer extraction helpers |
-| ~~`packages/infrastructure/cache/src/index.js`~~ | Resolved via bounded `InMemoryCacheProvider` + fail-fast `RedisCacheProvider` |
-| ~~`packages/infrastructure/ffmpeg/src/index.js`~~ | Resolved via real `execFile` `FfmpegProcessor` (`probe`, thumbnail, HLS) |
-| ~~`packages/infrastructure/monitoring/src/index.js`~~ | Resolved via Prometheus metrics + `trackException` hooks |
-| ~~`packages/ui/src/index.js`~~ | Resolved via shared tokens, `STATUS_VARIANTS`, `getStatusBadgeVariant`, and `cn` |
-| `apps/web/components/dashboard/dashboard-task-list.jsx` | Unused hardcoded demo |
-| `apps/web/components/dashboard/dashboard-schedule-sidebar.jsx` | Unused hardcoded demo |
-| `apps/web/components/dashboard/performance-bar-chart.jsx` | Unused hardcoded demo |
-| `apps/web/lib/catalog-data.js` | Unused fallback institutions |
-
----
-
-## Remediation Roadmap
-
-### P0 — Before Any Production Deploy
-1. Fix `.dockerignore` (`.env*` → `**/.env*`, add `scratch/`, `test-uploads/`, `uploads/`), delete `test-uploads/lesson-1.mp4` from git.
-2. Rewrite all 3 Dockerfiles (pinned `node:20-alpine` or `22-alpine`, `--filter @eos/*`, `corepack enable`, install `ffmpeg` in worker, Next.js `output: 'standalone'`, copy `src/` + `node_modules/`, non-root `USER`, `NODE_ENV=production`, `HEALTHCHECK`, align port `3001`).
-3. Fix cross-tenant suspension in `apps/api/src/routes/v1/internal/team.js:206-211` (suspend tenant membership, not global user + all sessions).
-4. Add `SIGTERM`/`SIGINT` graceful shutdown + real DB/R2 `/ready` probe in `apps/api/src/index.js` and unify `StorageProvider` bootstrap.
-5. Fix admin monitoring SQL column/status mismatches in `apps/api/src/routes/v1/admin/index.js:269-330`.
-6. Fail fast in `ResendMailProvider` and `R2StorageProvider` when `NODE_ENV=production` and creds are missing (kill silent mocks).
-7. Add per-job timeout + FFmpeg kill on timeout/SIGTERM; increase worker drain timeout; stream R2 video to disk and reuse shared `dbClient` pool in `video.transcode`.
-8. Make password reset tokens single-use (nonce/JTI or password-hash binding) and pin JWT algorithm.
-9. Remove hardcoded Mux stream (`CourseDetailClient.jsx:113`) and W3C `dummy.pdf` (`assignment-builder-modal.jsx:52`); add `error.js`, `global-error.js`, `not-found.js`, `loading.js`.
-10. Delete `package-lock.json` (standardize on `pnpm`).
-
-### P1 — Reliability, Security & CI
-11. Add `.github/workflows/ci.yml` (`pnpm install --frozen-lockfile`, lint, test, build, `depcruise`).
-12. Fix `.dependency-cruiser.js` paths and `packages/infrastructure/database/package.json` test script (`test/*.test.js`).
-13. Add `AbortSignal.timeout()` & safe `JSON.parse` in `apps/web/lib/api.js`; surface errors in `admin/users` & `admin/jobs`; fix `HlsVideoPlayer.jsx` timers/deps/error UI/badge.
-14. Add global security headers in `next.config.mjs`; gate `'lvh.me'`/`'localhost'` in `tenant-hostname.js` to dev/test.
-15. Add retry/backoff for `outbox_events`, `SKIP LOCKED` in `fetchPending`, isolate `video` queue concurrency from `email`, add worker liveness endpoint & declare `@eos/infra-*` deps in `apps/worker/package.json`.
-16. Replace `console.*` with structured JSON logger (pino + redaction + correlation IDs) and wire error tracking (Sentry/OTel).
-17. Fix API schemas (`/courses/:id/modules`, `/media/upload`, `/admin/users`), rate limits, `timingSafeEqual` CSRF, `/admin/login` CSRF exemption, `course.organizationId` check, and `media.js` tenant joins.
-18. Add schema fixes (duplicate `updatedAt`, `lessonModuleId` UUID FK, partial unique indexes, `bigint` `sizeBytes`), DB pool timeouts/retries, `connect()` race guard, prod guard on `seed.js`, and fix `rbac-defaults.js`.
-19. Add fail-fast Zod validation in `packages/config`, replace `Math.random()` in `packages/utils` with `crypto.randomUUID()`, update `.env.example`.
-
-### P2 — Hygiene & Hardening
-20. Wire `.husky` hooks (`lint-staged`, `commitlint`), split ESLint configs, deduplicate frontend motion/icon libraries, remove unused demo files, decide fate of stub packages (`billing`, `platform`, `cache`, `ffmpeg`, `ui`).
-21. Expand test coverage to `infra-queue`, `worker` processors, and critical web flows.
-22. Harden `docker-compose.yml` (pin `pgadmin4`, add `postgres` healthcheck, remove hardcoded passwords, bind `127.0.0.1`).
+1. Run `rm -rf apps/web/.next && pnpm --filter @eos/web build` before deploying to purge the stale `.next` bundle.
+2. Test `docker build -f docker/{api,web,worker}.Dockerfile .` on a Docker host before shipping containers.
+3. Add `.github/workflows/ci.yml` (`pnpm install --frozen-lockfile`, lint, test, build).
+4. Decide whether to implement or hide `billing.recurring` and its scheduler stub.
+5. Add structured monitoring/Sentry DSN and worker liveness probe if running multi-replica workers.
+6. Set `EOS_VALIDATE_CONFIG=true` in production environments so `packages/config` fails fast at boot.
