@@ -49,7 +49,7 @@ function AssignmentBuilderForm({
   const [templatePdfUrl, setTemplatePdfUrl] = useState(
     initialAssignment?.templatePdfUrl ||
       initialAssignment?.contentUrl ||
-      "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf"
+      ""
   );
   const [templateFileName, setTemplateFileName] = useState(
     initialAssignment?.templateFileName || "Assignment_Briefing_Template.pdf"

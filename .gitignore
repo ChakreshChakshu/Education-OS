@@ -39,6 +39,8 @@ pnpm-debug.log*
 
 # Testing
 coverage/
+scratch/
+test-uploads/
 .nyc_output/
 
 # Media Uploads & HLS Transcode outputs

@@ -50,3 +50,30 @@ test('R2 presigned uploads bind content type and length', async () => {
   assert.deepEqual(url.searchParams.get('X-Amz-SignedHeaders').split(';'), ['content-length', 'content-type', 'host']);
   assert.equal(url.searchParams.get('X-Amz-Expires'), '300');
 });
+
+test('R2StorageProvider fails fast in production without creds, rejects unconfigured mocks, and aborts on timeout', async (t) => {
+  const prev = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  t.after(() => { process.env.NODE_ENV = prev; });
+
+  assert.throws(
+    () => new R2StorageProvider({ bucketName: 'b' }),
+    /Cloudflare R2 credentials .* are required in production/
+  );
+
+  process.env.NODE_ENV = prev;
+  const unconfigured = new R2StorageProvider({ bucketName: 'b' });
+  await assert.rejects(() => unconfigured.download('k'), /R2 S3 client is not configured/);
+  await assert.rejects(() => unconfigured.delete('k'), /R2 S3 client is not configured/);
+
+  const stallingProvider = new R2StorageProvider({
+    bucketName: 'b',
+    requestTimeoutMs: 25,
+    client: {
+      send: (_cmd, { abortSignal }) => new Promise((_resolve, reject) => {
+        abortSignal.addEventListener('abort', () => reject(abortSignal.reason), { once: true });
+      })
+    }
+  });
+  await assert.rejects(() => stallingProvider.download('k'), /R2 request timed out after 25ms/);
+});

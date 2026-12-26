@@ -22,7 +22,7 @@ class DrizzleRoleAssignmentRepository extends BaseRepository {
 
     // Check if role assignment already exists (accounting for NULL organization_id)
     const existing = await this.db.query(
-      `SELECT 1 FROM role_assignments 
+      `SELECT id, status FROM role_assignments 
        WHERE user_id = $1 AND tenant_id = $2 
          AND (organization_id = $3 OR (organization_id IS NULL AND $3 IS NULL))
          AND role_id = $4 LIMIT 1`,
@@ -30,12 +30,15 @@ class DrizzleRoleAssignmentRepository extends BaseRepository {
     );
 
     if (existing.rows && existing.rows.length > 0) {
+      if (existing.rows[0].status !== 'ACTIVE' && existing.rows[0].id) {
+        await this.db.query(`UPDATE role_assignments SET status = 'ACTIVE' WHERE id = $1`, [existing.rows[0].id]);
+      }
       return;
     }
 
     await this.db.query(
-      `INSERT INTO role_assignments (id, user_id, tenant_id, organization_id, role_id)
-       VALUES ($1, $2, $3, $4, $5)`,
+      `INSERT INTO role_assignments (id, user_id, tenant_id, organization_id, role_id, status)
+       VALUES ($1, $2, $3, $4, $5, 'ACTIVE')`,
       [randomUUID(), userId, tenantId, organizationId, role.id]
     );
   }
@@ -53,7 +56,7 @@ class DrizzleRoleAssignmentRepository extends BaseRepository {
        JOIN roles r ON r.id = ra.role_id
        JOIN tenants t ON t.id = ra.tenant_id
        JOIN users u ON u.id = ra.user_id AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
-       WHERE ra.user_id = $1 AND t.deleted_at IS NULL AND t.status = 'ACTIVE'
+       WHERE ra.user_id = $1 AND ra.status = 'ACTIVE' AND t.deleted_at IS NULL AND t.status = 'ACTIVE'
        ORDER BY ra.created_at ASC`,
       [userId]
     );
@@ -91,6 +94,7 @@ class DrizzleRoleAssignmentRepository extends BaseRepository {
        JOIN users u ON u.id = ra.user_id AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
        WHERE ra.user_id = $1
          AND ra.tenant_id = $2
+         AND ra.status = 'ACTIVE'
          AND (ra.organization_id IS NULL OR ra.organization_id = $3)
          AND p.key = $4
        LIMIT 1`,
@@ -104,7 +108,9 @@ class DrizzleRoleAssignmentRepository extends BaseRepository {
    */
   async listTenantStaff(tenantId) {
     const res = await this.db.query(
-      `SELECT u.id AS user_id, u.name, u.email, u.status, r.name AS role_name, ra.created_at AS assigned_at
+      `SELECT u.id AS user_id, u.name, u.email,
+              CASE WHEN u.status = 'SUSPENDED' OR ra.status = 'SUSPENDED' THEN 'SUSPENDED' ELSE u.status END AS status,
+              r.name AS role_name, ra.created_at AS assigned_at
        FROM role_assignments ra
        JOIN roles r ON r.id = ra.role_id
        JOIN users u ON u.id = ra.user_id

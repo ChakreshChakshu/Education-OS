@@ -1,3 +1,5 @@
+const { createLogger } = require('@eos/infra-logger');
+const { incrementCounter, trackException } = require('@eos/infra-monitoring');
 const { JOBS } = require('../jobs');
 
 class OutboxPublisher {
@@ -8,10 +10,11 @@ class OutboxPublisher {
     this.batchSize = options.batchSize || 10;
     this.timer = null;
     this.isPolling = false;
+    this.logger = options.logger || createLogger({ service: 'eos-worker', component: 'outbox-publisher' });
   }
 
   start() {
-    console.log(`[OutboxPublisher] Started polling outbox_events every ${this.pollIntervalMs}ms`);
+    this.logger.info({ pollIntervalMs: this.pollIntervalMs }, 'Started polling outbox_events');
     this.timer = setInterval(() => this.poll(), this.pollIntervalMs);
   }
 
@@ -20,7 +23,7 @@ class OutboxPublisher {
       clearInterval(this.timer);
       this.timer = null;
     }
-    console.log('[OutboxPublisher] Stopped outbox publisher');
+    this.logger.info('Stopped outbox publisher');
   }
 
   /**
@@ -133,18 +136,35 @@ class OutboxPublisher {
         try {
           const jobSpec = this.translateEventToJob(event);
           const dispatched = await this.outboxRepo.dispatchIfPending(event.id, (client) => (
-            this.queue.enqueue(jobSpec.jobName, jobSpec.payload, { queueName: jobSpec.queueName, priority: 0, client })
+            this.queue.enqueue(jobSpec.jobName, jobSpec.payload, {
+              queueName: jobSpec.queueName,
+              priority: 0,
+              idempotencyKey: `outbox:${event.id}`,
+              client
+            })
           ));
           if (dispatched) {
-            console.log(`[OutboxPublisher] Dispatched outbox event '${event.eventName}' (${event.id}) -> Job '${jobSpec.jobName}'`);
+            incrementCounter('eos_outbox_events_total', { eventName: event.eventName, status: 'dispatched' });
+            this.logger.info({ eventId: event.id, eventName: event.eventName, jobName: jobSpec.jobName }, 'Dispatched outbox event');
           }
         } catch (dispatchErr) {
-          console.error(`[OutboxPublisher] Error dispatching event ${event.id}:`, dispatchErr.message);
-          await this.outboxRepo.markFailed(event.id, dispatchErr.message);
+          trackException(dispatchErr, { component: 'outbox-publisher', eventId: event.id, eventName: event.eventName });
+          if (typeof this.outboxRepo.markRetryOrFailed === 'function') {
+            const updated = await this.outboxRepo.markRetryOrFailed(event.id, dispatchErr.message);
+            if (updated?.status === 'FAILED') {
+              incrementCounter('eos_outbox_events_total', { eventName: event.eventName, status: 'failed' });
+              this.logger.error({ eventId: event.id, eventName: event.eventName, attempts: updated.attempts }, 'Outbox event permanently FAILED');
+            } else if (updated) {
+              incrementCounter('eos_outbox_events_total', { eventName: event.eventName, status: 'retried' });
+              this.logger.warn({ eventId: event.id, attempts: updated.attempts }, 'Scheduled outbox event retry');
+            }
+          } else {
+            await this.outboxRepo.markFailed(event.id, dispatchErr.message);
+          }
         }
       }
     } catch (err) {
-      console.error('[OutboxPublisher] Polling error:', err.message);
+      trackException(err, { component: 'outbox-publisher', action: 'poll' });
     } finally {
       this.isPolling = false;
     }

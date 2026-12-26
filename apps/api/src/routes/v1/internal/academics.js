@@ -171,19 +171,27 @@ async function academicsRoutes(fastify, options) {
     }
   );
 
+  const assertCoursePermission = async (request, reply, course, permissionKey = 'lesson.publish', message = 'Course editing permission required.') => {
+    if (isDevAuthBypassEnabled()) return true;
+    const allowed = await container.resolve('RoleAssignmentRepository').hasPermission({
+      userId: getUserId(request),
+      tenantId: course.tenantId,
+      organizationId: course.organizationId,
+      permissionKey
+    });
+    if (!allowed) {
+      reply.code(403).send({ success: false, error: message });
+      return false;
+    }
+    return true;
+  };
+
   async function changeCourse(request, reply, update) {
     const repository = container.resolve('CourseRepository');
     const course = await repository.findById(request.params.id);
     if (!course) return reply.code(404).send({ success: false, error: 'Course not found.' });
     if (!assertSameTenant(request, reply, course.tenantId)) return;
-    if (!isDevAuthBypassEnabled() && !(await container.resolve('RoleAssignmentRepository').hasPermission({
-      userId: getUserId(request),
-      tenantId: course.tenantId,
-      organizationId: course.organizationId,
-      permissionKey: 'course.update'
-    }))) {
-      return reply.code(403).send({ success: false, error: 'You cannot manage this course.' });
-    }
+    if (!(await assertCoursePermission(request, reply, course, 'course.update', 'You cannot manage this course.'))) return;
     const result = update(course);
     if (result.isFailure) return reply.code(400).send({ success: false, error: result.error });
     await repository.save(course);
@@ -266,7 +274,31 @@ async function academicsRoutes(fastify, options) {
     });
   });
 
-  fastify.post('/courses/:id/modules', { preHandler: authorize('lesson.publish'), schema: { params: courseIdSchema } }, async (request, reply) => {
+  const moduleBodyProperties = {
+    title: { type: 'string', minLength: 1, maxLength: 300 },
+    contentType: { type: 'string', enum: ['VIDEO', 'DOCUMENT', 'QUIZ', 'ASSIGNMENT', 'LIVE'] },
+    contentUrl: { type: ['string', 'null'], maxLength: 2048 },
+    hlsUrl: { type: ['string', 'null'], maxLength: 2048 },
+    isPreview: { type: 'boolean' },
+    order: { type: 'integer', minimum: 0, maximum: 10000 },
+    status: { type: 'string', enum: ['DRAFT', 'PUBLISHED', 'ARCHIVED'] },
+    quiz: { type: ['object', 'null'] }
+  };
+
+  fastify.post(
+    '/courses/:id/modules',
+    {
+      preHandler: authorize('lesson.publish'),
+      schema: {
+        params: courseIdSchema,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: moduleBodyProperties
+        }
+      }
+    },
+    async (request, reply) => {
     const moduleRepo = container.resolve('LessonModuleRepository');
     const courseRepo = container.resolve('CourseRepository');
     const gradeItemRepo = container.resolve('GradeItemRepository');
@@ -277,6 +309,9 @@ async function academicsRoutes(fastify, options) {
       return reply.status(404).send({ success: false, error: 'Cannot create module for non-existent course' });
     }
     if (!assertSameTenant(request, reply, course.tenantId)) {
+      return;
+    }
+    if (!(await assertCoursePermission(request, reply, course, 'lesson.publish'))) {
       return;
     }
 
@@ -333,10 +368,7 @@ async function academicsRoutes(fastify, options) {
     const course = await container.resolve('CourseRepository').findById(request.params.id);
     if (!course) return reply.code(404).send({ success: false, error: 'Course not found.' });
     if (!assertSameTenant(request, reply, course.tenantId)) return;
-    if (!(await container.resolve('RoleAssignmentRepository').hasPermission({
-      userId: getUserId(request), tenantId: course.tenantId,
-      organizationId: course.organizationId, permissionKey: 'lesson.publish'
-    }))) return reply.code(403).send({ success: false, error: 'Course editing permission required.' });
+    if (!(await assertCoursePermission(request, reply, course, 'lesson.publish'))) return;
 
     const order = request.body.moduleIds;
     const result = await container.resolve('DatabaseClient').transaction(async (client) => {
@@ -359,7 +391,20 @@ async function academicsRoutes(fastify, options) {
     return { success: true };
   });
 
-  fastify.put('/courses/:id/modules/:moduleId', { preHandler: authorize('lesson.publish'), schema: { params: moduleParamsSchema } }, async (request, reply) => {
+  fastify.put(
+    '/courses/:id/modules/:moduleId',
+    {
+      preHandler: authorize('lesson.publish'),
+      schema: {
+        params: moduleParamsSchema,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: moduleBodyProperties
+        }
+      }
+    },
+    async (request, reply) => {
     const moduleRepo = container.resolve('LessonModuleRepository');
     const courseRepo = container.resolve('CourseRepository');
     const gradeItemRepo = container.resolve('GradeItemRepository');
@@ -373,6 +418,9 @@ async function academicsRoutes(fastify, options) {
 
     const course = await courseRepo.findById(courseId);
     if (!course || !assertSameTenant(request, reply, course.tenantId)) {
+      return;
+    }
+    if (!(await assertCoursePermission(request, reply, course, 'lesson.publish'))) {
       return;
     }
 
@@ -434,6 +482,9 @@ async function academicsRoutes(fastify, options) {
 
     const course = await courseRepo.findById(courseId);
     if (!course || !assertSameTenant(request, reply, course.tenantId)) {
+      return;
+    }
+    if (!(await assertCoursePermission(request, reply, course, 'lesson.publish'))) {
       return;
     }
 

@@ -80,6 +80,7 @@ const roleAssignmentsTable = pgTable(
     tenantId: uuid('tenant_id').notNull(),
     organizationId: uuid('organization_id'),
     roleId: uuid('role_id').notNull(),
+    status: varchar('status', { length: 50 }).notNull().default('ACTIVE'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
   },
   (table) => ({
@@ -87,8 +88,26 @@ const roleAssignmentsTable = pgTable(
   })
 );
 
+// 6. Password Reset Tokens Table (Single-Use Opaque Token Hash Storage)
+const passwordResetTokensTable = pgTable(
+  'password_reset_tokens',
+  {
+    id: uuid('id').primaryKey(),
+    userId: uuid('user_id').notNull(),
+    tokenHash: varchar('token_hash', { length: 64 }).notNull().unique(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => ({
+    hashIdx: uniqueIndex('idx_password_reset_tokens_hash').on(table.tokenHash),
+    userIdx: index('idx_password_reset_tokens_user_id').on(table.userId)
+  })
+);
+
 module.exports = {
   userSessionsTable,
+  passwordResetTokensTable,
   rolesTable,
   permissionsTable,
   rolePermissionsTable,

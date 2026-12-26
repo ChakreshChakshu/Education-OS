@@ -50,6 +50,34 @@
       "when": 1770000000006,
       "tag": "0006_platform_admin",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1770000000007,
+      "tag": "0007_password_reset_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1770000000008,
+      "tag": "0008_tenant_member_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1770000000009,
+      "tag": "0009_outbox_retry_and_idempotency",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1770000000010,
+      "tag": "0010_schema_hardening",
+      "breakpoints": true
     }
   ]
 }

@@ -2,14 +2,41 @@ const { hlsUrl, uploadUrl } = require('../../mediaAccess');
 const crypto = require('crypto');
 const { mediaDomain } = require('../../../bootstrap/domain-bridge');
 const { MimeType } = mediaDomain.domain;
-const MEDIA_BODY_LIMIT = 100 * 1024 * 1024;
+const MEDIA_BODY_LIMIT = 10 * 1024 * 1024;
 const { authorize } = require('../../../middleware/authorize');
 const { requireTenant, isUuid, getUserId, isDevAuthBypassEnabled } = require('../../../middleware/tenantScope');
+
+const mediaIdParamsSchema = {
+  type: 'object',
+  required: ['id'],
+  additionalProperties: false,
+  properties: {
+    id: { type: 'string', format: 'uuid' }
+  }
+};
 
 async function mediaRoutes(fastify, options) {
   const container = options.container;
 
-  fastify.post('/upload', { bodyLimit: MEDIA_BODY_LIMIT, preHandler: authorize('media.upload') }, async (request, reply) => {
+  fastify.post(
+    '/upload',
+    {
+      bodyLimit: MEDIA_BODY_LIMIT,
+      preHandler: authorize('media.upload'),
+      schema: {
+        body: {
+          type: 'object',
+          required: ['filename', 'fileData', 'mimeType'],
+          additionalProperties: false,
+          properties: {
+            filename: { type: 'string', minLength: 1, maxLength: 200 },
+            fileData: { type: 'string', minLength: 1 },
+            mimeType: { type: 'string', minLength: 3, maxLength: 100 }
+          }
+        }
+      }
+    },
+    async (request, reply) => {
     if (!requireTenant(request, reply)) {
       return;
     }
@@ -95,7 +122,13 @@ async function mediaRoutes(fastify, options) {
     });
   });
 
-  fastify.get('/status/:id', { preHandler: authorize('media.upload') }, async (request, reply) => {
+  fastify.get(
+    '/status/:id',
+    {
+      preHandler: authorize('media.upload'),
+      schema: { params: mediaIdParamsSchema }
+    },
+    async (request, reply) => {
     const { id } = request.params;
     if (!isUuid(id)) {
       return reply.status(400).send({ success: false, error: 'Invalid media asset ID' });
@@ -171,7 +204,24 @@ async function mediaRoutes(fastify, options) {
     }
   );
 
-  fastify.post('/confirm', { preHandler: authorize('media.upload') }, async (request, reply) => {
+  fastify.post(
+    '/confirm',
+    {
+      preHandler: authorize('media.upload'),
+      schema: {
+        body: {
+          type: 'object',
+          required: ['mediaAssetId'],
+          additionalProperties: false,
+          properties: {
+            mediaAssetId: { type: 'string', format: 'uuid' },
+            moduleId: { type: ['string', 'null'], format: 'uuid' },
+            tenantId: { type: 'string' }
+          }
+        }
+      }
+    },
+    async (request, reply) => {
     if (!requireTenant(request, reply)) {
       return;
     }
@@ -220,6 +270,7 @@ async function mediaRoutes(fastify, options) {
     const { rows } = await db.query(
       `SELECT m.id, m.filename, m.mime_type, m.size_bytes, m.storage_key, m.storage_url, m.hls_manifest_url, m.status, m.created_at,
               (SELECT COUNT(*)::int FROM lesson_modules lm
+               JOIN courses c ON c.id = lm.course_id AND c.tenant_id = m.tenant_id AND c.deleted_at IS NULL
                WHERE lm.deleted_at IS NULL AND (lm.content_url = m.storage_url OR (m.hls_manifest_url IS NOT NULL AND lm.hls_url = m.hls_manifest_url))) AS lesson_count
        FROM media_assets m
        WHERE m.tenant_id = $1 AND m.deleted_at IS NULL
@@ -243,7 +294,13 @@ async function mediaRoutes(fastify, options) {
     };
   });
 
-  fastify.post('/:id/retry', { preHandler: authorize('tenant.manage') }, async (request, reply) => {
+  fastify.post(
+    '/:id/retry',
+    {
+      preHandler: authorize('tenant.manage'),
+      schema: { params: mediaIdParamsSchema }
+    },
+    async (request, reply) => {
     if (!requireTenant(request, reply)) return;
     if (!isUuid(request.params.id)) return reply.code(400).send({ success: false, error: 'Invalid media ID.' });
     const db = container.resolve('DatabaseClient');
@@ -271,7 +328,13 @@ async function mediaRoutes(fastify, options) {
     return { success: true };
   });
 
-  fastify.delete('/:id', { preHandler: authorize('tenant.manage') }, async (request, reply) => {
+  fastify.delete(
+    '/:id',
+    {
+      preHandler: authorize('tenant.manage'),
+      schema: { params: mediaIdParamsSchema }
+    },
+    async (request, reply) => {
     if (!requireTenant(request, reply)) return;
     if (!isUuid(request.params.id)) return reply.code(400).send({ success: false, error: 'Invalid media ID.' });
     const db = container.resolve('DatabaseClient');
@@ -283,8 +346,10 @@ async function mediaRoutes(fastify, options) {
     if (!rows.length) return reply.code(404).send({ success: false, error: 'Media asset not found.' });
     const asset = rows[0];
     const refs = await db.query(
-      `SELECT 1 FROM lesson_modules WHERE deleted_at IS NULL AND (content_url = $1 OR ($2::text IS NOT NULL AND hls_url = $2)) LIMIT 1`,
-      [asset.storage_url, asset.hls_manifest_url]
+      `SELECT 1 FROM lesson_modules lm
+       JOIN courses c ON c.id = lm.course_id AND c.tenant_id = $3 AND c.deleted_at IS NULL
+       WHERE lm.deleted_at IS NULL AND (lm.content_url = $1 OR ($2::text IS NOT NULL AND lm.hls_url = $2)) LIMIT 1`,
+      [asset.storage_url, asset.hls_manifest_url, request.tenantId]
     );
     if (refs.rows.length > 0) {
       return reply.code(409).send({ success: false, error: 'Remove this media from lessons before deleting it.' });

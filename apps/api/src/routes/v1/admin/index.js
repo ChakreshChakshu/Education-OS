@@ -100,7 +100,7 @@ async function adminRoutes(fastify, options) {
          FROM media_assets WHERE deleted_at IS NULL`
       ),
       db.query(`SELECT COUNT(*)::int AS failed_outbox FROM outbox_events WHERE status = 'FAILED'`),
-      db.query(`SELECT COUNT(*)::int AS failed_jobs FROM jobs WHERE status = 'FAILED'`),
+      db.query(`SELECT COUNT(*)::int AS failed_jobs FROM jobs WHERE status IN ('FAILED', 'DEAD_LETTER')`),
       db.query(
         `WITH days AS (
            SELECT generate_series(CURRENT_DATE - INTERVAL '13 days', CURRENT_DATE, INTERVAL '1 day')::date AS day
@@ -177,7 +177,7 @@ async function adminRoutes(fastify, options) {
               (SELECT COUNT(DISTINCT ra.user_id)::int
                FROM role_assignments ra
                JOIN roles r ON r.id = ra.role_id
-               WHERE ra.tenant_id = t.id AND r.name IN ('ADMIN', 'INSTRUCTOR')) AS staff_count
+               WHERE ra.tenant_id = t.id AND ra.status = 'ACTIVE' AND r.name IN ('ADMIN', 'INSTRUCTOR')) AS staff_count
        FROM tenants t
        WHERE t.deleted_at IS NULL
        ORDER BY t.created_at DESC`
@@ -218,12 +218,25 @@ async function adminRoutes(fastify, options) {
     }
   );
 
-  scoped.get('/users', async (request) => {
+  scoped.get(
+    '/users',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            q: { type: 'string', maxLength: 120 }
+          }
+        }
+      }
+    },
+    async (request) => {
     const db = container.resolve('DatabaseClient');
     const q = typeof request.query?.q === 'string' ? request.query.q.trim().toLowerCase() : '';
     const { rows } = await db.query(
       `SELECT u.id, u.name, u.email, u.status, u.is_platform_admin, u.created_at,
-              (SELECT COUNT(DISTINCT ra.tenant_id)::int FROM role_assignments ra WHERE ra.user_id = u.id) AS tenant_count
+              (SELECT COUNT(DISTINCT ra.tenant_id)::int FROM role_assignments ra WHERE ra.user_id = u.id AND ra.status = 'ACTIVE') AS tenant_count
        FROM users u
        WHERE u.deleted_at IS NULL
          AND ($1 = '' OR strpos(lower(concat_ws(' ', u.name, u.email)), $1) > 0)
@@ -266,15 +279,15 @@ async function adminRoutes(fastify, options) {
     const db = container.resolve('DatabaseClient');
     const [outbox, jobs] = await Promise.all([
       db.query(
-        `SELECT id, event_name, aggregate_type, status, retry_count, last_error, created_at, processed_at
+        `SELECT id, event_name, aggregate_type, status, attempts, last_error, created_at, processed_at
          FROM outbox_events
          ORDER BY CASE WHEN status = 'FAILED' THEN 0 ELSE 1 END, created_at DESC
          LIMIT 50`
       ),
       db.query(
-        `SELECT id, queue_name, job_name, status, attempts, max_attempts, last_error, created_at, updated_at
+        `SELECT id, queue_name, job_name, status, attempts, max_attempts, last_error, created_at, available_at
          FROM jobs
-         ORDER BY CASE WHEN status = 'FAILED' THEN 0 ELSE 1 END, created_at DESC
+         ORDER BY CASE WHEN status IN ('FAILED', 'DEAD_LETTER') THEN 0 ELSE 1 END, created_at DESC
          LIMIT 50`
       )
     ]);
@@ -288,7 +301,7 @@ async function adminRoutes(fastify, options) {
           name: r.event_name,
           aggregateType: r.aggregate_type,
           status: r.status,
-          attempts: r.retry_count || 0,
+          attempts: r.attempts || 0,
           lastError: r.last_error || null,
           createdAt: r.created_at
         })),
@@ -320,12 +333,12 @@ async function adminRoutes(fastify, options) {
       const kind = request.body?.kind === 'job' ? 'job' : 'outbox';
       const res = kind === 'job'
         ? await db.query(
-            `UPDATE jobs SET status = 'PENDING', attempts = 0, last_error = NULL, run_at = NOW(), updated_at = NOW()
-             WHERE id = $1 AND status = 'FAILED'`,
+            `UPDATE jobs SET status = 'PENDING', attempts = 0, last_error = NULL, available_at = NOW(), failed_at = NULL
+             WHERE id = $1 AND status IN ('FAILED', 'DEAD_LETTER')`,
             [request.params.id]
           )
         : await db.query(
-            `UPDATE outbox_events SET status = 'PENDING', retry_count = 0, last_error = NULL, processed_at = NULL
+            `UPDATE outbox_events SET status = 'PENDING', attempts = 0, last_error = NULL, processed_at = NULL
              WHERE id = $1 AND status = 'FAILED'`,
             [request.params.id]
           );

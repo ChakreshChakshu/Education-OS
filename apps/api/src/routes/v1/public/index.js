@@ -1,3 +1,4 @@
+const { createHash, randomBytes } = require('node:crypto');
 const { tenantSettingsSchema } = require('../tenantSettings');
 const { authenticateJWT } = require('../../../middleware/auth');
 const { getUserId, isUuid } = require('../../../middleware/tenantScope');
@@ -15,6 +16,10 @@ const passwordResetRequestAcknowledgment = {
   success: true,
   message: 'If an account exists with that email, you will receive a password reset link.'
 };
+
+function hashResetToken(token) {
+  return createHash('sha256').update(token).digest('hex');
+}
 
 function verifyStudentActivation(tokenService, token) {
   const decoded = tokenService.verifyToken(token);
@@ -211,6 +216,17 @@ async function publicRoutes(fastify, options) {
   // Public Tenant Lookup by Slug
   fastify.get(
     '/tenants/:slug',
+    {
+      schema: {
+        params: {
+          type: 'object',
+          required: ['slug'],
+          properties: {
+            slug: { type: 'string', minLength: 1, maxLength: 100 }
+          }
+        }
+      }
+    },
     async (request, reply) => {
       try {
         const tenantRepository = container.resolve('TenantRepository');
@@ -465,10 +481,12 @@ async function publicRoutes(fastify, options) {
         const user = await container.resolve('UserRepository').findByEmail(email);
         if (user) {
           const recipient = user.email?.value || user.email;
-          const resetToken = container.resolve('TokenService').generateToken(
-            { userId: user.id, email: recipient, type: 'password_reset' },
-            { expiresIn: '1h' }
-          );
+          const resetToken = randomBytes(32).toString('hex');
+          await container.resolve('PasswordResetTokenRepository').create({
+            userId: user.id,
+            tokenHash: hashResetToken(resetToken),
+            expiresAt: new Date(Date.now() + 60 * 60 * 1000)
+          });
           await container.resolve('OutboxRepository').create({
             eventName: 'PasswordResetRequested',
             aggregateType: 'User',
@@ -491,15 +509,15 @@ async function publicRoutes(fastify, options) {
   async function verifyResetToken(request, reply) {
     reply.header('Cache-Control', 'no-store');
     const token = request.method === 'POST' ? request.body.token : request.query.token;
-    const decoded = container.resolve('TokenService').verifyToken(token);
-    if (!decoded || decoded.type !== 'password_reset') {
+    const record = await container.resolve('PasswordResetTokenRepository').findActiveByTokenHash(hashResetToken(token));
+    if (!record) {
       return reply.status(400).send({
         success: false,
         error: 'Password reset link is invalid or has expired. Please request a new one.'
       });
     }
 
-    const user = await container.resolve('UserRepository').findById(decoded.userId);
+    const user = await container.resolve('UserRepository').findById(record.userId);
     if (!user) {
       return reply.status(404).send({
         success: false,
@@ -509,8 +527,8 @@ async function publicRoutes(fastify, options) {
 
     return reply.send({
       success: true,
-      userId: decoded.userId,
-      email: decoded.email,
+      userId: record.userId,
+      email: user.email?.value || user.email,
       name: user.name
     });
   }
@@ -518,12 +536,19 @@ async function publicRoutes(fastify, options) {
   const resetTokenSchema = {
     type: 'object',
     required: ['token'],
+    additionalProperties: false,
     properties: {
-      token: { type: 'string', minLength: 1 }
+      token: { type: 'string', minLength: 1, maxLength: 512 }
     }
   };
-  fastify.post('/auth/verify-reset-token', { schema: { body: resetTokenSchema } }, verifyResetToken);
-  fastify.get('/auth/verify-reset-token', { schema: { querystring: resetTokenSchema } }, verifyResetToken);
+  fastify.post('/auth/verify-reset-token', {
+    config: { rateLimit: { max: 15, timeWindow: '1 minute' } },
+    schema: { body: resetTokenSchema }
+  }, verifyResetToken);
+  fastify.get('/auth/verify-reset-token', {
+    config: { rateLimit: { max: 15, timeWindow: '1 minute' } },
+    schema: { querystring: resetTokenSchema }
+  }, verifyResetToken);
 
   // Reset Password with Verified Token
   fastify.post(
@@ -534,18 +559,20 @@ async function publicRoutes(fastify, options) {
         body: {
           type: 'object',
           required: ['token', 'password'],
+          additionalProperties: false,
           properties: {
-            token: { type: 'string', minLength: 1 },
-            password: { type: 'string', minLength: 8 }
+            token: { type: 'string', minLength: 1, maxLength: 512 },
+            password: { type: 'string', minLength: 8, maxLength: 128 }
           }
         }
       }
     },
     async (request, reply) => {
       const { token, password } = request.body;
-      const tokenService = container.resolve('TokenService');
-      const decoded = tokenService.verifyToken(token);
-      if (!decoded || decoded.type !== 'password_reset') {
+      const tokenRepo = container.resolve('PasswordResetTokenRepository');
+      const tokenHash = hashResetToken(token);
+      const activeRecord = await tokenRepo.findActiveByTokenHash(tokenHash);
+      if (!activeRecord) {
         return reply.status(400).send({
           success: false,
           error: 'Password reset link is invalid or has expired. Please request a new one.'
@@ -555,11 +582,18 @@ async function publicRoutes(fastify, options) {
       const passwordHasher = container.resolve('PasswordHasher');
       const userRepo = container.resolve('UserRepository');
       const newHash = await passwordHasher.hash(password);
+      const consumed = await tokenRepo.consumeByTokenHash(tokenHash);
+      if (!consumed) {
+        return reply.status(400).send({
+          success: false,
+          error: 'Password reset link is invalid or has expired. Please request a new one.'
+        });
+      }
 
       if (typeof userRepo.updatePassword === 'function') {
-        await userRepo.updatePassword(decoded.userId, newHash);
+        await userRepo.updatePassword(consumed.userId, newHash);
       } else {
-        const user = await userRepo.findById(decoded.userId);
+        const user = await userRepo.findById(consumed.userId);
         if (user) {
           user.updatePassword(newHash);
           await userRepo.save(user);
@@ -570,10 +604,10 @@ async function publicRoutes(fastify, options) {
       try {
         const userSessionRepository = container.resolve('UserSessionRepository');
         if (userSessionRepository && typeof userSessionRepository.revokeAllForUser === 'function') {
-          await userSessionRepository.revokeAllForUser(decoded.userId);
+          await userSessionRepository.revokeAllForUser(consumed.userId);
         }
       } catch (sessionErr) {
-        request.log.warn(`[ResetPassword] Failed to revoke active sessions for user ${decoded.userId}: ${sessionErr.message}`);
+        request.log.warn(`[ResetPassword] Failed to revoke active sessions for user ${consumed.userId}: ${sessionErr.message}`);
       }
 
       return reply.status(200).send({
@@ -818,6 +852,11 @@ async function publicRoutes(fastify, options) {
   fastify.post('/storefront/:slug/enroll', {
     config: guestEnrollmentLimit,
     schema: {
+      params: {
+        type: 'object',
+        required: ['slug'],
+        properties: { slug: { type: 'string', minLength: 1, maxLength: 100 } }
+      },
       body: {
         ...guestEnrollmentBody,
         required: ['email', 'courseId'],
@@ -828,10 +867,25 @@ async function publicRoutes(fastify, options) {
 
   fastify.post('/courses/:courseId/enroll', {
     config: guestEnrollmentLimit,
-    schema: { body: guestEnrollmentBody }
+    schema: {
+      params: {
+        type: 'object',
+        required: ['courseId'],
+        properties: { courseId: { type: 'string', format: 'uuid' } }
+      },
+      body: guestEnrollmentBody
+    }
   }, enrollGuest);
 
   fastify.post('/courses/:courseId/self-enroll', {
+    config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
+    schema: {
+      params: {
+        type: 'object',
+        required: ['courseId'],
+        properties: { courseId: { type: 'string', format: 'uuid' } }
+      }
+    },
     onRequest: [async (request) => { request.container = container; }, authenticateJWT]
   }, async (request, reply) => {
     const courseId = request.params.courseId;
