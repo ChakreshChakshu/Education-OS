@@ -40,7 +40,9 @@ module.exports = {
       kill_timeout: 20000,
       env: {
         NODE_ENV: 'production',
-        EOS_VALIDATE_CONFIG: 'true'
+        EOS_VALIDATE_CONFIG: 'true',
+        WORKER_HEALTH_HOST: '127.0.0.1',
+        WORKER_HEALTH_PORT: 3102
       }
     }
   ]
