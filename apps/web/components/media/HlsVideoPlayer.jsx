@@ -41,6 +41,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
   const burstTimeoutRef = useRef(null);
   const resumeToastTimeoutRef = useRef(null);
   const initialSeekDoneRef = useRef(false);
+  const performInitialSeekRef = useRef(null);
 
   useImperativeHandle(ref, () => ({
     seekTo(time) {
@@ -117,6 +118,9 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
     }
     initialSeekDoneRef.current = true;
   }, [initialTime]);
+  useEffect(() => {
+    performInitialSeekRef.current = performInitialSeek;
+  }, [performInitialSeek]);
 
   useEffect(() => {
     return () => {
@@ -156,7 +160,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
         resumeAt = null;
         triedRefresh = false;
       } else {
-        performInitialSeek(video.duration);
+        performInitialSeekRef.current?.(video.duration);
       }
       if (autoPlay) video.play().catch(() => {});
     };
@@ -188,7 +192,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
 
       const hls = new Hls({
         enableWorker: true,
-        lowLatencyMode: true,
+        lowLatencyMode: false,
         backBufferLength: 90
       });
       hlsRef.current = hls;
@@ -217,7 +221,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
         }
 
         if (video.duration) {
-          performInitialSeek(video.duration);
+          performInitialSeekRef.current?.(video.duration);
         }
 
         if (autoPlay) {
@@ -296,7 +300,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
         hlsRef.current = null;
       }
     };
-  }, [src, fallbackUrl, autoPlay, performInitialSeek, retryNonce]);
+  }, [src, fallbackUrl, autoPlay, retryNonce]);
 
   // Video event listeners
   useEffect(() => {
