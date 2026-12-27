@@ -32,8 +32,7 @@ module.exports = {
     {
       name: 'eos-worker',
       cwd: './apps/worker',
-      script: 'nice',
-      args: '-n 10 node src/index.js',
+      script: 'src/index.js',
       instances: 1,
       exec_mode: 'fork',
       autorestart: true,
