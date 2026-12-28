@@ -1,5 +1,8 @@
 # EducationOS Public Website & Interactive Feature Pages — End-to-End Plan
 
+> **Updated:** 2026-12-26 (verified against `courseFeatures` @ `4e8ee83`)  
+> **Implementation Status:** All planned pages and shared interactive components are **built**. The only remaining functional gap is wiring `/contact` form submissions to a backend API/email endpoint (currently local client state only).
+>
 > **Design Read:** B2B2C SaaS marketing & student-discovery surfaces for institutes (buyers) and learners (end users), using an editorial academic-modern aesthetic built on Tailwind v4 semantic tokens (`apps/web/app/globals.css`), `Outfit` (`font-heading`), `Inter` (`font-sans`), `JetBrains Mono` (`font-mono`), `@phosphor-icons/react`, and `motion/react`.
 
 ---

@@ -1,19 +1,29 @@
 # EducationOS Admin Panel — Architecture & Implementation Plan
 
-> Grounded in the current EducationOS codebase (`apps/api`, `apps/web`, `apps/worker`, `packages/infrastructure/database`). Every route, permission, and table cited below exists in the repository; proposed additions are explicitly marked **[NEW]**.
+> **Updated:** 2026-12-26 (refreshed against `courseFeatures` @ `4e8ee83`)  
+> Grounded in the current EducationOS codebase (`apps/api`, `apps/web`, `apps/worker`, `packages/infrastructure/database`). Both Tier 1 (Institute Admin) and Tier 2 (Platform Super-Admin) are now **implemented**, with only minor follow-ups noted below.
 
 ---
 
-## 1. Current Baseline (What Exists Today)
+## 1. Current Baseline (What Exists Today — Verified on `4e8ee83`)
 
-| Surface | Path / Route | Current Capability | Gap |
+| Surface | Path / Route | Status | Capability |
 |---|---|---|---|
-| **Overview** | `apps/web/app/dashboard/page.js` | Role-aware overview (Admin/Instructor vs Student) | No real-time completion/quiz/assignment analytics |
-| **Courses & LMS** | `apps/web/app/dashboard/courses/page.js`, `[id]/page.js` | Create/publish courses, modules, Grading Workbench, Live Classes | No cross-course live schedule or media asset manager |
-| **Students & Batches** | `apps/web/app/dashboard/students/page.js` | Roster, create batches, enroll, assign batch, update status | No bulk CSV enroll, no student suspension UI |
-| **Settings & Team** | `apps/web/app/dashboard/settings/page.js` | Profile, Security, Branding, Team & Instructors (`ADMIN`/`INSTRUCTOR`), Preferences | No audit log or email/outbox delivery visibility |
-| **Workspaces** | `apps/web/app/dashboard/tenants/page.js` | Switch/create tenant workspaces | Tenant-scoped only; no platform-wide operator view |
-| **RBAC** | `packages/infrastructure/database/src/seed/rbac-defaults.js` | Roles: `ADMIN`, `INSTRUCTOR`, `STUDENT`. Permissions include `tenant.manage`, `user.suspend`, `media.upload`, `course.*`, `lesson.*` | `user.suspend` has no API/UI; no `SUPER_ADMIN` / `platform.manage` role |
+| **Overview** | `apps/web/app/dashboard/page.js` | ✅ Built | Role-aware overview (Admin/Instructor vs Student) |
+| **Analytics** | `apps/web/app/dashboard/analytics/page.js` + `GET /internal/academics/analytics` | ✅ Built | Active students, completion, quiz pass rate, pending grading, course breakdown |
+| **Live Schedule** | `apps/web/app/dashboard/live/page.js` + `GET /internal/academics/live-classes` | ✅ Built | Cross-course live class schedule with Google Meet + Calendar OAuth |
+| **Media Library** | `apps/web/app/dashboard/media/page.js` + `GET/POST/DELETE /internal/media` | ✅ Built | Tenant media listing, transcode retry, deletion |
+| **Courses & LMS** | `apps/web/app/dashboard/courses/page.js`, `[id]/page.js` | ✅ Built | Create/publish courses, modules, Grading Workbench, weighted gradebook, Live Classes |
+| **Students & Batches** | `apps/web/app/dashboard/students/page.js` + `PATCH /internal/team/:userId/status` | ✅ Built | Roster, batches, enrollment, status updates, tenant-scoped member suspension |
+| **Settings & Team** | `apps/web/app/dashboard/settings/page.js` + `GET /internal/tenants/current/activity` | ✅ Built | Profile, Security, Branding, Team & Instructors (`ADMIN`/`INSTRUCTOR`), Activity & Delivery feed |
+| **Workspaces** | `apps/web/app/dashboard/tenants/page.js` | ✅ Built | Switch/create tenant workspaces |
+| **Platform Super-Admin** | `apps/web/app/admin/{login,page,tenants,users,jobs}` + `/api/v1/admin/*` | ✅ Built | Operator login, overview/health, tenant directory & suspend toggle, user search & session revoke, job/outbox monitor & retry |
+| **RBAC & Migration** | `packages/infrastructure/database/src/seed/rbac-defaults.js`, `migrations/0006_platform_admin.sql` | ✅ Built | `ADMIN`, `INSTRUCTOR`, `STUDENT`, `user.suspend`, `users.is_platform_admin` |
+
+### Remaining Small Gaps vs. Original Plan
+- No dedicated `/admin/health` page (system/integration health summary is rendered inside `/admin/page.js` overview instead).
+- No bulk CSV student import yet.
+- Platform `RecordAuditLogUseCase` exists in `packages/domains/platform` with tests, but is not yet wired into `apps/api` routes.
 
 ---
 
@@ -146,9 +156,9 @@ Every phase ships with automated tests before moving to the next:
 
 ---
 
-## 6. Recommended Execution Order
+## 6. Execution Status (Updated 2026-12-26)
 
-1. **Step 1 (Phase 1A):** `GET /internal/academics/analytics` + `GET /internal/academics/live-classes` + `/dashboard/analytics` & `/dashboard/live`.
-2. **Step 2 (Phase 1B):** `GET/DELETE/POST /internal/media` + `PATCH /internal/team/:userId/status` + `/dashboard/media` + Activity tab.
-3. **Step 3 (Phase 2A):** Migration `0006_platform_admin.sql` + `requirePlatformAdmin` + `/api/v1/admin/*` routes + tests.
-4. **Step 4 (Phase 2B):** `/admin/*` UI pages + `proxy.js` guard + full `npm test && npm run build`.
+1. **Step 1 (Phase 1A):** ✅ **Done** — `GET /internal/academics/analytics`, `GET /internal/academics/live-classes`, `/dashboard/analytics`, `/dashboard/live`, sidebar links in `apps/web/app/dashboard/layout.js:155-158`.
+2. **Step 2 (Phase 1B):** ✅ **Done** — `GET/POST/DELETE /internal/media`, `PATCH /internal/team/:userId/status` (tenant-scoped via `0008_tenant_member_status.sql`), `GET /internal/tenants/current/activity`, `/dashboard/media`.
+3. **Step 3 (Phase 2A):** ✅ **Done** — `0006_platform_admin.sql`, `apps/api/src/routes/v1/admin/index.js` (`/login`, `/overview`, `/tenants`, `/tenants/:id/status`, `/users`, `/users/:id/revoke-sessions`, `/jobs`, `/jobs/:id/retry`), `apps/api/test/admin-panel.test.js`.
+4. **Step 4 (Phase 2B):** ✅ **Done** — `/admin/{login,page,tenants,users,jobs}` UI pages and `apps/web/proxy.js` auth redirect guard. *(Minor omission: no standalone `/admin/health` route; overview covers it.)*

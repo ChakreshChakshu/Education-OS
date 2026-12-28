@@ -1,5 +1,18 @@
 # EducationOS Pre-Release Security, Logic & Cross-Layer Audit Report
 
+> [!NOTE]
+> **Historical Snapshot (`2026-11-25`, commit `c42020c`):** This report preserves the original pre-fix audit baseline. Many headline P0/P1 findings have since been fixed through PRs #8–#16 (`prod-fix-1..6`) and subsequent merges up to `courseFeatures` @ `4e8ee83`. See [PRODUCTION_READINESS_AUDIT.md](./PRODUCTION_READINESS_AUDIT.md) for current deployment readiness.
+>
+> **Spot-verified fixed on `4e8ee83` (non-exhaustive — full 46-finding re-audit has not been re-run):**
+> - `BE-01`: `activationToken` / `temporaryPassword` removed from public and academics route responses.
+> - `BE-02`: `apps/api/src/routes/uploads.js` canonicalizes paths, rejects `..`/`\`/null bytes, checks `realpath`, and enforces `findMediaAsset` + `canReadMedia`.
+> - `BE-03`: `LIKE` wildcard `lesson_modules` overwrite removed from `apps/worker/src/processors/index.js`.
+> - `BE-06`: `DrizzleMediaAssetRepository`, `DrizzleBatchRepository`, `DrizzleQuizSubmissionRepository`, `DrizzleStudentProgressRepository`, and `DrizzleOrganizationRepository` now query via `this.db.query(...)` first.
+> - `BE-07`: `'hashed_'` prefix password comparison removed from `apps/api/src/`.
+> - `BE-10`: `@fastify/helmet` registered in `apps/api/src/index.js`, `bodyLimit` lowered to `1MB`, and `@fastify/rate-limit` / `rateLimiters.js` added.
+> - `UI-03` / `BE-18`: Server-side quiz start/attempt/scoring, versioned assignment submissions, and weighted gradebook routes exist in `apps/api/src/routes/v1/internal/learning.js` and `assignments.js`.
+> - `UI-05` / `UI-01` (partial): Dedicated error/loading boundaries and `proxy.js` route guards exist; `PRODUCTION_READINESS_AUDIT.md` tracks CSRF timing-safe comparison, single-use hashed password reset tokens, and tenant-scoped team suspension.
+
 - **Project**: EducationOS Monorepo (`/home/chakresh/EducationOS`)
 - **Audit Date**: `2026-11-25`
 - **Baseline Commit**: `c42020c` (branch: `main`)

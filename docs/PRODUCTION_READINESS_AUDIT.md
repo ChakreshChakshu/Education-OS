@@ -1,8 +1,8 @@
 # EducationOS Production-Readiness Audit
 
-**Updated:** 2026-12-26 (refreshed after `prod-fix-1..6` PRs #8–#16 + Docker/hygiene fixes)  
-**Baseline:** `main` @ `48ba698` + local fixes applied in this update  
-**Method:** Multi-agent static audit across `apps/api`, `apps/worker`, `apps/web`, `packages/*`, `docker/`, CI/CD, and tests, verified directly against current source.
+**Updated:** 2026-12-26 (refreshed against `courseFeatures` @ `4e8ee83`)  
+**Baseline:** `courseFeatures` @ `4e8ee83` (includes `main` @ `1e73f84` and `prod-fix-1..6` PRs #8–#16)  
+**Method:** Static audit across `apps/api`, `apps/worker`, `apps/web`, `packages/*`, `docker/`, CI/CD, and tests, verified directly against current source.
 
 ---
 
@@ -11,9 +11,10 @@
 All critical app-level P0 blockers from the 2026-12-25 audit have been fixed in `prod-fix-1..6` (API graceful shutdown, `/ready` DB/R2 probe, cross-tenant suspension scoping, single-use hashed password reset tokens, timing-safe CSRF, admin job SQL, fail-fast prod checks for Resend/R2, worker shared DB pool + timeouts + 15s drain, web error/loading boundaries + global security headers + removal of hardcoded test media, config validation, and `crypto.randomUUID()`).
 
 **Remaining before first public deploy:**
-1. Run a fresh `pnpm build` (clears stale `apps/web/.next` chunk that still held the old `test-streams.mux.dev` string).
-2. Add a GitHub Actions CI workflow (`.github/workflows/ci.yml`).
+1. Run a fresh `pnpm build` (clears stale `apps/web/.next` chunk from Nov 25 that still held the old `test-streams.mux.dev` string; source has 0 hits).
+2. Add a GitHub Actions CI workflow (`.github/workflows/ci.yml` — `.github/` does not exist yet).
 3. Verify Docker builds in a container runtime (updated Dockerfiles written, not yet executed with `docker build`).
+4. Clean up uncommitted `apps/api/package-lock.json` (and review the `@fastify/middie` bump in `apps/api/package.json`) so the repo stays pnpm-only (`pnpm-lock.yaml`).
 
 ---
 
@@ -26,13 +27,13 @@ All critical app-level P0 blockers from the 2026-12-25 audit have been fixed in 
 | **`apps/api` `internal/team` (Multi-Tenant)** | **READY** | Scoped to `role_assignments.status` for `request.tenantId` with last-admin guard (`team.js`). |
 | **`apps/api` `internal/learning`, `assignments`, `liveClasses`** | **READY** | Strong tenant scoping, enrollment guards, rubrics, advisory locks, AES-GCM OAuth tokens. |
 | **`apps/api` `admin` Job/Outbox SQL** | **READY** | Updated to handle `DEAD_LETTER` and `FAILED` (`admin/index.js:103,290,337`). |
-| **`apps/worker` Queue & `video.transcode`** | **PARTIAL** | Shared `DatabaseClient` pool, per-job timeouts, 15s drain, `@eos/infra-*` declared in `apps/worker/package.json`. `billing.recurring` and scheduler remain stubs. |
+| **`apps/worker` Queue, Billing & Health** | **READY** | Shared `DatabaseClient` pool, per-job timeouts, 15s drain, `@eos/infra-*` declared in `apps/worker/package.json`. Tenant SaaS Razorpay billing sync (`apps/worker/src/services/billing.js`, `razorpay.js`) and daily scheduler (`apps/worker/src/scheduler/index.js`) are implemented. Worker liveness/readiness/Prometheus server exists (`apps/worker/src/health/index.js`: `/health`, `/ready`, `/metrics`). *(Note: student course checkout is separate and still disabled.)* |
 | **`packages/infrastructure/mail` & `storage`** | **READY** | `ResendMailProvider` and `R2StorageProvider` fail fast in `NODE_ENV=production` when creds are missing (no silent prod mock). |
 | **`packages/config` & `packages/utils`** | **READY** | `loadConfig`/`validateConfig` strict prod checks (port `3001`, non-default DB URL & 32+ char `JWT_SECRET`, HTTPS `APP_URL`); `generateId()` uses `crypto.randomUUID()`. |
-| **`packages/infrastructure/database`** | **PARTIAL** | Transactional advisory-locked migrations; `seed.js` refuses `NODE_ENV=production`. Verify remaining schema items (`sizeBytes` bigint, partial unique indexes, pool timeouts) before high-scale traffic. |
+| **`packages/infrastructure/database`** | **READY (Monitor at Scale)** | Transactional advisory-locked migrations `0000`–`0010` (`0010_schema_hardening.sql` alters `media_assets.size_bytes` to `BIGINT`; `0001` deduplicates & adds unique index on `student_progress`; `0007` adds hashed `password_reset_tokens`; `0009` adds outbox retry/idempotency). `seed.js` refuses `NODE_ENV=production`. |
 | **`apps/web` Frontend** | **READY** | `error.js`, `global-error.js`, `not-found.js`, `loading.js`, `dashboard/error.js`, `admin/error.js` present; global CSP, HSTS, `X-Frame-Options`, `nosniff` in `next.config.mjs`; `output: 'standalone'` enabled; `test-streams.mux.dev` & `dummy.pdf` removed from source. Rebuild `.next/` before deploy. |
 | **Dockerfiles & `.dockerignore`** | **READY (Needs Build Test)** | Rewritten with pinned `node:20.19-alpine`, `corepack` + `pnpm@8.15.4`, `@eos/*` filters, `ffmpeg` in worker, Next.js standalone runner, non-root `USER node`, `NODE_ENV=production`, `HEALTHCHECK`, port `3001`. `.dockerignore` now uses `**/.env*` and ignores `scratch/`, `test-uploads/`, `uploads/`. |
-| **Monorepo Hygiene** | **READY** | `package-lock.json` and tracked `test-uploads/lesson-1.mp4` removed; `scratch/` and `test-uploads/` added to `.gitignore`. |
+| **Monorepo Hygiene** | **PARTIAL** | Root `package-lock.json` and tracked `test-uploads/lesson-1.mp4` removed; `scratch/` and `test-uploads/` in `.gitignore`. Uncommitted `apps/api/package-lock.json` still exists locally and should be removed. |
 | **CI/CD & Test Coverage** | **PARTIAL** | Still no `.github/workflows/ci.yml`. Hardening tests added in `prod-fix-1..6`, but formal CI gating is missing. |
 
 ---
@@ -73,9 +74,10 @@ All critical app-level P0 blockers from the 2026-12-25 audit have been fixed in 
 
 ## Remaining Follow-Ups (Post-v1 / Before Scale)
 
-1. Run `rm -rf apps/web/.next && pnpm --filter @eos/web build` before deploying to purge the stale `.next` bundle.
+1. Run `rm -rf apps/web/.next && pnpm --filter @eos/web build` before deploying to purge the stale Nov 25 `.next` bundle (`test-streams.mux.dev`).
 2. Test `docker build -f docker/{api,web,worker}.Dockerfile .` on a Docker host before shipping containers.
 3. Add `.github/workflows/ci.yml` (`pnpm install --frozen-lockfile`, lint, test, build).
-4. Decide whether to implement or hide `billing.recurring` and its scheduler stub.
-5. Add structured monitoring/Sentry DSN and worker liveness probe if running multi-replica workers.
-6. Set `EOS_VALIDATE_CONFIG=true` in production environments so `packages/config` fails fast at boot.
+4. Discard/remove uncommitted `apps/api/package-lock.json` (and either revert or sync the `@fastify/middie` bump in `pnpm-lock.yaml`).
+5. Wire an external error-tracking/OTel exporter (e.g., Sentry DSN) into `packages/infrastructure/monitoring/src/index.js` exception hooks (in-memory Prometheus metrics are already exposed at `/metrics` on the worker health server).
+6. Implement student course-checkout payment gateway separately if paid storefront courses are planned (`courseAvailability.js` currently returns `403 Paid checkout is currently unavailable.`).
+7. Set `EOS_VALIDATE_CONFIG=true` in production environments so `packages/config` fails fast at boot.
