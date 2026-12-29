@@ -252,10 +252,10 @@ export function CourseCreationWizard({ isOpen, onClose, onCourseCreated, activeT
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-      <Card className="w-full max-w-2xl bg-card border-border shadow-2xl rounded-2xl overflow-hidden my-6 animate-in fade-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-start sm:items-center justify-center p-2 sm:p-4 overflow-y-auto">
+      <Card className="w-full max-w-2xl bg-card border-border shadow-2xl rounded-2xl overflow-hidden my-4 sm:my-6 animate-in fade-in zoom-in-95 duration-200">
         {/* Wizard Header */}
-        <CardHeader className="border-b border-border p-6 bg-muted/20">
+        <CardHeader className="border-b border-border p-4 sm:p-6 bg-muted/20">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="h-10 w-10 rounded-xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0">
@@ -315,7 +315,7 @@ export function CourseCreationWizard({ isOpen, onClose, onCourseCreated, activeT
                       }`}>
                         {isPassed ? <Check size={12} weight="bold" /> : step.num}
                       </span>
-                      <span className="text-xs truncate">{step.label}</span>
+                      <span className={`text-xs truncate ${isActive ? "inline" : "hidden sm:inline"}`}>{step.label}</span>
                     </div>
                   </button>
                 );
@@ -325,12 +325,12 @@ export function CourseCreationWizard({ isOpen, onClose, onCourseCreated, activeT
         </CardHeader>
 
         {/* Wizard Step Body */}
-        <CardContent className="p-6 max-h-[68vh] overflow-y-auto space-y-5">
+        <CardContent className="p-4 sm:p-6 max-h-[68dvh] overflow-y-auto space-y-5">
           {/* STEP 1: IDENTITY */}
           {currentStep === 1 && (
             <div className="space-y-4 animate-in fade-in duration-150">
-              <div className="grid grid-cols-3 gap-3">
-                <div className="space-y-1.5 col-span-1">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1.5 sm:col-span-1">
                   <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
                     Course Code <span className="text-destructive">*</span>
                   </label>
@@ -342,7 +342,7 @@ export function CourseCreationWizard({ isOpen, onClose, onCourseCreated, activeT
                     onChange={(e) => setCode(e.target.value.toUpperCase())}
                   />
                 </div>
-                <div className="space-y-1.5 col-span-2">
+                <div className="space-y-1.5 sm:col-span-2">
                   <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
                     Course Title <span className="text-destructive">*</span>
                   </label>
@@ -375,7 +375,7 @@ export function CourseCreationWizard({ isOpen, onClose, onCourseCreated, activeT
               </div>
 
               {/* Level & Credits & Duration */}
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="space-y-1.5">
                   <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Academic Level</label>
                   <select

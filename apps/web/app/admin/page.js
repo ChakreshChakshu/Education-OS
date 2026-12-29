@@ -89,7 +89,7 @@ export default function PlatformOverviewPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <div>
           <h1 className="font-heading text-2xl sm:text-3xl font-extrabold tracking-tight">Platform Overview</h1>
           <p className="text-sm text-muted-foreground">Operator metrics, growth charts, and queue health across all EducationOS tenants.</p>
@@ -108,7 +108,7 @@ export default function PlatformOverviewPage() {
 
       {loading ? (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
             {[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-28 rounded-2xl" />)}
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -118,7 +118,7 @@ export default function PlatformOverviewPage() {
         </div>
       ) : data && (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
             <Card className="rounded-2xl">
               <CardContent className="p-5 space-y-1">
                 <div className="flex justify-between text-xs text-muted-foreground font-semibold">

@@ -129,7 +129,7 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
         {/* LEFT COLUMN: ACTIVE CONTENT PLAYER */}
         <div className="lg:col-span-2 space-y-4">
           <Card className="overflow-hidden border-border bg-card p-0 rounded-2xl">
-            <CardHeader className="border-b border-border p-5 bg-card flex flex-row items-center justify-between">
+            <CardHeader className="border-b border-border p-4 sm:p-5 bg-card flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <Badge

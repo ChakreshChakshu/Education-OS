@@ -43,7 +43,9 @@ import {
   ChartLineUp,
   VideoCamera,
   FilmStrip,
-  ShieldCheck
+  ShieldCheck,
+  List,
+  X
 } from "@phosphor-icons/react";
 
 export default function DashboardLayout({ children }) {
@@ -54,8 +56,27 @@ export default function DashboardLayout({ children }) {
   const { portalMode, canManageCourses, canManageTenant } = dashboardAccess;
   const routeAllowed = canAccessDashboardPath(pathname, dashboardAccess);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [isDark, setIsDark] = useState(true);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") setMobileNavOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [mobileNavOpen]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -83,7 +104,7 @@ export default function DashboardLayout({ children }) {
 
   if (loading || !user || user.isPlatformAdmin) {
     return (
-      <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6">
+      <div className="min-h-[100dvh] bg-background flex flex-col items-center justify-center p-6">
         <div className="flex flex-col items-center gap-3">
           <div className="h-8 w-8 rounded-full border-2 border-primary border-t-transparent animate-spin" />
           <p className="text-xs text-muted-foreground font-mono">Verifying authorization...</p>
@@ -95,7 +116,7 @@ export default function DashboardLayout({ children }) {
   // If user is visiting an institution subdomain where they are not enrolled:
   if (notEnrolledInSubdomain) {
     return (
-      <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col items-center justify-center p-6">
+      <div className="min-h-[100dvh] bg-zinc-950 text-zinc-100 flex flex-col items-center justify-center p-6">
         <div className="max-w-md w-full bg-zinc-900 border border-zinc-800 rounded-2xl p-8 text-center space-y-6 shadow-2xl">
           <div className="w-14 h-14 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center mx-auto">
             <LockSimple size={28} weight="bold" />
@@ -169,11 +190,20 @@ export default function DashboardLayout({ children }) {
 
   return (
     <div className="flex h-[100dvh] bg-background overflow-hidden font-sans text-foreground">
+      {/* Mobile backdrop */}
+      {mobileNavOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
+          onClick={() => setMobileNavOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
       {/* Sidebar */}
       <aside
-        className={`${
-          sidebarOpen ? "w-68" : "w-20"
-        } border-r border-border bg-card flex flex-col transition-all duration-300 z-30`}
+        className={`fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] border-r border-border bg-card flex flex-col transition-transform duration-200 lg:static lg:z-30 lg:translate-x-0 lg:transition-all lg:duration-300 ${
+          mobileNavOpen ? "translate-x-0" : "-translate-x-full"
+        } ${sidebarOpen ? "lg:w-68" : "lg:w-20"}`}
       >
         {/* Sidebar Header Branding - EducationOS Platform Anchor */}
         <div className={`p-3 border-b border-border flex items-center ${sidebarOpen ? "justify-between" : "justify-center"} gap-2`}>
@@ -198,8 +228,15 @@ export default function DashboardLayout({ children }) {
               </Link>
 
               <button
+                onClick={() => setMobileNavOpen(false)}
+                aria-label="Close navigation"
+                className="lg:hidden min-h-[40px] min-w-[40px] flex items-center justify-center text-muted-foreground hover:text-foreground rounded-lg transition-colors cursor-pointer hover:bg-accent shrink-0"
+              >
+                <X size={18} weight="bold" />
+              </button>
+              <button
                 onClick={() => setSidebarOpen(false)}
-                className="text-muted-foreground hover:text-foreground p-1.5 rounded-lg transition-colors cursor-pointer hover:bg-accent shrink-0"
+                className="hidden lg:flex text-muted-foreground hover:text-foreground p-1.5 rounded-lg transition-colors cursor-pointer hover:bg-accent shrink-0"
                 title="Collapse sidebar"
               >
                 <SidebarIcon size={18} />
@@ -356,11 +393,21 @@ export default function DashboardLayout({ children }) {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
         {/* Top Navbar */}
-        <header className="h-16 border-b border-border bg-card/80 backdrop-blur-md px-6 flex items-center justify-between shrink-0 z-20">
-          <div className="flex items-center gap-4 min-w-0">
-            <DashboardBreadcrumb tenant={activeTenant} pathname={pathname} />
+        <header className="h-16 border-b border-border bg-card/80 backdrop-blur-md px-3 sm:px-6 flex items-center justify-between gap-2 shrink-0 z-20">
+          <div className="flex items-center gap-2 sm:gap-4 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open navigation menu"
+              className="lg:hidden min-h-[44px] min-w-[44px] flex items-center justify-center text-foreground hover:bg-accent rounded-xl transition-colors cursor-pointer shrink-0"
+            >
+              <List size={22} weight="bold" />
+            </button>
+            <div className="min-w-0 truncate">
+              <DashboardBreadcrumb tenant={activeTenant} pathname={pathname} />
+            </div>
 
             {/* Global Command Palette Trigger Button */}
             <button
@@ -376,11 +423,11 @@ export default function DashboardLayout({ children }) {
             </button>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             {/* Mobile Command Palette Button */}
             <button
               onClick={() => setCommandPaletteOpen(true)}
-              className="md:hidden p-2 text-muted-foreground hover:text-foreground rounded-xl border border-border hover:bg-accent transition-colors cursor-pointer bg-card shadow-2xs"
+              className="md:hidden min-h-[40px] min-w-[40px] flex items-center justify-center p-2 text-muted-foreground hover:text-foreground rounded-xl border border-border hover:bg-accent transition-colors cursor-pointer bg-card shadow-2xs"
               title="Quick Search & Actions (⌘K)"
             >
               <MagnifyingGlass size={18} />
@@ -420,7 +467,7 @@ export default function DashboardLayout({ children }) {
               </Button>
             )}
 
-            <Badge variant="outline" className="text-[11px] gap-1.5 py-1 px-3 font-mono font-bold border-border">
+            <Badge variant="outline" className="hidden xl:inline-flex text-[11px] gap-1.5 py-1 px-3 font-mono font-bold border-border">
               <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
               <span>Neon Cloud Live</span>
             </Badge>
@@ -429,19 +476,19 @@ export default function DashboardLayout({ children }) {
             <button
               onClick={toggleTheme}
               title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
-              className="p-2 text-muted-foreground hover:text-foreground rounded-xl border border-border hover:bg-accent transition-colors cursor-pointer flex items-center justify-center bg-card shadow-2xs"
+              className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 p-2 text-muted-foreground hover:text-foreground rounded-xl border border-border hover:bg-accent transition-colors cursor-pointer flex items-center justify-center bg-card shadow-2xs"
             >
               {isDark ? <Sun size={18} className="text-amber-400" /> : <Moon size={18} className="text-slate-700" />}
             </button>
 
-            <button className="p-2 text-muted-foreground hover:text-foreground rounded-xl border border-border hover:bg-accent transition-colors cursor-pointer bg-card shadow-2xs">
+            <button className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 p-2 text-muted-foreground hover:text-foreground rounded-xl border border-border hover:bg-accent transition-colors cursor-pointer flex items-center justify-center bg-card shadow-2xs">
               <Bell size={18} />
             </button>
           </div>
         </header>
 
         {/* Dynamic Page Component */}
-        <main className="flex-1 overflow-y-auto p-6 md:p-8 space-y-6 bg-background">
+        <main className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 md:p-8 space-y-6 bg-background">
           <React.Fragment key={activeTenant?.id ?? "no-workspace"}>{children}</React.Fragment>
         </main>
       </div>

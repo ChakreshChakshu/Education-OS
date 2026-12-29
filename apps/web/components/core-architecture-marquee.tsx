@@ -165,7 +165,7 @@ export default function CoreArchitectureMarquee() {
         axis={50}
         curve={75}
         fade={16}
-        className="h-[680px] sm:h-[720px] md:h-[760px] w-full border-y border-border/80 bg-background/50 shadow-inner"
+        className="min-h-[680px] sm:min-h-[720px] md:h-[760px] w-full border-y border-border/80 bg-background/50 shadow-inner"
       >
         {/* Top Header Content Overlay */}
         <div className="relative z-10 flex h-full flex-col justify-between p-6 sm:p-10 pointer-events-none">

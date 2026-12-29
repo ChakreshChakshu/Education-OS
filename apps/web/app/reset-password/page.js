@@ -217,16 +217,16 @@ function ResetPasswordContent() {
               )}
 
               {/* User Account Info Pill */}
-              <div className="p-3.5 rounded-xl bg-muted/40 border border-border/60 flex items-center justify-between">
-                <div>
+              <div className="p-3.5 rounded-xl bg-muted/40 border border-border/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="min-w-0">
                   <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">
                     Account
                   </span>
-                  <span className="text-xs font-semibold text-foreground">
+                  <span className="text-xs font-semibold text-foreground break-words">
                     {tokenData?.name || "EducationOS User"}
                   </span>
                 </div>
-                <Badge variant="secondary" className="text-[11px] font-mono">
+                <Badge variant="secondary" className="text-[11px] font-mono min-w-0 max-w-full truncate">
                   {tokenData?.email}
                 </Badge>
               </div>

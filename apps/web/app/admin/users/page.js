@@ -64,15 +64,15 @@ export default function PlatformUsersPage() {
             e.preventDefault();
             load(query);
           }}
-          className="flex gap-2"
+          className="flex w-full sm:w-auto gap-2"
         >
-          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name or email..." className="w-64 h-9" />
-          <Button type="submit" size="sm" className="cursor-pointer">Search</Button>
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name or email..." className="w-full sm:w-64 min-w-0 h-10 sm:h-9" />
+          <Button type="submit" size="sm" className="shrink-0 cursor-pointer">Search</Button>
         </form>
       </div>
 
       {error && (
-        <div className="p-3 rounded-xl border border-destructive/30 bg-destructive/10 text-destructive text-xs font-semibold flex items-center justify-between gap-3">
+        <div className="p-3 rounded-xl border border-destructive/30 bg-destructive/10 text-destructive text-xs font-semibold flex flex-wrap items-center justify-between gap-3">
           <span>{error}</span>
           <Button type="button" size="sm" variant="outline" onClick={() => load(query)} className="h-7 text-xs cursor-pointer">
             Retry
@@ -90,12 +90,12 @@ export default function PlatformUsersPage() {
             <div className="divide-y divide-border/70">
               {users.map((u) => (
                 <div key={u.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="font-bold text-sm flex items-center gap-1.5">
-                      <span>{u.name}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-bold text-sm flex flex-wrap items-center gap-1.5">
+                      <span className="break-words">{u.name}</span>
                       {u.isPlatformAdmin && <Badge className="text-[10px]">PLATFORM ADMIN</Badge>}
                     </div>
-                    <p className="text-xs font-mono text-muted-foreground">{u.email} · {u.tenantCount} workspace(s)</p>
+                    <p className="text-xs font-mono text-muted-foreground break-all">{u.email} · {u.tenantCount} workspace(s)</p>
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge variant={u.status === "ACTIVE" ? "default" : "secondary"}>{u.status}</Badge>

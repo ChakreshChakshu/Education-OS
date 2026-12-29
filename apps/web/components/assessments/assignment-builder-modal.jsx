@@ -156,8 +156,8 @@ function AssignmentBuilderForm({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      <Card className="w-full max-w-4xl max-h-[92vh] flex flex-col bg-card border-border shadow-2xl rounded-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-start sm:items-center justify-center p-2 sm:p-6 overflow-y-auto">
+      <Card className="w-full max-w-4xl max-h-[92dvh] flex flex-col bg-card border-border shadow-2xl rounded-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Top Header */}
         <CardHeader className="flex flex-row items-center justify-between border-b border-border p-5 bg-card shrink-0">
           <div className="space-y-1 min-w-0 pr-4">
@@ -185,11 +185,11 @@ function AssignmentBuilderForm({
         {(localError || error) && <p role="alert" className="px-6 pt-4 text-sm text-destructive">{localError || error}</p>}
 
         {/* Tab Switcher */}
-        <div className="flex border-b border-border bg-muted/20 px-5 text-sm font-bold gap-6 shrink-0">
+        <div className="flex overflow-x-auto whitespace-nowrap border-b border-border bg-muted/20 px-4 sm:px-5 text-sm font-bold gap-4 sm:gap-6 shrink-0">
           <button
             type="button"
             onClick={() => setActiveTab("briefing")}
-            className={`py-3 border-b-2 transition-colors cursor-pointer flex items-center gap-2 ${
+            className={`py-3 shrink-0 border-b-2 transition-colors cursor-pointer flex items-center gap-2 ${
               activeTab === "briefing"
                 ? "border-primary text-primary"
                 : "border-transparent text-muted-foreground hover:text-foreground"
@@ -201,7 +201,7 @@ function AssignmentBuilderForm({
           <button
             type="button"
             onClick={() => setActiveTab("rubric")}
-            className={`py-3 border-b-2 transition-colors cursor-pointer flex items-center gap-2 ${
+            className={`py-3 shrink-0 border-b-2 transition-colors cursor-pointer flex items-center gap-2 ${
               activeTab === "rubric"
                 ? "border-primary text-primary"
                 : "border-transparent text-muted-foreground hover:text-foreground"
@@ -213,7 +213,7 @@ function AssignmentBuilderForm({
           <button
             type="button"
             onClick={() => setActiveTab("settings")}
-            className={`py-3 border-b-2 transition-colors cursor-pointer flex items-center gap-2 ${
+            className={`py-3 shrink-0 border-b-2 transition-colors cursor-pointer flex items-center gap-2 ${
               activeTab === "settings"
                 ? "border-primary text-primary"
                 : "border-transparent text-muted-foreground hover:text-foreground"

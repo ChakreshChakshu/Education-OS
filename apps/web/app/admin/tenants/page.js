@@ -57,9 +57,9 @@ export default function PlatformTenantsPage() {
             <div className="divide-y divide-border/70">
               {tenants.map((t) => (
                 <div key={t.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="font-bold text-sm">{t.name}</p>
-                    <p className="text-xs font-mono text-muted-foreground">/{t.slug} · {t.courseCount} courses · {t.studentCount} students · {t.staffCount} staff</p>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-bold text-sm break-words">{t.name}</p>
+                    <p className="text-xs font-mono text-muted-foreground break-all">/{t.slug} · {t.courseCount} courses · {t.studentCount} students · {t.staffCount} staff</p>
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge variant={t.status === "ACTIVE" ? "default" : "destructive"}>{t.status}</Badge>

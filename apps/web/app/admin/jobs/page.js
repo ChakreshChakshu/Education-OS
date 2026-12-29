@@ -69,9 +69,9 @@ export default function PlatformJobsPage() {
           <div className="divide-y divide-border/70">
             {items.map((item) => (
               <div key={item.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0 space-y-1">
-                  <p className="font-bold text-xs font-mono">{item.name}</p>
-                  {item.lastError && <p className="text-xs text-destructive truncate max-w-xl">{item.lastError}</p>}
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="font-bold text-xs font-mono break-all">{item.name}</p>
+                  {item.lastError && <p className="text-xs text-destructive break-words w-full max-w-full sm:max-w-xl">{item.lastError}</p>}
                 </div>
                 <div className="flex items-center gap-2">
                   <Badge variant={item.status === "FAILED" ? "destructive" : item.status === "COMPLETED" ? "default" : "secondary"}>
@@ -94,7 +94,7 @@ export default function PlatformJobsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight">Outbox & Worker Queues</h1>
           <p className="text-sm text-muted-foreground">Monitor and retry failed background jobs and outbox events.</p>
@@ -106,7 +106,7 @@ export default function PlatformJobsPage() {
       </div>
 
       {error && (
-        <div className="p-3 rounded-xl border border-destructive/30 bg-destructive/10 text-destructive text-xs font-semibold flex items-center justify-between gap-3">
+        <div className="p-3 rounded-xl border border-destructive/30 bg-destructive/10 text-destructive text-xs font-semibold flex flex-wrap items-center justify-between gap-3">
           <span>{error}</span>
           <Button type="button" size="sm" variant="outline" onClick={load} className="h-7 text-xs cursor-pointer">
             Retry
