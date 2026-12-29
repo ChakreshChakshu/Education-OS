@@ -212,7 +212,7 @@ export default function RegisterOnboardingPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col justify-between selection:bg-primary/20">
+    <div className="min-h-[100dvh] bg-background text-foreground flex flex-col justify-between selection:bg-primary/20">
       {/* Multi-Step Provisioning Loader */}
       <AuthMultiStepLoader loading={loading} mode="register" />
 
@@ -480,17 +480,17 @@ export default function RegisterOnboardingPage() {
                       <span className="text-[11px] font-mono font-bold text-destructive">Unavailable</span>
                     )}
                   </div>
-                  <div className="flex items-center h-10 rounded-xl border border-input bg-card px-3 shadow-2xs focus-within:ring-2 focus-within:ring-primary">
-                    <span className="text-xs font-mono text-muted-foreground">https://</span>
+                  <div className="flex items-center h-10 overflow-hidden rounded-xl border border-input bg-card px-2.5 sm:px-3 shadow-2xs focus-within:ring-2 focus-within:ring-primary">
+                    <span className="hidden sm:inline text-xs font-mono text-muted-foreground shrink-0">https://</span>
                     <input
                       type="text"
                       required
                       placeholder="apex"
                       value={slug}
                       onChange={(e) => handleSlugChange(e.target.value)}
-                      className="flex-1 bg-transparent px-1 font-mono text-xs sm:text-sm font-bold text-foreground outline-none"
+                      className="flex-1 min-w-0 bg-transparent px-1 font-mono text-base md:text-sm font-bold text-foreground outline-none"
                     />
-                    <span className="text-xs font-mono text-muted-foreground">.education-os.edu</span>
+                    <span className="text-xs font-mono text-muted-foreground shrink-0">.education-os.edu</span>
                   </div>
                 </div>
               </div>

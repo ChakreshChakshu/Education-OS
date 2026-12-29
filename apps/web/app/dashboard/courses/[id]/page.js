@@ -426,10 +426,10 @@ export default function CourseDetailPage({ params: paramsPromise }) {
       </div>
 
       {/* Tabs */}
-      <div className="flex flex-wrap border-b border-border text-base font-bold gap-x-6">
+      <div className="flex overflow-x-auto whitespace-nowrap border-b border-border text-sm sm:text-base font-bold gap-4 sm:gap-6">
         <button
           onClick={() => setActiveTab("curriculum")}
-          className={`pb-3 transition-colors cursor-pointer border-b-2 ${
+          className={`pb-3 shrink-0 transition-colors cursor-pointer border-b-2 ${
             activeTab === "curriculum"
               ? "border-primary text-primary font-bold"
               : "border-transparent text-muted-foreground hover:text-foreground"
@@ -442,7 +442,7 @@ export default function CourseDetailPage({ params: paramsPromise }) {
             setActiveTab("grading");
             setGradingWorkbenchModuleId(null);
           }}
-          className={`pb-3 transition-colors cursor-pointer border-b-2 flex items-center gap-2 ${
+          className={`pb-3 shrink-0 transition-colors cursor-pointer border-b-2 flex items-center gap-2 ${
             activeTab === "grading"
               ? "border-primary text-primary font-bold"
               : "border-transparent text-muted-foreground hover:text-foreground"
@@ -453,7 +453,7 @@ export default function CourseDetailPage({ params: paramsPromise }) {
         </button>
         <button
           onClick={() => setActiveTab("live")}
-          className={`pb-3 border-b-2 ${activeTab === "live" ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+          className={`pb-3 shrink-0 border-b-2 ${activeTab === "live" ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}
         >
           Live Classes
         </button>

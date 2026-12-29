@@ -248,7 +248,7 @@ export function CommandPalette({ open, onOpenChange }) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="p-0 max-w-xl overflow-hidden border border-border/80 shadow-2xl bg-card rounded-2xl gap-0">
+      <DialogContent className="p-0 w-[calc(100%-1.5rem)] sm:w-full max-w-xl max-h-[85dvh] flex flex-col overflow-hidden border border-border/80 shadow-2xl bg-card rounded-2xl gap-0">
         <DialogTitle className="sr-only">Command Palette</DialogTitle>
 
         {/* Search Header */}
@@ -285,7 +285,7 @@ export function CommandPalette({ open, onOpenChange }) {
         </div>
 
         {/* Results List */}
-        <div className="max-h-80 overflow-y-auto p-2 space-y-1">
+        <div className="flex-1 min-h-0 max-h-[60dvh] sm:max-h-80 overflow-y-auto p-2 space-y-1">
           {filteredItems.length === 0 ? (
             <div className="p-8 text-center space-y-2">
               <div className="h-10 w-10 rounded-xl bg-muted/60 text-muted-foreground mx-auto flex items-center justify-center">

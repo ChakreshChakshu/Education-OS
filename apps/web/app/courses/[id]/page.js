@@ -114,7 +114,7 @@ export default function CourseDetailPage({ params }) {
 
   if (loadingCourse) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-screen bg-background text-foreground space-y-4">
+      <div className="flex flex-col items-center justify-center min-h-[100dvh] bg-background text-foreground space-y-4">
         <ArrowsClockwise size={32} className="animate-spin text-primary" />
         <span className="text-sm font-bold text-muted-foreground">
           Loading course specifications from Education-OS...
@@ -125,7 +125,7 @@ export default function CourseDetailPage({ params }) {
 
   if (!course) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-screen bg-background text-foreground p-6 text-center space-y-4">
+      <div className="flex flex-col items-center justify-center min-h-[100dvh] bg-background text-foreground p-6 text-center space-y-4">
         <WarningCircle size={40} className="text-destructive" />
         <h2 className="text-2xl font-black">Course Not Found</h2>
         <p className="text-sm text-muted-foreground max-w-md">
@@ -141,7 +141,7 @@ export default function CourseDetailPage({ params }) {
   const levelInfo = LEVEL_CONFIG[course.level] || LEVEL_CONFIG.ALL_LEVELS;
 
   return (
-    <div className="flex flex-col min-h-screen bg-background text-foreground font-sans selection:bg-primary/20">
+    <div className="flex flex-col min-h-[100dvh] bg-background text-foreground font-sans selection:bg-primary/20">
       {/* Sticky Primary Header */}
       <header className="sticky top-0 z-40 w-full border-b border-border bg-background/90 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">

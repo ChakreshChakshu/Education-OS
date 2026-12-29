@@ -93,7 +93,7 @@ export default function PublicNavbar() {
           aria-label={mobileOpen ? "Close menu" : "Open menu"}
           aria-expanded={mobileOpen}
           onClick={() => setMobileOpen((prev) => !prev)}
-          className="md:hidden h-10 w-10 rounded-lg border border-border bg-card flex items-center justify-center text-foreground hover:bg-muted transition-colors cursor-pointer"
+          className="md:hidden h-11 w-11 rounded-lg border border-border bg-card flex items-center justify-center text-foreground hover:bg-muted transition-colors cursor-pointer"
         >
           {mobileOpen ? <X size={20} weight="bold" /> : <List size={20} weight="bold" />}
         </button>

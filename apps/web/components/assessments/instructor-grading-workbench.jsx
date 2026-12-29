@@ -300,9 +300,9 @@ export function InstructorGradingWorkbench({
               </div>
 
               {/* SPLIT VIEW: PDF EMBEDDED READER + RUBRIC SCORING SLIDERS */}
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
-                {/* Embedded PDF Viewer (7 Cols on MD) */}
-                <div className="md:col-span-7 rounded-2xl overflow-hidden border border-border bg-black shadow-md flex flex-col h-[580px]">
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+                {/* Embedded PDF Viewer (7 Cols on XL) */}
+                <div className="xl:col-span-7 rounded-2xl overflow-hidden border border-border bg-black shadow-md flex flex-col h-[55dvh] md:h-[480px] xl:h-[580px]">
                   <div className="p-2.5 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between text-zinc-300 text-xs font-mono">
                     <span className="truncate max-w-[200px]">{activeSubmission.fileName}</span>
                     <span className="text-[10px] text-zinc-500">In-Browser Embedded Viewer</span>
@@ -318,7 +318,7 @@ export function InstructorGradingWorkbench({
                 </div>
 
                 {/* Rubric-Based Scoring & Feedback Commentary (5 Cols on MD) */}
-                <div className="md:col-span-5 space-y-4">
+                <div className="xl:col-span-5 space-y-4">
                   {/* Live Rubric Scorecard */}
                   <Card className="p-4 rounded-2xl border border-border bg-card space-y-4 shadow-xs">
                     <div className="flex items-center justify-between pb-2 border-b border-border">

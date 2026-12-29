@@ -107,7 +107,7 @@ export default function StorefrontClient({ tenant, initialCourses }) {
               />
             </div>
 
-            <div className="flex bg-zinc-900 border border-zinc-800 rounded-lg p-1 text-xs">
+            <div className="flex flex-wrap sm:flex-nowrap overflow-x-auto max-w-full bg-zinc-900 border border-zinc-800 rounded-lg p-1 text-xs gap-1">
               {["ALL", "BEGINNER", "INTERMEDIATE", "ADVANCED"].map((level) => (
                 <button
                   key={level}

@@ -440,14 +440,19 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
 
   const toggleFullscreen = () => {
     const container = containerRef.current;
+    const video = videoRef.current;
     if (!container) return;
 
     if (!document.fullscreenElement) {
-      container.requestFullscreen().catch(() => {});
-      setIsFullscreen(true);
-    } else {
-      document.exitFullscreen().catch(() => {});
-      setIsFullscreen(false);
+      if (typeof container.requestFullscreen === "function") {
+        container.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {
+          video?.webkitEnterFullscreen?.();
+        });
+      } else {
+        video?.webkitEnterFullscreen?.();
+      }
+    } else if (typeof document.exitFullscreen === "function") {
+      document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => {});
     }
   };
 
@@ -614,16 +619,17 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
 
       {/* Floating Minimalist Control Dock */}
       <div
-        className={`absolute bottom-0 left-0 right-0 p-4 transition-all duration-300 z-30 ${
+        className={`absolute bottom-0 left-0 right-0 p-2 sm:p-4 transition-all duration-300 z-30 ${
           showControls ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4 pointer-events-none"
         }`}
       >
-        <div className="bg-[#0A0E14]/85 backdrop-blur-xl border border-white/10 rounded-xl p-3 shadow-2xl space-y-2">
+        <div className="bg-[#0A0E14]/85 backdrop-blur-xl border border-white/10 rounded-xl p-2 sm:p-3 shadow-2xl space-y-1.5 sm:space-y-2">
           {/* Interactive Seek Bar */}
           <div
             onClick={handleSeek}
-            className="group/seek relative w-full h-2 bg-white/15 hover:h-3 rounded-full cursor-pointer transition-all flex items-center"
+            className="group/seek relative w-full py-2.5 -my-2.5 cursor-pointer flex items-center"
           >
+            <div className="relative w-full h-2 bg-white/15 group-hover/seek:h-3 rounded-full transition-all flex items-center">
             {/* Progress Fill */}
             <div
               style={{ width: `${progressPercent}%` }}
@@ -646,15 +652,16 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
                   />
                 );
               })}
+            </div>
           </div>
 
           {/* Controls Bottom Row */}
-          <div className="flex items-center justify-between pt-1 text-white/90 text-sm">
+          <div className="flex items-center justify-between gap-1 pt-1 text-white/90 text-sm">
             {/* Left Controls: Play, Skip, Time, Volume */}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1 sm:gap-3 min-w-0">
               <button
                 onClick={togglePlay}
-                className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors"
+                className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-8 sm:w-8 rounded-lg flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors shrink-0"
                 title={isPlaying ? "Pause (Space)" : "Play (Space)"}
               >
                 {isPlaying ? <Pause size={18} weight="fill" /> : <Play size={18} weight="fill" className="ml-0.5" />}
@@ -662,7 +669,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
 
               <button
                 onClick={() => seekRelative(-5)}
-                className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors"
+                className="hidden sm:flex h-8 w-8 rounded-lg items-center justify-center hover:bg-white/10 hover:text-white transition-colors shrink-0"
                 title="Rewind 5s (←)"
               >
                 <ArrowCounterClockwise size={17} weight="bold" />
@@ -670,17 +677,17 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
 
               <button
                 onClick={() => seekRelative(5)}
-                className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors"
+                className="hidden sm:flex h-8 w-8 rounded-lg items-center justify-center hover:bg-white/10 hover:text-white transition-colors shrink-0"
                 title="Forward 5s (→)"
               >
                 <ArrowClockwise size={17} weight="bold" />
               </button>
 
               {/* Volume & Mute */}
-              <div className="flex items-center gap-1.5 group/vol">
+              <div className="flex items-center gap-1.5 group/vol shrink-0">
                 <button
                   onClick={toggleMute}
-                  className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors"
+                  className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-8 sm:w-8 rounded-lg flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors"
                   title="Mute (m)"
                 >
                   {isMuted || volume === 0 ? (
@@ -696,18 +703,18 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
                   step="0.05"
                   value={isMuted ? 0 : volume}
                   onChange={handleVolumeChange}
-                  className="w-16 h-1 bg-white/20 accent-[#FF7328] rounded-lg cursor-pointer transition-all"
+                  className="hidden sm:block w-16 h-1 bg-white/20 accent-[#FF7328] rounded-lg cursor-pointer transition-all"
                 />
               </div>
 
               {/* Time display */}
-              <div className="text-xs font-mono font-medium text-white/75 ml-1">
+              <div className="text-[11px] sm:text-xs font-mono font-medium text-white/75 ml-0.5 sm:ml-1 whitespace-nowrap truncate">
                 <span className="text-white font-bold">{formatTime(currentTime)}</span> / {formatTime(duration)}
               </div>
             </div>
 
             {/* Right Controls: Quality, Speed, Fullscreen */}
-            <div className="flex items-center gap-2 relative">
+            <div className="flex items-center gap-1 sm:gap-2 relative shrink-0">
               {/* Speed quick button */}
               <button
                 onClick={() => {
@@ -715,7 +722,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
                   const nextRate = rates[(rates.indexOf(playbackRate) + 1) % rates.length];
                   handleSpeedChange(nextRate);
                 }}
-                className="text-xs font-mono font-bold px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/10 transition-colors"
+                className="hidden sm:inline-flex text-xs font-mono font-bold px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/10 transition-colors"
                 title="Playback Speed"
               >
                 {playbackRate}x
@@ -725,7 +732,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
               <div className="relative">
                 <button
                   onClick={() => setShowSettingsMenu(!showSettingsMenu)}
-                  className={`h-8 w-8 rounded-lg flex items-center justify-center hover:bg-white/10 transition-colors ${
+                  className={`min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-8 sm:w-8 rounded-lg flex items-center justify-center hover:bg-white/10 transition-colors ${
                     showSettingsMenu ? "text-[#FF7328] bg-white/10" : "text-white/80"
                   }`}
                   title="Settings"
@@ -735,7 +742,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
 
                 {/* Settings Popup Menu */}
                 {showSettingsMenu && (
-                  <div className="absolute right-0 bottom-10 w-48 bg-[#0A0E14]/95 backdrop-blur-xl border border-white/15 rounded-xl shadow-2xl p-1.5 text-xs z-50 animate-in fade-in zoom-in-95 duration-150">
+                  <div className="fixed inset-x-4 bottom-4 sm:inset-x-auto sm:absolute sm:right-0 sm:bottom-10 sm:w-48 max-h-[70dvh] sm:max-h-[260px] overflow-y-auto bg-[#0A0E14]/95 backdrop-blur-xl border border-white/15 rounded-xl shadow-2xl p-1.5 text-xs z-50 animate-in fade-in zoom-in-95 duration-150">
                     {settingsTab === "main" && (
                       <div className="space-y-0.5">
                         <button
@@ -812,7 +819,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
               {/* Fullscreen Toggle */}
               <button
                 onClick={toggleFullscreen}
-                className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors"
+                className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-8 sm:w-8 rounded-lg flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors"
                 title={isFullscreen ? "Exit Fullscreen (f)" : "Fullscreen (f)"}
               >
                 {isFullscreen ? <CornersIn size={18} weight="bold" /> : <CornersOut size={18} weight="bold" />}

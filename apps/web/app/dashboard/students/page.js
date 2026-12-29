@@ -605,7 +605,7 @@ function StudentsContent() {
           </select>
 
           {/* Status Segmented Pills */}
-          <div className="flex items-center bg-muted/50 p-0.5 rounded-xl border border-border/80">
+          <div className="flex items-center overflow-x-auto max-w-full bg-muted/50 p-0.5 rounded-xl border border-border/80">
             {[
               { key: "ALL", label: "All" },
               { key: "ACTIVE", label: "Active" },
@@ -644,8 +644,8 @@ function StudentsContent() {
       {/* Roster Table */}
       {loading ? (
         <Card className="overflow-hidden border border-border/80 bg-card p-0 rounded-2xl shadow-xs w-full">
-          <div className="w-full">
-            <table className="w-full text-left text-xs font-medium">
+          <div className="w-full overflow-x-auto">
+            <table className="w-full min-w-[520px] sm:min-w-full text-left text-xs font-medium">
               <thead className="bg-muted/40 border-b border-border uppercase font-bold text-muted-foreground text-[11px] tracking-wider">
                 <tr>
                   <th className="py-3 px-3 sm:px-4 sm:pl-6">Student</th>
@@ -734,8 +734,8 @@ function StudentsContent() {
         </Card>
       ) : (
         <Card className="overflow-hidden border border-border/80 bg-card p-0 rounded-2xl shadow-xs w-full">
-          <div className="w-full">
-            <table className="w-full text-left text-xs font-medium">
+          <div className="w-full overflow-x-auto">
+            <table className="w-full min-w-[520px] sm:min-w-full text-left text-xs font-medium">
               <thead className="bg-muted/40 border-b border-border uppercase font-bold text-muted-foreground text-[11px] tracking-wider">
                 <tr>
                   <th className="py-3 px-3 sm:px-4 sm:pl-6">Student</th>

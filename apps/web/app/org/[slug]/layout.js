@@ -34,16 +34,16 @@ export default async function StorefrontLayout({ children, params }) {
 
       {/* Main Navigation */}
       <header className="sticky top-0 z-50 backdrop-blur-md bg-background/85 border-b border-border">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <Link href={`/`} className="flex items-center gap-3 group">
-            <div className="w-10 h-10 rounded-xl bg-primary flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2">
+          <Link href={`/`} className="flex items-center gap-2.5 sm:gap-3 group min-w-0">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-primary flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform shrink-0">
               <GraduationCap size={22} weight="bold" className="text-primary-foreground" />
             </div>
-            <div>
-              <span className="font-heading font-bold text-base tracking-tight text-foreground block leading-tight">
+            <div className="min-w-0">
+              <span className="font-heading font-bold text-sm sm:text-base tracking-tight text-foreground block leading-tight truncate">
                 {tenant.name}
               </span>
-              <span className="text-[11px] font-medium text-emerald-600 tracking-wider uppercase block">
+              <span className="text-[11px] font-medium text-emerald-600 tracking-wider uppercase block truncate">
                 Official Academy
               </span>
             </div>
@@ -56,16 +56,16 @@ export default async function StorefrontLayout({ children, params }) {
             <Link href="#faq" className="hover:text-foreground transition-colors">FAQ</Link>
           </nav>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <Link
               href="/login"
-              className="text-xs font-semibold px-4 py-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+              className="hidden sm:inline-flex text-xs font-semibold px-4 py-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
             >
               Student Portal
             </Link>
             <Link
               href="#courses"
-              className="text-xs font-semibold px-4 py-2 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground active:scale-95 transition-all flex items-center gap-1.5"
+              className="text-xs font-semibold px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground active:scale-95 transition-all flex items-center gap-1.5 whitespace-nowrap"
             >
               Explore Courses
               <ArrowRight size={14} weight="bold" />
@@ -88,7 +88,7 @@ export default async function StorefrontLayout({ children, params }) {
             <span>· Verified EducationOS Storefront</span>
           </div>
 
-          <div className="flex items-center gap-6">
+          <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
             <span className="flex items-center gap-1.5 text-foreground">
               <ShieldCheck size={16} className="text-emerald-600" />
               256-bit Encrypted Checkout
