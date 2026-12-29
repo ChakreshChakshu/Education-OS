@@ -26,12 +26,18 @@ export const metadata = {
   description: "Enterprise multi-tenant educational architecture platform",
 };
 
+export const viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
+
 export default function RootLayout({ children }) {
   return (
     <html lang="en" className={`${inter.variable} ${outfit.variable} ${jetbrainsMono.variable} scroll-smooth antialiased`}>
       <body
         suppressHydrationWarning
-        className="min-h-screen flex flex-col bg-background text-foreground selection:bg-primary selection:text-primary-foreground font-sans text-base"
+        className="min-h-[100dvh] flex flex-col bg-background text-foreground selection:bg-primary selection:text-primary-foreground font-sans text-base"
       >
         <ThemeRouteSync />
         <AuthProvider>

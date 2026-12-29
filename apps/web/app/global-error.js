@@ -6,7 +6,7 @@ import Link from "next/link";
 export default function GlobalError({ error, reset }) {
   return (
     <html lang="en">
-      <body className="min-h-screen flex items-center justify-center bg-zinc-950 text-zinc-100 p-6 font-sans">
+      <body className="min-h-[100dvh] flex items-center justify-center bg-zinc-950 text-zinc-100 p-6 font-sans">
         <div className="max-w-md w-full rounded-2xl border border-zinc-800 bg-zinc-900 p-8 text-center space-y-5 shadow-2xl">
           <div className="space-y-2">
             <p className="text-xs font-mono uppercase tracking-wider text-red-400">Application Error</p>

@@ -187,7 +187,7 @@ function LoginContent() {
 
 export default function LoginPage() {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-4 sm:p-6 lg:p-12">
+    <div className="min-h-[100dvh] flex items-center justify-center bg-background p-4 sm:p-6 lg:p-12">
       <div className="max-w-6xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
         {/* LEFT COLUMN: SIGN IN FORM (6 cols) */}
         <div className="lg:col-span-6 w-full space-y-5">

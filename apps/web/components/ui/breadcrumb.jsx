@@ -45,7 +45,7 @@ const BreadcrumbPage = React.forwardRef(({ className, ...props }, ref) => (
     role="link"
     aria-disabled="true"
     aria-current="page"
-    className={cn("font-bold text-foreground tracking-tight", className)}
+    className={cn("font-bold text-foreground tracking-tight truncate max-w-[180px] sm:max-w-none", className)}
     {...props}
   />
 ));

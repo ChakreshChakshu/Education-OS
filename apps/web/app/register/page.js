@@ -212,7 +212,7 @@ export default function RegisterOnboardingPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col justify-between selection:bg-primary/20">
+    <div className="min-h-[100dvh] bg-background text-foreground flex flex-col justify-between selection:bg-primary/20">
       {/* Multi-Step Provisioning Loader */}
       <AuthMultiStepLoader loading={loading} mode="register" />
 
