@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, use } from "react";
+import React, { useState, useEffect, use, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useAuth } from "@/providers/auth-context";
 import { ApiClient } from "@/lib/api";
@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { MediaUploader } from "@/components/ui/media-uploader";
+import { AnnouncementsSection } from "@/components/announcements/announcements-section";
 import { 
   ArrowLeft, 
   Plus, 
@@ -22,7 +23,8 @@ import {
   Pencil,
   BookBookmark,
   Hourglass,
-  PlayCircle
+  PlayCircle,
+  Megaphone
 } from "@phosphor-icons/react";
 
 export default function CourseDetailPage({ params: paramsPromise }) {
@@ -33,7 +35,17 @@ export default function CourseDetailPage({ params: paramsPromise }) {
   const [course, setCourse] = useState(null);
   const [modules, setModules] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState("curriculum"); // "curriculum" | "details"
+  const urlTab = useSyncExternalStore(
+    () => () => {},
+    () => {
+      const t = new URLSearchParams(window.location.search).get("tab");
+      return t === "announcements" || t === "details" || t === "curriculum" ? t : "curriculum";
+    },
+    () => "curriculum"
+  );
+  const [selectedTab, setSelectedTab] = useState(null);
+  const activeTab = selectedTab || urlTab;
+  const setActiveTab = setSelectedTab;
 
   // Modal State
   const [modalType, setModalType] = useState(null); // null | "VIDEO" | "DOCUMENT" | "QUIZ"
@@ -289,7 +301,7 @@ export default function CourseDetailPage({ params: paramsPromise }) {
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-border text-base font-bold gap-6">
+      <div className="flex flex-wrap border-b border-border text-base font-bold gap-6">
         <button
           onClick={() => setActiveTab("curriculum")}
           className={`pb-3 transition-colors cursor-pointer border-b-2 ${
@@ -299,6 +311,17 @@ export default function CourseDetailPage({ params: paramsPromise }) {
           }`}
         >
           Curriculum Modules ({modules.length})
+        </button>
+        <button
+          onClick={() => setActiveTab("announcements")}
+          className={`pb-3 transition-colors cursor-pointer border-b-2 inline-flex items-center gap-2 ${
+            activeTab === "announcements"
+              ? "border-primary text-primary font-bold"
+              : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          <Megaphone size={17} weight="bold" />
+          Announcements
         </button>
         <button
           onClick={() => setActiveTab("details")}
@@ -408,7 +431,17 @@ export default function CourseDetailPage({ params: paramsPromise }) {
         </div>
       )}
 
-      {/* TAB 2: COURSE SETTINGS */}
+      {/* TAB 2: ANNOUNCEMENTS */}
+      {activeTab === "announcements" && (
+        <AnnouncementsSection
+          courseId={courseId}
+          courseTitle={course?.title}
+          courseCode={course?.code}
+          embedded
+        />
+      )}
+
+      {/* TAB 3: COURSE SETTINGS */}
       {activeTab === "details" && (
         <Card className="p-6">
           <CardHeader className="px-0 pt-0">

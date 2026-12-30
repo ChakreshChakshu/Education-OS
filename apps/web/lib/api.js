@@ -631,6 +631,165 @@ class ApiClient {
       return { success: false, error: err.message };
     }
   }
+
+  // ==========================================
+  // Announcements API
+  // ==========================================
+  static async getAnnouncements(params = {}) {
+    try {
+      const query = new URLSearchParams();
+      if (params.scope) query.append('scope', params.scope);
+      if (params.courseId) query.append('courseId', params.courseId);
+      if (params.batchId) query.append('batchId', params.batchId);
+      if (params.status) query.append('status', params.status);
+      if (params.limit) query.append('limit', String(params.limit));
+      if (params.cursor) query.append('cursor', params.cursor);
+
+      const qs = query.toString();
+      const url = `${API_BASE_URL}/internal/announcements${qs ? `?${qs}` : ''}`;
+      const res = await this._authorizedFetch(url, { method: 'GET' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, status: res.status, error: data.error || 'Failed to fetch announcements' };
+      }
+      return data;
+    } catch (err) {
+      return { success: false, status: 0, error: err.message };
+    }
+  }
+
+  static async createAnnouncement(payload) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/announcements`, {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, status: res.status, error: data.error || 'Failed to create announcement' };
+      }
+      return data;
+    } catch (err) {
+      return { success: false, status: 0, error: err.message };
+    }
+  }
+
+  static async updateAnnouncement(id, payload) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/announcements/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, status: res.status, error: data.error || 'Failed to update announcement' };
+      }
+      return data;
+    } catch (err) {
+      return { success: false, status: 0, error: err.message };
+    }
+  }
+
+  static async publishAnnouncement(id) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/announcements/${encodeURIComponent(id)}/publish`, {
+        method: 'POST',
+        body: JSON.stringify({})
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, status: res.status, error: data.error || 'Failed to publish announcement' };
+      }
+      return data;
+    } catch (err) {
+      return { success: false, status: 0, error: err.message };
+    }
+  }
+
+  static async deleteAnnouncement(id) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/announcements/${encodeURIComponent(id)}`, {
+        method: 'DELETE'
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, status: res.status, error: data.error || 'Failed to delete announcement' };
+      }
+      return data;
+    } catch (err) {
+      return { success: false, status: 0, error: err.message };
+    }
+  }
+
+  // ==========================================
+  // Notifications API
+  // ==========================================
+  static async getNotifications(params = {}) {
+    try {
+      const query = new URLSearchParams();
+      if (params.unreadOnly) query.append('unreadOnly', 'true');
+      if (params.limit) query.append('limit', String(params.limit));
+      if (params.cursor) query.append('cursor', params.cursor);
+
+      const qs = query.toString();
+      const url = `${API_BASE_URL}/internal/notifications${qs ? `?${qs}` : ''}`;
+      const res = await this._authorizedFetch(url, { method: 'GET' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, status: res.status, error: data.error || 'Failed to fetch notifications' };
+      }
+      return data;
+    } catch (err) {
+      return { success: false, status: 0, error: err.message };
+    }
+  }
+
+  static async getUnreadNotificationCount() {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/notifications/unread-count`, {
+        method: 'GET'
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, status: res.status, error: data.error || 'Failed to fetch unread count' };
+      }
+      return data;
+    } catch (err) {
+      return { success: false, status: 0, error: err.message };
+    }
+  }
+
+  static async markNotificationRead(id) {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/notifications/${encodeURIComponent(id)}/read`, {
+        method: 'PATCH',
+        body: JSON.stringify({})
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, status: res.status, error: data.error || 'Failed to mark notification as read' };
+      }
+      return data;
+    } catch (err) {
+      return { success: false, status: 0, error: err.message };
+    }
+  }
+
+  static async markAllNotificationsRead() {
+    try {
+      const res = await this._authorizedFetch(`${API_BASE_URL}/internal/notifications/read-all`, {
+        method: 'POST',
+        body: JSON.stringify({})
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, status: res.status, error: data.error || 'Failed to mark all notifications as read' };
+      }
+      return data;
+    } catch (err) {
+      return { success: false, status: 0, error: err.message };
+    }
+  }
 }
 
 export { ApiClient };

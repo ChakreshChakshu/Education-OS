@@ -8,6 +8,7 @@ import { ApiClient } from "@/lib/api";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { LatestAnnouncementsWidget } from "@/components/announcements/latest-announcements-widget";
 import { 
   Users, 
   UserPlus,
@@ -433,6 +434,9 @@ export default function DashboardOverviewPage() {
           </Card>
         )}
 
+        {/* Student Latest Announcements */}
+        <LatestAnnouncementsWidget />
+
         {/* Student KPI Stats Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 md:gap-5">
           <Card className="hover:border-primary/40 transition-colors shadow-xs">
@@ -768,6 +772,9 @@ export default function DashboardOverviewPage() {
           </div>
         </div>
       </div>
+
+      {/* Admin Latest Announcements */}
+      <LatestAnnouncementsWidget />
 
       {/* 4 Executive KPI Cards with Sparklines */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-5">

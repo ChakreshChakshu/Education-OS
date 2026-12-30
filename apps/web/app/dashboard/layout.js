@@ -23,7 +23,7 @@ import {
   Users,
   Buildings,
   SignOut,
-  Bell,
+  Megaphone,
   Sun,
   Moon,
   Sidebar as SidebarIcon,
@@ -32,6 +32,7 @@ import {
   Check,
   Gear
 } from "@phosphor-icons/react";
+import { NotificationBell } from "@/components/dashboard/notification-bell";
 
 export default function DashboardLayout({ children }) {
   const pathname = usePathname();
@@ -41,25 +42,55 @@ export default function DashboardLayout({ children }) {
   const [isDark, setIsDark] = useState(true);
   const [portalMode, setPortalMode] = useState("ADMIN");
 
+  const effectiveRole = String(
+    activeTenant?.role ||
+      (Array.isArray(activeTenant?.roles) ? activeTenant.roles[0] : "") ||
+      user?.role ||
+      "STUDENT"
+  ).toUpperCase();
+  const isStaffUser =
+    effectiveRole === "ADMIN" ||
+    effectiveRole === "OWNER" ||
+    effectiveRole === "SUPER_ADMIN" ||
+    effectiveRole === "INSTRUCTOR" ||
+    effectiveRole === "TEACHER" ||
+    effectiveRole === "FACULTY";
+  const staffViewLabel =
+    effectiveRole === "INSTRUCTOR" || effectiveRole === "TEACHER" || effectiveRole === "FACULTY"
+      ? "Instructor View"
+      : "Admin View";
+
   useEffect(() => {
     if (typeof window !== "undefined") {
       const isDarkMode = document.documentElement.classList.contains("dark");
       setIsDark(isDarkMode);
 
-      const isStudentRole = user?.role === "STUDENT" || activeTenant?.role === "STUDENT";
-      if (isStudentRole) {
+      if (!isStaffUser) {
         setPortalMode("STUDENT");
         localStorage.setItem("eos_portal_mode", "STUDENT");
       } else {
         const savedMode = localStorage.getItem("eos_portal_mode");
-        if (savedMode) {
+        if (savedMode === "STUDENT" || savedMode === "ADMIN") {
           setPortalMode(savedMode);
         } else {
           setPortalMode("ADMIN");
         }
       }
     }
-  }, [user, activeTenant]);
+  }, [isStaffUser]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onModeChange = (event) => {
+      if (event.detail === "STUDENT" || event.detail === "ADMIN") {
+        setPortalMode(event.detail);
+      } else {
+        setPortalMode(isStaffUser ? "ADMIN" : "STUDENT");
+      }
+    };
+    window.addEventListener("eos_portal_mode_change", onModeChange);
+    return () => window.removeEventListener("eos_portal_mode_change", onModeChange);
+  }, [isStaffUser]);
 
   useEffect(() => {
     if (!loading && !user) {
@@ -98,10 +129,12 @@ export default function DashboardLayout({ children }) {
   const navItems = portalMode === "STUDENT" ? [
     { name: "My Learning", href: "/dashboard", icon: GraduationCap },
     { name: "Course Catalog", href: "/dashboard/courses", icon: BookOpen },
+    { name: "Announcements", href: "/dashboard/announcements", icon: Megaphone },
     { name: "Settings & Profile", href: "/dashboard/settings", icon: Gear }
   ] : [
     { name: "Overview", href: "/dashboard", icon: SquaresFour },
     { name: "Course Manager", href: "/dashboard/courses", icon: BookOpen },
+    { name: "Announcements", href: "/dashboard/announcements", icon: Megaphone },
     { name: "Institutions & Branches", href: "/dashboard/tenants", icon: Buildings },
     { name: "Students & Cohorts", href: "/dashboard/students", icon: Users },
     { name: "Settings & Config", href: "/dashboard/settings", icon: Gear }
@@ -139,6 +172,7 @@ export default function DashboardLayout({ children }) {
 
     const labels = {
       courses: "Courses",
+      announcements: "Announcements",
       tenants: "Institutions & Branches",
       students: "Students & Cohorts",
       settings: "Settings & Config",
@@ -357,8 +391,8 @@ export default function DashboardLayout({ children }) {
           </div>
 
           <div className="flex items-center gap-3">
-            {/* Student Portal / Admin Mode Switcher - Only available to instructors & administrators */}
-            {!(user?.role === "STUDENT" || activeTenant?.role === "STUDENT") && (
+            {/* Student Portal / Staff Mode Switcher - Only available to instructors & administrators */}
+            {isStaffUser && (
               <Button
                 variant="outline"
                 size="sm"
@@ -373,7 +407,7 @@ export default function DashboardLayout({ children }) {
                 ) : (
                   <>
                     <SquaresFour size={16} weight="bold" className="text-primary" />
-                    <span className="hidden sm:inline">Admin View</span>
+                    <span className="hidden sm:inline">{staffViewLabel}</span>
                   </>
                 )}
               </Button>
@@ -393,9 +427,7 @@ export default function DashboardLayout({ children }) {
               {isDark ? <Sun size={18} className="text-amber-400" /> : <Moon size={18} className="text-slate-700" />}
             </button>
 
-            <button className="p-2 text-muted-foreground hover:text-foreground rounded-xl border border-border hover:bg-accent transition-colors cursor-pointer bg-card shadow-2xs">
-              <Bell size={18} />
-            </button>
+            <NotificationBell />
           </div>
         </header>
 

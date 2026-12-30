@@ -159,6 +159,10 @@ export function AuthProvider({ children }) {
     const realTenants = Array.isArray(res.tenants) ? res.tenants.map(toUiTenant) : [];
     applyTenants(realTenants, null);
 
+    // Clear any stale portal view mode left over from a previous session
+    localStorage.removeItem('eos_portal_mode');
+    window.dispatchEvent(new CustomEvent('eos_portal_mode_change', { detail: '' }));
+
     return { success: true };
   };
 
@@ -232,6 +236,8 @@ export function AuthProvider({ children }) {
     setTenants([]);
     localStorage.removeItem('eos_tenant');
     localStorage.removeItem('eos_tenant_id');
+    localStorage.removeItem('eos_portal_mode');
+    window.dispatchEvent(new CustomEvent('eos_portal_mode_change', { detail: '' }));
   };
 
   return (
