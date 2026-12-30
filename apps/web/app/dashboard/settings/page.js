@@ -9,6 +9,8 @@ import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Skeleton } from "@/components/ui/skeleton";
+import { TenantLogo } from "@/components/ui/tenant-logo";
 import {
   User,
   ShieldCheck,
@@ -27,7 +29,10 @@ import {
   Sun,
   Moon,
   Desktop,
-  ArrowSquareOut
+  ArrowSquareOut,
+  UsersThree,
+  UserPlus,
+  Trash
 } from "@phosphor-icons/react";
 
 const BRAND_PALETTES = [
@@ -42,29 +47,93 @@ const BRAND_PALETTES = [
 ];
 
 export default function SettingsPage() {
-  const { user, activeTenant, updateCurrentUser, updateActiveTenant } = useAuth();
+  const { user, activeTenant, updateCurrentUser, updateActiveTenant, dashboardAccess, loading: authLoading } = useAuth();
 
-  // Role detection: Students must never access campus branding or system diagnostics
-  const isStudentRole = user?.role === "STUDENT" || activeTenant?.role === "STUDENT";
-  const [portalMode, setPortalMode] = useState(isStudentRole ? "STUDENT" : "ADMIN");
+  const showTenantSettings = dashboardAccess.canManageTenant && dashboardAccess.portalMode === "ADMIN";
   const [activeTab, setActiveTab] = useState("profile");
+  const [dataLoading, setDataLoading] = useState(true);
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const mode = localStorage.getItem("eos_portal_mode");
-      if (mode && !isStudentRole) {
-        setPortalMode(mode);
-      }
-    }
-  }, [isStudentRole]);
-
-  const isStudent = isStudentRole || portalMode === "STUDENT";
-
-  useEffect(() => {
-    if (isStudent && (activeTab === "branding" || activeTab === "system")) {
+    if (!showTenantSettings && (activeTab === "branding" || activeTab === "system" || activeTab === "team")) {
       setActiveTab("profile");
     }
-  }, [isStudent, activeTab]);
+  }, [showTenantSettings, activeTab]);
+
+  // Team & Instructors State
+  const [teamMembers, setTeamMembers] = useState([]);
+  const [teamLoading, setTeamLoading] = useState(false);
+  const [teamForm, setTeamForm] = useState({ name: "", email: "", role: "INSTRUCTOR" });
+  const [invitingMember, setInvitingMember] = useState(false);
+  const [removingUserId, setRemovingUserId] = useState(null);
+  const [teamAlert, setTeamAlert] = useState(null);
+
+  useEffect(() => {
+    if (!showTenantSettings || !activeTenant?.id) {
+      setTeamMembers([]);
+      return;
+    }
+    let current = true;
+    setTeamLoading(true);
+    ApiClient.getTeamMembers({ tenantId: activeTenant.id }).then((res) => {
+      if (!current) return;
+      if (res?.success && Array.isArray(res.data)) {
+        setTeamMembers(res.data);
+      }
+      setTeamLoading(false);
+    });
+    return () => { current = false; };
+  }, [showTenantSettings, activeTenant?.id]);
+
+  const handleInviteMember = async (e) => {
+    e.preventDefault();
+    if (!showTenantSettings || !activeTenant?.id) return;
+    setTeamAlert(null);
+    if (!teamForm.email.trim()) {
+      setTeamAlert({ type: "error", message: "Please enter an email address." });
+      return;
+    }
+    setInvitingMember(true);
+    try {
+      const res = await ApiClient.inviteTeamMember({
+        tenantId: activeTenant.id,
+        name: teamForm.name.trim(),
+        email: teamForm.email.trim().toLowerCase(),
+        role: teamForm.role
+      });
+      if (res?.success) {
+        setTeamForm({ name: "", email: "", role: "INSTRUCTOR" });
+        setTeamAlert({
+          type: "success",
+          message: res.invitationQueued
+            ? `${res.data.email} added as ${res.data.role} and invitation email queued.`
+            : `${res.data.email} added as ${res.data.role}.`
+        });
+        const refreshed = await ApiClient.getTeamMembers({ tenantId: activeTenant.id });
+        if (refreshed?.success && Array.isArray(refreshed.data)) setTeamMembers(refreshed.data);
+      } else {
+        setTeamAlert({ type: "error", message: res?.error || "Could not add team member." });
+      }
+    } finally {
+      setInvitingMember(false);
+    }
+  };
+
+  const handleRemoveMember = async (memberUserId) => {
+    if (!showTenantSettings || !activeTenant?.id) return;
+    setTeamAlert(null);
+    setRemovingUserId(memberUserId);
+    try {
+      const res = await ApiClient.removeTeamMember(memberUserId, { tenantId: activeTenant.id });
+      if (res?.success) {
+        setTeamMembers((prev) => prev.filter((m) => m.userId !== memberUserId));
+        setTeamAlert({ type: "success", message: "Team member removed from this institute." });
+      } else {
+        setTeamAlert({ type: "error", message: res?.error || "Could not remove team member." });
+      }
+    } finally {
+      setRemovingUserId(null);
+    }
+  };
 
   // Profile Form State
   const [profileForm, setProfileForm] = useState({
@@ -105,6 +174,7 @@ export default function SettingsPage() {
 
   // Initialize form states from auth context & API
   useEffect(() => {
+    let isMounted = true;
     if (user) {
       setProfileForm((prev) => ({
         ...prev,
@@ -117,49 +187,58 @@ export default function SettingsPage() {
       }));
     }
 
-    // Fetch fresh user profile details
-    ApiClient.getUserProfile().then((res) => {
-      if (res?.success && res?.data) {
-        setProfileForm((prev) => ({
-          ...prev,
-          name: res.data.name || prev.name,
-          email: res.data.email || prev.email,
-          phone: res.data.phone || "",
-          timezone: res.data.timezone || prev.timezone,
-          language: res.data.language || "en",
-          avatar: res.data.avatar || ""
-        }));
-      }
+    Promise.allSettled([
+      ApiClient.getUserProfile().then((res) => {
+        if (!isMounted) return;
+        if (res?.success && res?.data) {
+          setProfileForm((prev) => ({
+            ...prev,
+            name: res.data.name || prev.name,
+            email: res.data.email || prev.email,
+            phone: res.data.phone || "",
+            timezone: res.data.timezone || prev.timezone,
+            language: res.data.language || "en",
+            avatar: res.data.avatar || ""
+          }));
+        }
+      }),
+      ...(showTenantSettings ? [
+        ApiClient.getTenantSettings({ tenantId: activeTenant.id }).then((res) => {
+          if (!isMounted) return;
+          if (res?.success && res?.data) {
+            const settings = res.data.settingsJson || {};
+            const branding = settings.branding || {};
+            const campus = settings.campus || {};
+            const color = branding.primaryColor || settings.primaryColor || "#5b12ed";
+            setBrandingForm({
+              name: res.data.name || activeTenant?.name || "Institution Workspace",
+              slug: res.data.slug || activeTenant?.slug || "academy",
+              branchName: campus.branchName || settings.branch || activeTenant?.branch || "Main Campus",
+              address: campus.address || "",
+              academicTerm: campus.academicTerm || "Spring 2026",
+              primaryColor: color,
+              tagline: branding.tagline || settings.tagline || "Empowering institutional academic excellence",
+              supportEmail: branding.supportEmail || settings.supportEmail || "support@institution.edu",
+              logoUrl: branding.logoUrl || settings.logoUrl || ""
+            });
+          } else if (activeTenant) {
+            setBrandingForm((prev) => ({
+              ...prev,
+              name: activeTenant.name || prev.name,
+              slug: activeTenant.slug || prev.slug,
+              branchName: activeTenant.branch || prev.branchName
+            }));
+          }
+        })
+      ] : [])
+    ]).finally(() => {
+      if (isMounted) setDataLoading(false);
     });
 
-    // Fetch tenant settings & campus parameters
-    ApiClient.getTenantSettings().then((res) => {
-      if (res?.success && res?.data) {
-        const settings = res.data.settingsJson || {};
-        const branding = settings.branding || {};
-        const campus = settings.campus || {};
-        const color = branding.primaryColor || settings.primaryColor || "#5b12ed";
-        setBrandingForm({
-          name: res.data.name || activeTenant?.name || "Institution Workspace",
-          slug: res.data.slug || activeTenant?.slug || "academy",
-          branchName: campus.branchName || settings.branch || activeTenant?.branch || "Main Campus",
-          address: campus.address || "",
-          academicTerm: campus.academicTerm || "Spring 2026",
-          primaryColor: color,
-          tagline: branding.tagline || settings.tagline || "Empowering institutional academic excellence",
-          supportEmail: branding.supportEmail || settings.supportEmail || "support@institution.edu",
-          logoUrl: branding.logoUrl || settings.logoUrl || ""
-        });
-      } else if (activeTenant) {
-        setBrandingForm((prev) => ({
-          ...prev,
-          name: activeTenant.name || prev.name,
-          slug: activeTenant.slug || prev.slug,
-          branchName: activeTenant.branch || prev.branchName
-        }));
-      }
-    });
-  }, [user, activeTenant]);
+    return () => {
+      isMounted = false;
+    };
+  }, [user, activeTenant, showTenantSettings]);
 
   const showNotification = (msg, isError = false) => {
     if (isError) {
@@ -252,9 +331,11 @@ export default function SettingsPage() {
   // 3. Handle Tenant Branding & Campus Settings Save
   const handleBrandingSubmit = async (e) => {
     e.preventDefault();
+    if (!showTenantSettings) return;
     setSavingBranding(true);
     try {
       const payload = {
+        tenantId: activeTenant.id,
         name: brandingForm.name.trim(),
         settingsJson: {
           primaryColor: brandingForm.primaryColor,
@@ -280,16 +361,13 @@ export default function SettingsPage() {
         throw new Error(res?.error || "Failed to update tenant branding");
       }
 
-      if (activeTenant) {
-        updateActiveTenant({
-          ...activeTenant,
-          name: brandingForm.name.trim(),
-          branch: brandingForm.branchName.trim(),
-          settings: payload.settingsJson
-        });
-      }
+      updateActiveTenant({
+        id: payload.tenantId,
+        name: res.data?.name || payload.name,
+        branch: payload.settingsJson.campus.branchName,
+        settings: res.data?.settingsJson || payload.settingsJson
+      });
 
-      applyTenantTheme(brandingForm.primaryColor);
       showNotification("Institutional branding & campus configuration published successfully");
     } catch (err) {
       showNotification(err.message, true);
@@ -298,21 +376,77 @@ export default function SettingsPage() {
     }
   };
 
+  if (dataLoading && !user) {
+    return (
+      <div className="max-w-5xl mx-auto space-y-6 animate-in fade-in duration-300">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border pb-6">
+          <div className="space-y-2">
+            <div className="flex items-center gap-3">
+              <Skeleton className="h-8 w-56 rounded-lg" />
+              <Skeleton className="h-5 w-24 rounded-full" />
+            </div>
+            <Skeleton className="h-4 w-96 rounded" />
+          </div>
+        </div>
+
+        <div className="w-full p-1.5 bg-muted/50 rounded-2xl border border-border grid grid-cols-2 md:grid-cols-4 gap-2">
+          {[1, 2, 3, 4].map((i) => (
+            <Skeleton key={i} className="h-10 rounded-xl" />
+          ))}
+        </div>
+
+        <Card className="border-border">
+          <CardHeader className="space-y-2">
+            <div className="flex items-center gap-2">
+              <Skeleton className="h-5 w-5 rounded-md" />
+              <Skeleton className="h-6 w-36 rounded-md" />
+            </div>
+            <Skeleton className="h-4 w-64 rounded" />
+          </CardHeader>
+          <CardContent className="space-y-6 pt-2">
+            <div className="flex items-center gap-5">
+              <Skeleton className="h-20 w-20 rounded-full" />
+              <div className="space-y-2">
+                <Skeleton className="h-8 w-32 rounded-xl" />
+                <Skeleton className="h-3 w-44 rounded" />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="space-y-2">
+                  <Skeleton className="h-4 w-24 rounded" />
+                  <Skeleton className="h-10 w-full rounded-xl" />
+                </div>
+              ))}
+            </div>
+          </CardContent>
+          <CardFooter className="flex justify-end gap-3 border-t border-border pt-4">
+            <Skeleton className="h-10 w-24 rounded-xl" />
+            <Skeleton className="h-10 w-32 rounded-xl" />
+          </CardFooter>
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-5xl mx-auto space-y-6">
       {/* Header section */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border pb-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-card p-6 md:p-8 rounded-2xl border border-border/80 shadow-xs">
         <div>
           <div className="flex items-center gap-2 mb-1.5">
-            <h1 className="text-2xl font-black tracking-tight text-foreground">
-              Settings & Configurations
-            </h1>
-            <Badge variant="outline" className="font-mono text-[11px] font-bold py-0.5">
+            <Badge variant="outline" className="text-[10px] font-mono font-bold border-primary/40 text-primary bg-primary/5 uppercase">
+              Configuration Suite
+            </Badge>
+            <Badge variant="secondary" className="text-[10px] font-semibold">
               Enterprise v2026.1
             </Badge>
           </div>
-          <p className="text-xs text-muted-foreground">
-            {isStudent
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-foreground">
+            Settings & Configurations
+          </h1>
+          <p className="text-xs sm:text-sm text-muted-foreground mt-1 font-medium">
+            {!showTenantSettings
               ? "Manage your personal credentials, contact details, and account security."
               : "Manage your personal credentials, communication preferences, and institutional workspace identity."}
           </p>
@@ -335,22 +469,26 @@ export default function SettingsPage() {
 
       {/* Main Tabs Container */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full space-y-6">
-        <TabsList className={`grid ${isStudent ? "grid-cols-2 max-w-lg mx-auto" : "grid-cols-2 md:grid-cols-4"} w-full h-auto p-1.5 bg-muted/50 rounded-2xl border border-border`}>
-          <TabsTrigger value="profile" className="flex items-center gap-2 py-2.5">
+        <TabsList className={`grid ${!showTenantSettings ? "grid-cols-2 max-w-lg mx-auto" : "grid-cols-2 md:grid-cols-5"} w-full h-auto p-1.5 bg-muted/50 rounded-2xl border border-border/80`}>
+          <TabsTrigger value="profile" className="flex items-center gap-2 py-2.5 rounded-xl font-bold text-xs cursor-pointer">
             <User size={16} weight="bold" />
             <span>Profile & Account</span>
           </TabsTrigger>
-          <TabsTrigger value="security" className="flex items-center gap-2 py-2.5">
+          <TabsTrigger value="security" className="flex items-center gap-2 py-2.5 rounded-xl font-bold text-xs cursor-pointer">
             <ShieldCheck size={16} weight="bold" />
             <span>Security & Auth</span>
           </TabsTrigger>
-          {!isStudent && (
+          {showTenantSettings && (
             <>
-              <TabsTrigger value="branding" className="flex items-center gap-2 py-2.5">
+              <TabsTrigger value="branding" className="flex items-center gap-2 py-2.5 rounded-xl font-bold text-xs cursor-pointer">
                 <Palette size={16} weight="bold" />
                 <span>Branding & Campus</span>
               </TabsTrigger>
-              <TabsTrigger value="system" className="flex items-center gap-2 py-2.5">
+              <TabsTrigger value="team" className="flex items-center gap-2 py-2.5 rounded-xl font-bold text-xs cursor-pointer">
+                <UsersThree size={16} weight="bold" />
+                <span>Team & Instructors</span>
+              </TabsTrigger>
+              <TabsTrigger value="system" className="flex items-center gap-2 py-2.5 rounded-xl font-bold text-xs cursor-pointer">
                 <Sliders size={16} weight="bold" />
                 <span>Preferences</span>
               </TabsTrigger>
@@ -361,7 +499,7 @@ export default function SettingsPage() {
         {/* TAB 1: Profile & Account */}
         <TabsContent value="profile">
           <form onSubmit={handleProfileSubmit}>
-            <Card className="border-border">
+            <Card className="border border-border/80 bg-card rounded-2xl shadow-xs overflow-hidden">
               <CardHeader>
                 <CardTitle className="text-base font-bold flex items-center gap-2">
                   <User size={18} className="text-primary" />
@@ -480,7 +618,7 @@ export default function SettingsPage() {
         {/* TAB 2: Security & Credentials */}
         <TabsContent value="security">
           <form onSubmit={handlePasswordSubmit}>
-            <Card className="border-border">
+            <Card className="border border-border/80 bg-card rounded-2xl shadow-xs overflow-hidden">
               <CardHeader>
                 <CardTitle className="text-base font-bold flex items-center gap-2">
                   <ShieldCheck size={18} className="text-primary" />
@@ -558,7 +696,7 @@ export default function SettingsPage() {
         </TabsContent>
 
         {/* Faculty/Admin Only Settings */}
-        {!isStudent && (
+        {showTenantSettings && (
           <>
             <TabsContent value="branding">
               <form onSubmit={handleBrandingSubmit}>
@@ -566,7 +704,7 @@ export default function SettingsPage() {
                   {/* Form inputs column (7 cols) */}
                   <div className="lg:col-span-7 space-y-6">
                     {/* Card 1: Campus Identity & Operations */}
-                    <Card className="border-border shadow-xs">
+                    <Card className="border border-border/80 bg-card rounded-2xl shadow-xs overflow-hidden">
                       <CardHeader className="pb-4">
                         <CardTitle className="text-base sm:text-lg font-bold flex items-center gap-2">
                           <Buildings size={20} className="text-primary" />
@@ -642,7 +780,7 @@ export default function SettingsPage() {
                     </Card>
 
                     {/* Card 2: Visual Branding & Assets */}
-                    <Card className="border-border shadow-xs">
+                    <Card className="border border-border/80 bg-card rounded-2xl shadow-xs overflow-hidden">
                       <CardHeader className="pb-4">
                         <CardTitle className="text-base sm:text-lg font-bold flex items-center gap-2">
                           <Palette size={20} className="text-primary" />
@@ -657,23 +795,14 @@ export default function SettingsPage() {
                         <div className="space-y-1.5">
                           <label className="text-xs sm:text-sm font-bold text-foreground">Campus Logo Image URL</label>
                           <div className="flex items-center gap-3">
-                            <div 
-                              className="h-11 w-11 rounded-xl flex items-center justify-center shrink-0 border border-border overflow-hidden shadow-xs"
-                              style={{ backgroundColor: `${brandingForm.primaryColor}15` }}
-                            >
-                              {brandingForm.logoUrl ? (
-                                <img
-                                  src={brandingForm.logoUrl}
-                                  alt="Campus Logo"
-                                  className="w-full h-full object-cover"
-                                  onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                                />
-                              ) : (
-                                <span className="font-extrabold text-base" style={{ color: brandingForm.primaryColor }}>
-                                  {brandingForm.name ? brandingForm.name.charAt(0).toUpperCase() : "E"}
-                                </span>
-                              )}
-                            </div>
+                            <TenantLogo 
+                              tenant={{ 
+                                name: brandingForm.name, 
+                                logoUrl: brandingForm.logoUrl, 
+                                primaryColor: brandingForm.primaryColor 
+                              }} 
+                              size="lg" 
+                            />
                             <Input
                               type="url"
                               placeholder="https://example.com/logo.png"
@@ -821,7 +950,7 @@ export default function SettingsPage() {
 
                   {/* Live Preview Column (5 cols) */}
                   <div className="lg:col-span-5 space-y-6">
-                    <div className="p-5 rounded-2xl bg-card border border-border shadow-xs space-y-5 sticky top-6">
+                    <div className="p-6 rounded-2xl bg-card border border-border/80 shadow-xs space-y-5 sticky top-6">
                       <div className="flex items-center justify-between pb-3 border-b border-border">
                         <div className="flex items-center gap-2">
                           <Sparkle size={18} className="text-primary" />
@@ -838,16 +967,14 @@ export default function SettingsPage() {
                           Navigation Header
                         </span>
                         <div className="flex items-center gap-3 p-2 rounded-lg bg-card border border-border">
-                          <div
-                            className="h-9 w-9 rounded-lg flex items-center justify-center text-white font-extrabold text-xs shadow-xs shrink-0 overflow-hidden"
-                            style={{ backgroundColor: brandingForm.primaryColor }}
-                          >
-                            {brandingForm.logoUrl ? (
-                              <img src={brandingForm.logoUrl} alt="Logo" className="w-full h-full object-cover" />
-                            ) : (
-                              <span>{brandingForm.name.charAt(0) || "E"}</span>
-                            )}
-                          </div>
+                          <TenantLogo 
+                            tenant={{ 
+                              name: brandingForm.name, 
+                              logoUrl: brandingForm.logoUrl, 
+                              primaryColor: brandingForm.primaryColor 
+                            }} 
+                            size="md" 
+                          />
                           <div className="min-w-0 flex-1">
                             <p className="text-xs sm:text-sm font-bold truncate text-foreground">
                               {brandingForm.name || "Institution Name"}
@@ -963,28 +1090,137 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              {/* Documentation links */}
-              <div className="p-4 rounded-xl border border-border bg-card flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-bold text-foreground">Architecture Reference Documentation</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    Read complete Clean Architecture, DDD bounded contexts, and API reference guides.
-                  </p>
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  asChild
-                  className="font-bold text-xs gap-1.5 cursor-pointer shrink-0"
-                >
-                  <a href="/docs" target="_blank" rel="noreferrer">
-                    <span>Architecture Docs</span>
-                    <ArrowSquareOut size={14} />
-                  </a>
-                </Button>
-              </div>
             </CardContent>
           </Card>
+        </TabsContent>
+
+        {/* TAB 5: Team & Instructors */}
+        <TabsContent value="team">
+          <div className="space-y-6">
+            <Card className="border border-border/80 bg-card rounded-2xl shadow-xs overflow-hidden">
+              <CardHeader>
+                <CardTitle className="text-base font-bold flex items-center gap-2">
+                  <UserPlus size={18} className="text-primary" />
+                  <span>Add Instructor or Admin</span>
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Invite an instructor or administrator by email. New accounts receive a 7-day activation link.
+                </CardDescription>
+              </CardHeader>
+              <form onSubmit={handleInviteMember}>
+                <CardContent className="space-y-4">
+                  {teamAlert && (
+                    <div className={`p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                      teamAlert.type === "error"
+                        ? "bg-destructive/10 border-destructive/20 text-destructive"
+                        : "bg-emerald-500/10 border-emerald-500/20 text-emerald-700 dark:text-emerald-400"
+                    }`}>
+                      {teamAlert.type === "error" ? <WarningCircle size={16} weight="bold" /> : <CheckCircle size={16} weight="bold" />}
+                      <span>{teamAlert.message}</span>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-foreground">Full Name</label>
+                      <Input
+                        placeholder="Dr. Ananya Rao"
+                        value={teamForm.name}
+                        onChange={(e) => setTeamForm((prev) => ({ ...prev, name: e.target.value }))}
+                        className="h-10 rounded-xl"
+                      />
+                    </div>
+                    <div className="space-y-1.5 md:col-span-2">
+                      <label className="text-xs font-bold text-foreground">Email Address *</label>
+                      <Input
+                        type="email"
+                        required
+                        placeholder="instructor@example.com"
+                        value={teamForm.email}
+                        onChange={(e) => setTeamForm((prev) => ({ ...prev, email: e.target.value }))}
+                        className="h-10 rounded-xl"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-foreground">Role</label>
+                      <select
+                        value={teamForm.role}
+                        onChange={(e) => setTeamForm((prev) => ({ ...prev, role: e.target.value }))}
+                        className="w-full h-10 px-3 rounded-xl border border-input bg-background text-sm font-medium"
+                      >
+                        <option value="INSTRUCTOR">Instructor</option>
+                        <option value="ADMIN">Admin</option>
+                      </select>
+                    </div>
+                  </div>
+                </CardContent>
+                <CardFooter className="border-t border-border/60 bg-muted/20 px-6 py-4 flex justify-end">
+                  <Button type="submit" disabled={invitingMember} className="rounded-xl font-bold text-xs gap-2 cursor-pointer">
+                    <UserPlus size={16} weight="bold" />
+                    <span>{invitingMember ? "Adding Member..." : "Add to Institute"}</span>
+                  </Button>
+                </CardFooter>
+              </form>
+            </Card>
+
+            <Card className="border border-border/80 bg-card rounded-2xl shadow-xs overflow-hidden">
+              <CardHeader>
+                <CardTitle className="text-base font-bold flex items-center gap-2">
+                  <UsersThree size={18} className="text-primary" />
+                  <span>Institute Staff ({teamMembers.length})</span>
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Instructors can create courses, host live classes, and grade student work.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                {teamLoading ? (
+                  <div className="space-y-3">
+                    <Skeleton className="h-14 w-full rounded-xl" />
+                    <Skeleton className="h-14 w-full rounded-xl" />
+                  </div>
+                ) : teamMembers.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-6 text-center">No staff members found for this institute.</p>
+                ) : (
+                  <div className="divide-y divide-border/70 border border-border/70 rounded-xl overflow-hidden">
+                    {teamMembers.map((member) => {
+                      const isSelf = member.userId === user?.id || member.userId === user?.userId;
+                      return (
+                        <div key={`${member.userId}-${member.role}`} className="flex flex-wrap items-center justify-between gap-3 p-4 bg-card hover:bg-muted/20 transition-colors">
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-foreground truncate">
+                              {member.name} {isSelf && <span className="text-xs font-normal text-muted-foreground">(You)</span>}
+                            </p>
+                            <p className="text-xs text-muted-foreground truncate">{member.email}</p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Badge variant={member.role === "ADMIN" ? "default" : "secondary"} className="text-[11px] font-bold">
+                              {member.role}
+                            </Badge>
+                            <Badge variant="outline" className="text-[11px] font-mono">
+                              {member.status === "ACTIVE" ? "ACTIVE" : "PENDING"}
+                            </Badge>
+                            {!isSelf && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                disabled={removingUserId === member.userId}
+                                onClick={() => handleRemoveMember(member.userId)}
+                                className="text-destructive hover:text-destructive hover:bg-destructive/10 rounded-lg cursor-pointer"
+                                title="Remove member"
+                              >
+                                <Trash size={15} weight="bold" />
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
         </TabsContent>
       </>
     )}

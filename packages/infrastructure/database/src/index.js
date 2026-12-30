@@ -1,3 +1,4 @@
+const { refreshEnrollmentProgress } = require('./repositories/DrizzleEnrollmentRepository');
 const { DatabaseClient } = require('./client');
 const schema = require('./schema');
 const { runMigrations } = require('./migrations');
@@ -13,11 +14,14 @@ const {
   DrizzleQuizSubmissionRepository,
   DrizzleMediaAssetRepository,
   DrizzleUserSessionRepository,
+  DrizzlePasswordResetTokenRepository,
   DrizzleRoleAssignmentRepository,
   DrizzleOutboxRepository,
   DrizzleLessonNoteRepository,
   DrizzleLessonBookmarkRepository,
-  DrizzleEnrollmentRepository
+  DrizzleEnrollmentRepository,
+  DrizzleGradeItemRepository,
+  DrizzleScoreResultRepository
 } = require('./repositories');
 const { seedDatabase, seedRbacDefaults } = require('./seed');
 const { executeTransaction } = require('./transactions');
@@ -37,6 +41,7 @@ class DatabaseProvider {
 }
 
 module.exports = {
+  refreshEnrollmentProgress,
   DatabaseProvider,
   DatabaseClient,
   schema,
@@ -52,11 +57,14 @@ module.exports = {
   DrizzleQuizSubmissionRepository,
   DrizzleMediaAssetRepository,
   DrizzleUserSessionRepository,
+  DrizzlePasswordResetTokenRepository,
   DrizzleRoleAssignmentRepository,
   DrizzleOutboxRepository,
   DrizzleLessonNoteRepository,
   DrizzleLessonBookmarkRepository,
   DrizzleEnrollmentRepository,
+  DrizzleGradeItemRepository,
+  DrizzleScoreResultRepository,
   seedDatabase,
   seedRbacDefaults,
   executeTransaction

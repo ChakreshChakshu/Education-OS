@@ -11,13 +11,13 @@ class FileSize extends ValueObject {
 
   static isValid(bytes) {
     if (typeof bytes !== 'number' || isNaN(bytes) || bytes <= 0) return false;
-    const MAX_BYTES = 500 * 1024 * 1024; // 500 MB max limit
+    const MAX_BYTES = 1024 * 1024 * 1024; // 1 GB max limit
     return bytes <= MAX_BYTES;
   }
 
   static create(bytes) {
     if (!FileSize.isValid(bytes)) {
-      return Result.fail('File size must be a positive number less than 500 MB.');
+      return Result.fail('File size must be a positive number up to 1 GB.');
     }
     return Result.ok(new FileSize({ bytes: Math.floor(bytes) }));
   }

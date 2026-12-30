@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useRef, useState, useEffect, useCallback, forwardRef, useImperativeHandle } from "react";
+import React, { useRef, useState, useEffect, useEffectEvent, useCallback, forwardRef, useImperativeHandle } from "react";
 import Hls from "hls.js";
+import { ApiClient } from "@/lib/api";
 import {
   Play,
   Pause,
@@ -17,22 +18,6 @@ import {
   Clock,
   X
 } from "@phosphor-icons/react";
-
-// Resolves video stream URL, normalizing private S3/R2 endpoints to the local API proxy in dev mode
-function normalizeStreamUrl(rawUrl) {
-  if (!rawUrl || typeof rawUrl !== "string") return rawUrl;
-
-  // If URL points to Cloudflare R2 S3 API (which lacks browser CORS and breaks relative HLS chunks)
-  if (rawUrl.includes(".r2.cloudflarestorage.com/hls/")) {
-    const match = rawUrl.match(/\/hls\/([a-zA-Z0-9_-]+)\/master\.m3u8/);
-    if (match && match[1]) {
-      const assetId = match[1];
-      const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-      return `${apiBase}/uploads/hls/${assetId}/master.m3u8`;
-    }
-  }
-  return rawUrl;
-}
 
 const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
   {
@@ -53,7 +38,10 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
   const containerRef = useRef(null);
   const hlsRef = useRef(null);
   const controlsTimeoutRef = useRef(null);
+  const burstTimeoutRef = useRef(null);
+  const resumeToastTimeoutRef = useRef(null);
   const initialSeekDoneRef = useRef(false);
+  const performInitialSeekRef = useRef(null);
 
   useImperativeHandle(ref, () => ({
     seekTo(time) {
@@ -89,6 +77,8 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
   const [activeBitrateName, setActiveBitrateName] = useState(null); // e.g. '720p', '1080p'
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const [settingsTab, setSettingsTab] = useState("main"); // 'main' | 'quality' | 'speed'
+  const [errorMessage, setErrorMessage] = useState(null);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   // Format time MM:SS or HH:MM:SS
   const formatTime = (seconds) => {
@@ -122,21 +112,74 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
         videoRef.current.currentTime = initialTime;
         setCurrentTime(initialTime);
         setResumeToast({ time: initialTime });
-        setTimeout(() => setResumeToast(null), 6000);
+        if (resumeToastTimeoutRef.current) clearTimeout(resumeToastTimeoutRef.current);
+        resumeToastTimeoutRef.current = setTimeout(() => setResumeToast(null), 6000);
       }
     }
     initialSeekDoneRef.current = true;
   }, [initialTime]);
+  useEffect(() => {
+    performInitialSeekRef.current = performInitialSeek;
+  }, [performInitialSeek]);
+
+  useEffect(() => {
+    return () => {
+      if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current);
+      if (burstTimeoutRef.current) clearTimeout(burstTimeoutRef.current);
+      if (resumeToastTimeoutRef.current) clearTimeout(resumeToastTimeoutRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const syncFullscreen = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement && document.fullscreenElement === containerRef.current));
+    };
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    return () => document.removeEventListener("fullscreenchange", syncFullscreen);
+  }, []);
 
   // Initialize HLS.js or native playback
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !src) return;
 
-    const effectiveSrc = normalizeStreamUrl(src);
+    const effectiveSrc = src;
+    const isManagedMedia = src.startsWith("/uploads/");
+    let disposed = false;
+    let triedRefresh = false;
+    let resumeAt = null;
+    const refreshMediaSession = async () => {
+      if (!isManagedMedia || triedRefresh) return false;
+      triedRefresh = true;
+      return await ApiClient._tryRefreshAccessToken() && !disposed;
+    };
+    const handleLoadedMetadata = () => {
+      setIsBuffering(false);
+      if (resumeAt !== null) {
+        video.currentTime = resumeAt;
+        resumeAt = null;
+        triedRefresh = false;
+      } else {
+        performInitialSeekRef.current?.(video.duration);
+      }
+      if (autoPlay) video.play().catch(() => {});
+    };
+    const handleNativeError = async () => {
+      const position = video.currentTime;
+      if (await refreshMediaSession()) {
+        resumeAt = position;
+        video.load();
+        return;
+      }
+      if (!disposed) {
+        setIsBuffering(false);
+        setErrorMessage("Could not play this video stream. Please check your connection and try again.");
+      }
+    };
 
     // Reset states
     setCurrentTime(0);
+    setErrorMessage(null);
     setIsBuffering(true);
     initialSeekDoneRef.current = false;
 
@@ -149,7 +192,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
 
       const hls = new Hls({
         enableWorker: true,
-        lowLatencyMode: true,
+        lowLatencyMode: false,
         backBufferLength: 90
       });
       hlsRef.current = hls;
@@ -178,7 +221,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
         }
 
         if (video.duration) {
-          performInitialSeek(video.duration);
+          performInitialSeekRef.current?.(video.duration);
         }
 
         if (autoPlay) {
@@ -193,63 +236,71 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
         }
       });
 
-      hls.on(Hls.Events.ERROR, (event, data) => {
+      hls.on(Hls.Events.FRAG_LOADED, () => {
+        triedRefresh = false;
+      });
+      let mediaRecoveries = 0;
+      hls.on(Hls.Events.ERROR, async (event, data) => {
         if (data.fatal) {
           switch (data.type) {
             case Hls.ErrorTypes.NETWORK_ERROR:
-              console.warn("[HlsPlayer] Fatal network error, recovering...", data);
-              // If failed on a remote R2 manifest, attempt fallback to local API uploads
-              if (data.details === "manifestLoadError" && src && src.includes(".r2.cloudflarestorage.com")) {
-                const normalized = normalizeStreamUrl(src);
-                if (normalized !== data.context?.url) {
-                  console.info("[HlsPlayer] Retrying via local API streaming proxy:", normalized);
-                  hls.loadSource(normalized);
-                  return;
+              if (isManagedMedia && [401, 404].includes(data.response?.code)) {
+                if (await refreshMediaSession()) {
+                  if (data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR) {
+                    hls.loadSource(effectiveSrc);
+                  } else {
+                    hls.startLoad(video.currentTime);
+                  }
+                } else if (!disposed) {
+                  setIsBuffering(false);
+                  setErrorMessage("Video access expired or unavailable. Refresh or retry playback.");
                 }
+                return;
               }
               if (fallbackUrl && hls.url !== fallbackUrl) {
-                console.info("[HlsPlayer] Falling back to secondary stream URL:", fallbackUrl);
                 hls.loadSource(fallbackUrl);
                 return;
               }
+              setIsBuffering(false);
+              setErrorMessage("Network error while loading video stream.");
               hls.startLoad();
               break;
             case Hls.ErrorTypes.MEDIA_ERROR:
-              console.warn("[HlsPlayer] Fatal media error, recovering...", data);
-              hls.recoverMediaError();
+              if (mediaRecoveries < 2) {
+                mediaRecoveries += 1;
+                hls.recoverMediaError();
+              } else {
+                hls.destroy();
+                hlsRef.current = null;
+                setIsBuffering(false);
+                setErrorMessage("This video stream could not be decoded.");
+              }
               break;
             default:
-              console.error("[HlsPlayer] Unrecoverable HLS error:", data);
               hls.destroy();
+              hlsRef.current = null;
+              setIsBuffering(false);
+              setErrorMessage("Playback interrupted by an unrecoverable stream error.");
               break;
           }
         }
       });
-    } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-      // Native HLS for Safari/iOS
-      video.src = effectiveSrc;
-      video.addEventListener("loadedmetadata", () => {
-        setIsBuffering(false);
-        performInitialSeek(video.duration);
-        if (autoPlay) video.play().catch(() => {});
-      });
     } else {
-      // Direct MP4 playback fallback
+      video.addEventListener("loadedmetadata", handleLoadedMetadata);
+      video.addEventListener("error", handleNativeError);
       video.src = effectiveSrc;
-      video.addEventListener("loadedmetadata", () => {
-        setIsBuffering(false);
-        performInitialSeek(video.duration);
-        if (autoPlay) video.play().catch(() => {});
-      });
     }
 
     return () => {
+      disposed = true;
+      video.removeEventListener("loadedmetadata", handleLoadedMetadata);
+      video.removeEventListener("error", handleNativeError);
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
     };
-  }, [src, autoPlay]);
+  }, [src, fallbackUrl, autoPlay, retryNonce]);
 
   // Video event listeners
   useEffect(() => {
@@ -264,6 +315,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
     };
     const handleDurationChange = () => setDuration(video.duration);
     const handleWaiting = () => setIsBuffering(true);
+    const handleVolume = () => setIsMuted(video.muted || video.volume === 0);
     const handlePlaying = () => setIsBuffering(false);
     const handleEnded = () => {
       setIsPlaying(false);
@@ -277,6 +329,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
     video.addEventListener("waiting", handleWaiting);
     video.addEventListener("playing", handlePlaying);
     video.addEventListener("ended", handleEnded);
+    video.addEventListener("volumechange", handleVolume);
 
     return () => {
       video.removeEventListener("play", handlePlay);
@@ -286,6 +339,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
       video.removeEventListener("waiting", handleWaiting);
       video.removeEventListener("playing", handlePlaying);
       video.removeEventListener("ended", handleEnded);
+      video.removeEventListener("volumechange", handleVolume);
     };
   }, [onTimeUpdate, onEnded]);
 
@@ -301,14 +355,15 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
       video.pause();
       setCenterBurst("pause");
     }
-    setTimeout(() => setCenterBurst(null), 500);
+    if (burstTimeoutRef.current) clearTimeout(burstTimeoutRef.current);
+    burstTimeoutRef.current = setTimeout(() => setCenterBurst(null), 500);
   }, []);
 
   // Keyboard Shortcuts
-  useEffect(() => {
-    const handleKeyDown = (e) => {
+  const handleKeyDown = useEffectEvent((e) => {
       // Ignore if user is typing in an input or textarea
-      if (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+      if (!containerRef.current?.contains(document.activeElement) ||
+          document.activeElement?.matches("input, textarea, button, [contenteditable]")) return;
 
       if (e.code === "Space" || e.key === "k") {
         e.preventDefault();
@@ -326,11 +381,13 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
         e.preventDefault();
         seekRelative(5);
       }
-    };
+  });
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [togglePlay]);
+  useEffect(() => {
+    const listener = (event) => handleKeyDown(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
 
   // Controls auto-hide on inactivity
   const handleMouseMove = () => {
@@ -363,13 +420,12 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
   const toggleMute = () => {
     const video = videoRef.current;
     if (!video) return;
-    if (isMuted) {
-      video.muted = false;
-      setIsMuted(false);
+    if (video.volume === 0) {
       video.volume = volume || 0.5;
+      setVolume(video.volume);
+      video.muted = false;
     } else {
-      video.muted = true;
-      setIsMuted(true);
+      video.muted = !video.muted;
     }
   };
 
@@ -379,19 +435,24 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
     const val = parseFloat(e.target.value);
     setVolume(val);
     video.volume = val;
-    setIsMuted(val === 0);
+    if (val > 0) video.muted = false;
   };
 
   const toggleFullscreen = () => {
     const container = containerRef.current;
+    const video = videoRef.current;
     if (!container) return;
 
     if (!document.fullscreenElement) {
-      container.requestFullscreen().catch(() => {});
-      setIsFullscreen(true);
-    } else {
-      document.exitFullscreen().catch(() => {});
-      setIsFullscreen(false);
+      if (typeof container.requestFullscreen === "function") {
+        container.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {
+          video?.webkitEnterFullscreen?.();
+        });
+      } else {
+        video?.webkitEnterFullscreen?.();
+      }
+    } else if (typeof document.exitFullscreen === "function") {
+      document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => {});
     }
   };
 
@@ -417,27 +478,29 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
   };
 
   // External seek helper for parent components (e.g. clicking chapter)
-  const seekTo = (seconds) => {
+  const seekTo = useCallback((seconds) => {
     const video = videoRef.current;
     if (!video) return;
     video.currentTime = seconds;
-    if (!isPlaying) {
+    if (video.paused || video.ended) {
       video.play().catch(() => {});
     }
-  };
+  }, []);
 
   // Expose seekTo on container DOM element for parent usage
   useEffect(() => {
-    if (containerRef.current) {
-      containerRef.current.seekTo = seekTo;
+    const container = containerRef.current;
+    if (container) {
+      container.seekTo = seekTo;
     }
-  }, []);
+  }, [seekTo]);
 
   const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
 
   return (
     <div
       ref={containerRef}
+      tabIndex={0}
       onMouseMove={handleMouseMove}
       onMouseLeave={() => {
         if (isPlaying) setShowControls(false);
@@ -496,11 +559,30 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
       )}
 
       {/* Buffering Spinner */}
-      {isBuffering && (
+      {isBuffering && !errorMessage && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/40 backdrop-blur-[2px] pointer-events-none z-10">
           <div className="flex flex-col items-center gap-2">
             <div className="w-10 h-10 border-3 border-white/20 border-t-[#FF7328] rounded-full animate-spin" />
             <span className="text-xs font-mono font-medium text-white/80 tracking-wide">Loading stream...</span>
+          </div>
+        </div>
+      )}
+
+      {/* Playback Error Overlay */}
+      {errorMessage && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#0A0E14]/90 backdrop-blur-sm z-40 p-6">
+          <div className="max-w-sm text-center space-y-3">
+            <p className="text-sm font-semibold text-white">{errorMessage}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMessage(null);
+                setRetryNonce((n) => n + 1);
+              }}
+              className="px-4 py-2 rounded-lg bg-[#FF7328] hover:bg-[#e5631e] text-white text-xs font-bold transition-colors cursor-pointer"
+            >
+              Retry Playback
+            </button>
           </div>
         </div>
       )}
@@ -524,25 +606,30 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
                 : qualities.find((q) => q.index === currentQuality)?.name}
             </span>
           </span>
-        ) : (
+        ) : activeBitrateName ? (
           <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-white/10 text-white/80 border border-white/15">
-            1080p HD
+            {activeBitrateName}
+          </span>
+        ) : (
+          <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-white/10 text-white/75 border border-white/15">
+            HLS Stream
           </span>
         )}
       </div>
 
       {/* Floating Minimalist Control Dock */}
       <div
-        className={`absolute bottom-0 left-0 right-0 p-4 transition-all duration-300 z-30 ${
+        className={`absolute bottom-0 left-0 right-0 p-2 sm:p-4 transition-all duration-300 z-30 ${
           showControls ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4 pointer-events-none"
         }`}
       >
-        <div className="bg-[#0A0E14]/85 backdrop-blur-xl border border-white/10 rounded-xl p-3 shadow-2xl space-y-2">
+        <div className="bg-[#0A0E14]/85 backdrop-blur-xl border border-white/10 rounded-xl p-2 sm:p-3 shadow-2xl space-y-1.5 sm:space-y-2">
           {/* Interactive Seek Bar */}
           <div
             onClick={handleSeek}
-            className="group/seek relative w-full h-2 bg-white/15 hover:h-3 rounded-full cursor-pointer transition-all flex items-center"
+            className="group/seek relative w-full py-2.5 -my-2.5 cursor-pointer flex items-center"
           >
+            <div className="relative w-full h-2 bg-white/15 group-hover/seek:h-3 rounded-full transition-all flex items-center">
             {/* Progress Fill */}
             <div
               style={{ width: `${progressPercent}%` }}
@@ -565,15 +652,16 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
                   />
                 );
               })}
+            </div>
           </div>
 
           {/* Controls Bottom Row */}
-          <div className="flex items-center justify-between pt-1 text-white/90 text-sm">
+          <div className="flex items-center justify-between gap-1 pt-1 text-white/90 text-sm">
             {/* Left Controls: Play, Skip, Time, Volume */}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1 sm:gap-3 min-w-0">
               <button
                 onClick={togglePlay}
-                className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors"
+                className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-8 sm:w-8 rounded-lg flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors shrink-0"
                 title={isPlaying ? "Pause (Space)" : "Play (Space)"}
               >
                 {isPlaying ? <Pause size={18} weight="fill" /> : <Play size={18} weight="fill" className="ml-0.5" />}
@@ -581,7 +669,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
 
               <button
                 onClick={() => seekRelative(-5)}
-                className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors"
+                className="hidden sm:flex h-8 w-8 rounded-lg items-center justify-center hover:bg-white/10 hover:text-white transition-colors shrink-0"
                 title="Rewind 5s (←)"
               >
                 <ArrowCounterClockwise size={17} weight="bold" />
@@ -589,17 +677,17 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
 
               <button
                 onClick={() => seekRelative(5)}
-                className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors"
+                className="hidden sm:flex h-8 w-8 rounded-lg items-center justify-center hover:bg-white/10 hover:text-white transition-colors shrink-0"
                 title="Forward 5s (→)"
               >
                 <ArrowClockwise size={17} weight="bold" />
               </button>
 
               {/* Volume & Mute */}
-              <div className="flex items-center gap-1.5 group/vol">
+              <div className="flex items-center gap-1.5 group/vol shrink-0">
                 <button
                   onClick={toggleMute}
-                  className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors"
+                  className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-8 sm:w-8 rounded-lg flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors"
                   title="Mute (m)"
                 >
                   {isMuted || volume === 0 ? (
@@ -615,18 +703,18 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
                   step="0.05"
                   value={isMuted ? 0 : volume}
                   onChange={handleVolumeChange}
-                  className="w-16 h-1 bg-white/20 accent-[#FF7328] rounded-lg cursor-pointer transition-all"
+                  className="hidden sm:block w-16 h-1 bg-white/20 accent-[#FF7328] rounded-lg cursor-pointer transition-all"
                 />
               </div>
 
               {/* Time display */}
-              <div className="text-xs font-mono font-medium text-white/75 ml-1">
+              <div className="text-[11px] sm:text-xs font-mono font-medium text-white/75 ml-0.5 sm:ml-1 whitespace-nowrap truncate">
                 <span className="text-white font-bold">{formatTime(currentTime)}</span> / {formatTime(duration)}
               </div>
             </div>
 
             {/* Right Controls: Quality, Speed, Fullscreen */}
-            <div className="flex items-center gap-2 relative">
+            <div className="flex items-center gap-1 sm:gap-2 relative shrink-0">
               {/* Speed quick button */}
               <button
                 onClick={() => {
@@ -634,7 +722,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
                   const nextRate = rates[(rates.indexOf(playbackRate) + 1) % rates.length];
                   handleSpeedChange(nextRate);
                 }}
-                className="text-xs font-mono font-bold px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/10 transition-colors"
+                className="hidden sm:inline-flex text-xs font-mono font-bold px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/10 transition-colors"
                 title="Playback Speed"
               >
                 {playbackRate}x
@@ -644,7 +732,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
               <div className="relative">
                 <button
                   onClick={() => setShowSettingsMenu(!showSettingsMenu)}
-                  className={`h-8 w-8 rounded-lg flex items-center justify-center hover:bg-white/10 transition-colors ${
+                  className={`min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-8 sm:w-8 rounded-lg flex items-center justify-center hover:bg-white/10 transition-colors ${
                     showSettingsMenu ? "text-[#FF7328] bg-white/10" : "text-white/80"
                   }`}
                   title="Settings"
@@ -654,7 +742,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
 
                 {/* Settings Popup Menu */}
                 {showSettingsMenu && (
-                  <div className="absolute right-0 bottom-10 w-48 bg-[#0A0E14]/95 backdrop-blur-xl border border-white/15 rounded-xl shadow-2xl p-1.5 text-xs z-50 animate-in fade-in zoom-in-95 duration-150">
+                  <div className="fixed inset-x-4 bottom-4 sm:inset-x-auto sm:absolute sm:right-0 sm:bottom-10 sm:w-48 max-h-[70dvh] sm:max-h-[260px] overflow-y-auto bg-[#0A0E14]/95 backdrop-blur-xl border border-white/15 rounded-xl shadow-2xl p-1.5 text-xs z-50 animate-in fade-in zoom-in-95 duration-150">
                     {settingsTab === "main" && (
                       <div className="space-y-0.5">
                         <button
@@ -731,7 +819,7 @@ const HlsVideoPlayer = forwardRef(function HlsVideoPlayer(
               {/* Fullscreen Toggle */}
               <button
                 onClick={toggleFullscreen}
-                className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors"
+                className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-8 sm:w-8 rounded-lg flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors"
                 title={isFullscreen ? "Exit Fullscreen (f)" : "Fullscreen (f)"}
               >
                 {isFullscreen ? <CornersIn size={18} weight="bold" /> : <CornersOut size={18} weight="bold" />}

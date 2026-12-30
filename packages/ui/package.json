@@ -6,6 +6,6 @@
   "scripts": {
     "build": "echo \"ui build: no-op\"",
     "lint": "eslint src/**/*.js",
-    "test": "echo \"ui test: no-op\""
+    "test": "node --test test/*.test.js"
   }
 }

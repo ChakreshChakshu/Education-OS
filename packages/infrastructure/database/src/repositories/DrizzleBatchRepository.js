@@ -59,45 +59,57 @@ class DrizzleBatchRepository extends BaseRepository {
   }
 
   async findById(id) {
-    if (this.db && this.db.select) {
-      const rows = await this.db
-        .select()
-        .from(this.table)
-        .where(and(eq(this.table.id, id), isNull(this.table.deletedAt)))
-        .limit(1);
-      return rows[0] ? DrizzleBatchRepository.toDomain(rows[0]) : null;
+    if (typeof this.db?.query === 'function') {
+      const { rows } = await this.db.query('SELECT * FROM batches WHERE id = $1 AND deleted_at IS NULL', [id]);
+      return DrizzleBatchRepository.toDomain(rows[0]);
+    }
+    if (this.db?.select) {
+      const rows = await this.db.select().from(this.table)
+        .where(and(eq(this.table.id, id), isNull(this.table.deletedAt))).limit(1);
+      return DrizzleBatchRepository.toDomain(rows[0]);
     }
     const raw = this._batchStore.get(id);
-    return raw ? DrizzleBatchRepository.toDomain(raw) : null;
+    return raw && !raw.deletedAt ? DrizzleBatchRepository.toDomain(raw) : null;
   }
 
   async findByCourseId(courseId) {
-    if (this.db && this.db.select) {
-      const rows = await this.db
-        .select()
-        .from(this.table)
+    if (typeof this.db?.query === 'function') {
+      const { rows } = await this.db.query(
+        'SELECT * FROM batches WHERE course_id = $1 AND deleted_at IS NULL ORDER BY created_at, id',
+        [courseId]
+      );
+      return rows.map(DrizzleBatchRepository.toDomain).filter(Boolean);
+    }
+    if (this.db?.select) {
+      const rows = await this.db.select().from(this.table)
         .where(and(eq(this.table.courseId, courseId), isNull(this.table.deletedAt)));
-      return rows.map((r) => DrizzleBatchRepository.toDomain(r)).filter(Boolean);
+      return rows.map(DrizzleBatchRepository.toDomain).filter(Boolean);
     }
-    const results = [];
-    for (const raw of this._batchStore.values()) {
-      if (raw.courseId === courseId && !raw.deletedAt) {
-        const dom = DrizzleBatchRepository.toDomain(raw);
-        if (dom) results.push(dom);
-      }
-    }
-    return results;
+    return [...this._batchStore.values()].filter((row) => row.courseId === courseId && !row.deletedAt)
+      .map(DrizzleBatchRepository.toDomain).filter(Boolean);
   }
 
   async save(batch) {
     const raw = DrizzleBatchRepository.toPersistence(batch);
-    if (this.db && this.db.insert) {
-      await this.db.insert(this.table).values(raw).onConflictDoUpdate({
-        target: this.table.id,
-        set: raw
-      });
+    if (typeof this.db?.query === 'function') {
+      await this.db.query(
+        `INSERT INTO batches
+           (id, course_id, name, term, capacity, instructor_user_id, start_date, end_date,
+            status, created_at, updated_at, deleted_at, version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         ON CONFLICT (id) DO UPDATE SET
+           name = EXCLUDED.name, term = EXCLUDED.term, capacity = EXCLUDED.capacity,
+           instructor_user_id = EXCLUDED.instructor_user_id, start_date = EXCLUDED.start_date,
+           end_date = EXCLUDED.end_date, status = EXCLUDED.status, updated_at = EXCLUDED.updated_at,
+           deleted_at = EXCLUDED.deleted_at, version = EXCLUDED.version`,
+        [raw.id, raw.courseId, raw.name, raw.term, raw.capacity, raw.instructorUserId, raw.startDate,
+          raw.endDate, raw.status, raw.createdAt, raw.updatedAt, raw.deletedAt, raw.version]
+      );
+    } else if (this.db?.insert) {
+      await this.db.insert(this.table).values(raw).onConflictDoUpdate({ target: this.table.id, set: raw });
+    } else {
+      this._batchStore.set(batch.id, raw);
     }
-    this._batchStore.set(batch.id, raw);
     return batch;
   }
 }

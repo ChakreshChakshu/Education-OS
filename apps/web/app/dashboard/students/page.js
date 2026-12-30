@@ -1,12 +1,14 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/providers/auth-context";
 import { ApiClient } from "@/lib/api";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import { 
   Users, 
   UserPlus, 
@@ -25,18 +27,26 @@ import {
   Sparkle,
   FolderPlus,
   ArrowSquareOut,
-  Copy,
-  Key,
-  LinkSimple
+  CaretDown,
+  CaretRight,
+  CaretUp
 } from "@phosphor-icons/react";
 
 export default function StudentsPage() {
-  const { activeTenant } = useAuth();
+  return <Suspense fallback={<p className="p-6 text-sm">Loading student roster…</p>}><StudentsContent /></Suspense>;
+}
+
+function StudentsContent() {
+  const { activeTenant, dashboardAccess } = useAuth();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const [enrollments, setEnrollments] = useState([]);
   const [courses, setCourses] = useState([]);
   const [batches, setBatches] = useState([]);
+  const [batchesByCourse, setBatchesByCourse] = useState({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState(null);
 
   // Filters
   const [search, setSearch] = useState("");
@@ -53,8 +63,6 @@ export default function StudentsPage() {
   const [submittingEnroll, setSubmittingEnroll] = useState(false);
   const [enrollError, setEnrollError] = useState("");
   const [enrollSuccessResult, setEnrollSuccessResult] = useState(null);
-  const [copiedLink, setCopiedLink] = useState(false);
-  const [copiedPassword, setCopiedPassword] = useState(false);
 
   // Create Batch Modal State
   const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
@@ -63,6 +71,13 @@ export default function StudentsPage() {
   const [batchCapacity, setBatchCapacity] = useState(50);
   const [submittingBatch, setSubmittingBatch] = useState(false);
   const [batchError, setBatchError] = useState("");
+
+  useEffect(() => {
+    if (dashboardAccess.portalMode === "ADMIN" && searchParams.get("action") === "enroll") {
+      setIsEnrollModalOpen(true);
+      router.replace("/dashboard/students");
+    }
+  }, [dashboardAccess.portalMode, router, searchParams]);
 
   // Fetch all initial data
   const fetchData = useCallback(async (isSilent = false) => {
@@ -84,12 +99,15 @@ export default function StudentsPage() {
         if (courseRes.data.length > 0 && !selectedCourseId) {
           setSelectedCourseId(courseRes.data[0].id);
         }
+        const batchPairs = await Promise.all(
+          courseRes.data.map(async (c) => {
+            const bRes = await ApiClient.getBatches(c.id, { tenantId: activeTenant?.id });
+            return [c.id, bRes?.success && Array.isArray(bRes.data) ? bRes.data : []];
+          })
+        );
+        setBatchesByCourse(Object.fromEntries(batchPairs));
       }
 
-      const batchRes = await ApiClient.getBatches();
-      if (batchRes?.success && Array.isArray(batchRes.data)) {
-        setBatches(batchRes.data);
-      }
     } catch (err) {
       console.error("Failed to load roster data:", err);
     } finally {
@@ -104,20 +122,17 @@ export default function StudentsPage() {
 
   // Load batches when selected course changes in modal
   useEffect(() => {
-    async function loadCourseBatches() {
-      if (!selectedCourseId) return;
-      const res = await ApiClient.getBatches(selectedCourseId);
-      if (res?.success && Array.isArray(res.data)) {
-        setBatches(res.data);
-        if (res.data.length > 0) {
-          setSelectedBatchId(res.data[0].id);
-        } else {
-          setSelectedBatchId("");
-        }
-      }
-    }
-    loadCourseBatches();
-  }, [selectedCourseId]);
+    setBatches([]);
+    setSelectedBatchId("");
+    if (!selectedCourseId || !activeTenant?.id) return;
+    let current = true;
+    ApiClient.getBatches(selectedCourseId, { tenantId: activeTenant.id }).then((result) => {
+      if (!current || !result.success || !Array.isArray(result.data)) return;
+      setBatches(result.data);
+      setSelectedBatchId(result.data[0]?.id || "");
+    });
+    return () => { current = false; };
+  }, [selectedCourseId, activeTenant?.id]);
 
   // Handle student enrollment submit
   const handleEnrollStudent = async (e) => {
@@ -136,17 +151,14 @@ export default function StudentsPage() {
         studentName: studentName.trim(),
         studentEmail: studentEmail.trim().toLowerCase(),
         courseId: selectedCourseId,
-        batchId: selectedBatchId || null
+        ...(selectedBatchId ? { batchId: selectedBatchId } : {})
       });
 
       if (res?.success) {
-        const origin = typeof window !== "undefined" ? window.location.origin : "";
         setEnrollSuccessResult({
           studentName: studentName.trim(),
           studentEmail: studentEmail.trim().toLowerCase(),
-          temporaryPassword: res.data?.temporaryPassword,
-          activationToken: res.data?.activationToken,
-          activationUrl: res.data?.activationToken ? `${origin}/activate?token=${res.data.activationToken}` : null
+          invitationQueued: res.invitationQueued
         });
         await fetchData(true);
       } else {
@@ -209,18 +221,63 @@ export default function StudentsPage() {
     }
   };
 
-  // Remove enrollment from cohort
-  const handleDeleteEnrollment = async (enrollmentId, studentName) => {
-    if (!confirm(`Are you sure you want to remove ${studentName || "this student"} from the course cohort?`)) {
-      return;
-    }
+  // Quick assign or change enrollment batch
+  const handleBatchChange = async (enrollmentId, courseId, newBatchId) => {
+    const courseBatches = batchesByCourse[courseId] || [];
+    const targetBatch = courseBatches.find((b) => b.id === newBatchId);
     try {
-      setEnrollments((prev) => prev.filter((e) => e.id !== enrollmentId));
-      await ApiClient.deleteEnrollment(enrollmentId);
+      setEnrollments((prev) =>
+        prev.map((e) =>
+          e.id === enrollmentId
+            ? { ...e, batchId: newBatchId || null, batchName: targetBatch?.name || "General Cohort" }
+            : e
+        )
+      );
+      await ApiClient.updateEnrollment(enrollmentId, { batchId: newBatchId || null });
     } catch (err) {
-      console.error("Failed to delete enrollment:", err);
+      console.error("Batch update failed:", err);
       fetchData(true);
     }
+  };
+
+  // Remove single enrollment from cohort
+  const handleDeleteEnrollment = (enrollmentId, studentName, courseTitle = "") => {
+    const courseText = courseTitle ? ` from "${courseTitle}"` : " from the course cohort";
+    setPendingConfirm({
+      message: `Remove ${studentName || "this student"}${courseText}?`,
+      onConfirm: async () => {
+        try {
+          setEnrollments((prev) => prev.filter((e) => e.id !== enrollmentId));
+          await ApiClient.deleteEnrollment(enrollmentId);
+        } catch (err) {
+          console.error("Failed to delete enrollment:", err);
+          fetchData(true);
+        }
+      }
+    });
+  };
+
+  // Remove all enrollments for a student
+  const handleDeleteAllStudentEnrollments = (student) => {
+    const count = student.enrollments.length;
+    const confirmMsg =
+      count > 1
+        ? `Remove ${student.studentName || "this student"} from ALL ${count} courses?`
+        : `Remove ${student.studentName || "this student"} from the course cohort?`;
+
+    setPendingConfirm({
+      message: confirmMsg,
+      onConfirm: async () => {
+        try {
+          const ids = student.enrollments.map((en) => en.id);
+          setEnrollments((prev) => prev.filter((e) => !ids.includes(e.id)));
+          await Promise.all(ids.map((id) => ApiClient.deleteEnrollment(id)));
+        } catch (err) {
+          console.error("Failed to delete student enrollments:", err);
+          fetchData(true);
+        }
+      }
+    });
   };
 
   // Filtered roster
@@ -244,8 +301,101 @@ export default function StudentsPage() {
     return matchesSearch && matchesCourse && matchesBatch && matchesStatus;
   });
 
-  // Derived metrics
-  const activeCount = enrollments.filter((e) => e.status === "ACTIVE").length;
+  // Group filtered enrollments by unique student (eliminates duplicate student rows)
+  const groupedStudents = useMemo(() => {
+    const map = new Map();
+    for (const e of filteredEnrollments) {
+      const key = e.studentUserId || e.studentEmail || e.id;
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          studentUserId: e.studentUserId,
+          studentName: e.studentName || "Student",
+          studentEmail: e.studentEmail || "",
+          enrollments: []
+        });
+      }
+      map.get(key).enrollments.push(e);
+    }
+
+    return Array.from(map.values()).map((student) => {
+      const totalProg = student.enrollments.reduce((acc, curr) => acc + (curr.progressPercentage || 0), 0);
+      const avgProg = student.enrollments.length > 0 ? Math.round(totalProg / student.enrollments.length) : 0;
+      const hasActive = student.enrollments.some((en) => en.status === "ACTIVE");
+      const allCompleted = student.enrollments.length > 0 && student.enrollments.every((en) => en.status === "COMPLETED");
+      const earliestEnrollment = student.enrollments.reduce((earliest, en) => {
+        if (!earliest) return en.enrolledAt;
+        if (!en.enrolledAt) return earliest;
+        return new Date(en.enrolledAt) < new Date(earliest) ? en.enrolledAt : earliest;
+      }, null);
+
+      return {
+        ...student,
+        avgProgress: avgProg,
+        hasActive,
+        allCompleted,
+        earliestEnrollment
+      };
+    });
+  }, [filteredEnrollments]);
+
+  // Expandable rows state
+  const [expandedStudentKeys, setExpandedStudentKeys] = useState(new Set());
+
+  const toggleStudentExpand = (key) => {
+    setExpandedStudentKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  };
+
+  const allExpandableKeys = useMemo(() => {
+    return groupedStudents.filter((s) => s.enrollments.length > 1).map((s) => s.key);
+  }, [groupedStudents]);
+
+  const isAllExpanded = allExpandableKeys.length > 0 && allExpandableKeys.every((k) => expandedStudentKeys.has(k));
+
+  const toggleExpandAll = () => {
+    if (isAllExpanded) {
+      setExpandedStudentKeys(new Set());
+    } else {
+      setExpandedStudentKeys(new Set(allExpandableKeys));
+    }
+  };
+
+  // Helper to open enroll modal with pre-filled student information
+  const handleEnrollExistingStudent = (name, email) => {
+    setStudentName(name);
+    setStudentEmail(email);
+    setEnrollError("");
+    setEnrollSuccessResult(null);
+    setIsEnrollModalOpen(true);
+  };
+
+  // Derived metrics (accurately distinguishing unique students from enrollments)
+  const uniqueStudentsCount = useMemo(() => {
+    const set = new Set();
+    enrollments.forEach((e) => {
+      const key = e.studentUserId || e.studentEmail;
+      if (key) set.add(key);
+    });
+    return set.size;
+  }, [enrollments]);
+
+  const activeStudentsCount = useMemo(() => {
+    const set = new Set();
+    enrollments.filter((e) => e.status === "ACTIVE").forEach((e) => {
+      const key = e.studentUserId || e.studentEmail;
+      if (key) set.add(key);
+    });
+    return set.size;
+  }, [enrollments]);
+
   const completedCount = enrollments.filter((e) => e.status === "COMPLETED").length;
   const avgProgress =
     enrollments.length > 0
@@ -257,22 +407,44 @@ export default function StudentsPage() {
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto">
-      {/* Top Header Bar */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-6 md:p-7 rounded-2xl border border-border shadow-xs">
-        <div className="space-y-1">
+      {pendingConfirm && (
+        <div role="alertdialog" className="p-3.5 rounded-xl border border-destructive/30 bg-destructive/10 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="font-semibold text-foreground">{pendingConfirm.message}</span>
           <div className="flex items-center gap-2">
-            <span className="text-xs font-bold font-mono text-primary uppercase tracking-wider">
+            <Button type="button" size="sm" variant="outline" onClick={() => setPendingConfirm(null)} className="h-7 text-xs cursor-pointer">
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              onClick={async () => {
+                const fn = pendingConfirm.onConfirm;
+                setPendingConfirm(null);
+                await fn();
+              }}
+              className="h-7 text-xs cursor-pointer"
+            >
+              Confirm Remove
+            </Button>
+          </div>
+        </div>
+      )}
+      {/* Top Header Bar */}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-6 md:p-8 rounded-2xl border border-border/80 shadow-xs">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 mb-1">
+            <Badge variant="outline" className="text-[10px] font-mono font-bold border-primary/40 text-primary bg-primary/5 uppercase">
               {activeTenant?.name || "Institution"}
-            </span>
-            <span className="text-muted-foreground/40">•</span>
-            <Badge variant="outline" className="font-mono text-[11px] font-bold">
+            </Badge>
+            <Badge variant="secondary" className="text-[10px] font-semibold">
               Neon PostgreSQL Sync
             </Badge>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-foreground">
             Students & Cohort Roster
           </h1>
-          <p className="text-sm text-muted-foreground font-medium">
+          <p className="text-xs sm:text-sm text-muted-foreground font-medium">
             Manage course enrollments, cohort batches, and real-time student curriculum progression.
           </p>
         </div>
@@ -283,9 +455,9 @@ export default function StudentsPage() {
             size="sm"
             onClick={() => fetchData(true)}
             disabled={refreshing}
-            className="h-10 px-3 font-semibold gap-1.5"
+            className="h-9 px-3.5 font-bold text-xs gap-1.5 rounded-xl border-border/80 cursor-pointer"
           >
-            <ArrowsClockwise size={16} className={refreshing ? "animate-spin" : ""} />
+            <ArrowsClockwise size={15} className={refreshing ? "animate-spin" : ""} />
             <span>Refresh</span>
           </Button>
 
@@ -293,113 +465,136 @@ export default function StudentsPage() {
             variant="outline"
             size="sm"
             onClick={() => setIsBatchModalOpen(true)}
-            className="h-10 px-3 font-semibold gap-1.5"
+            className="h-9 px-3.5 font-bold text-xs gap-1.5 rounded-xl border-border/80 cursor-pointer"
           >
-            <FolderPlus size={16} weight="bold" />
+            <FolderPlus size={15} weight="bold" />
             <span>+ New Cohort</span>
           </Button>
 
           <Button
             size="sm"
-            onClick={() => setIsEnrollModalOpen(true)}
-            className="h-10 px-4 font-bold gap-2 shadow-xs"
+            onClick={() => {
+              setStudentName("");
+              setStudentEmail("");
+              setEnrollError("");
+              setEnrollSuccessResult(null);
+              setIsEnrollModalOpen(true);
+            }}
+            className="h-9 px-4 font-bold text-xs gap-2 rounded-xl shadow-xs cursor-pointer"
           >
-            <UserPlus size={18} weight="bold" />
+            <UserPlus size={16} weight="bold" />
             <span>Enroll Student</span>
           </Button>
         </div>
       </div>
 
-      {/* Metrics Row */}
+      {/* Metrics Row (4 Bento Cards) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="p-4 border-border bg-card">
-          <CardContent className="p-2 flex items-center justify-between">
-            <div className="space-y-0.5">
-              <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
-                Total Enrollments
-              </p>
-              <p className="text-2xl sm:text-3xl font-extrabold text-foreground">
-                {enrollments.length}
-              </p>
+        <Card className="p-5 rounded-2xl border border-border/70 bg-card shadow-xs hover:border-primary/40 transition-colors">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Total Students</span>
+            <div className="h-9 w-9 rounded-2xl bg-primary/10 text-primary flex items-center justify-center">
+              <Users size={18} weight="bold" />
             </div>
-            <div className="h-11 w-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-              <Users size={24} weight="bold" />
-            </div>
-          </CardContent>
+          </div>
+          <div className="mt-3">
+            {loading ? (
+              <Skeleton className="h-8 w-16 my-0.5 rounded-lg" />
+            ) : (
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl sm:text-3xl font-extrabold text-foreground">
+                  {uniqueStudentsCount}
+                </span>
+                <span className="text-[11px] font-semibold text-muted-foreground font-mono">
+                  ({enrollments.length} {enrollments.length === 1 ? 'enrollment' : 'enrollments'})
+                </span>
+              </div>
+            )}
+            <p className="text-xs text-muted-foreground font-medium mt-1">Verified unique identities</p>
+          </div>
         </Card>
 
-        <Card className="p-4 border-border bg-card">
-          <CardContent className="p-2 flex items-center justify-between">
-            <div className="space-y-0.5">
-              <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
-                Active Students
-              </p>
-              <p className="text-2xl sm:text-3xl font-extrabold text-emerald-500">
-                {activeCount}
-              </p>
+        <Card className="p-5 rounded-2xl border border-border/70 bg-card shadow-xs hover:border-emerald-500/40 transition-colors">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Active Students</span>
+            <div className="h-9 w-9 rounded-2xl bg-emerald-500/10 text-emerald-500 flex items-center justify-center">
+              <GraduationCap size={18} weight="bold" />
             </div>
-            <div className="h-11 w-11 rounded-xl bg-emerald-500/10 text-emerald-500 flex items-center justify-center">
-              <GraduationCap size={24} weight="bold" />
-            </div>
-          </CardContent>
+          </div>
+          <div className="mt-3">
+            {loading ? (
+              <Skeleton className="h-8 w-16 my-0.5 rounded-lg" />
+            ) : (
+              <span className="text-2xl sm:text-3xl font-extrabold text-emerald-500">
+                {activeStudentsCount}
+              </span>
+            )}
+            <p className="text-xs text-muted-foreground font-medium mt-1">Engaged in curriculum</p>
+          </div>
         </Card>
 
-        <Card className="p-4 border-border bg-card">
-          <CardContent className="p-2 flex items-center justify-between">
-            <div className="space-y-0.5">
-              <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
-                Course Completions
-              </p>
-              <p className="text-2xl sm:text-3xl font-extrabold text-blue-400">
+        <Card className="p-5 rounded-2xl border border-border/70 bg-card shadow-xs hover:border-sky-500/40 transition-colors">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Completions</span>
+            <div className="h-9 w-9 rounded-2xl bg-sky-500/10 text-sky-400 flex items-center justify-center">
+              <CheckCircle size={18} weight="bold" />
+            </div>
+          </div>
+          <div className="mt-3">
+            {loading ? (
+              <Skeleton className="h-8 w-16 my-0.5 rounded-lg" />
+            ) : (
+              <span className="text-2xl sm:text-3xl font-extrabold text-sky-400">
                 {completedCount}
-              </p>
-            </div>
-            <div className="h-11 w-11 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center">
-              <CheckCircle size={24} weight="bold" />
-            </div>
-          </CardContent>
+              </span>
+            )}
+            <p className="text-xs text-muted-foreground font-medium mt-1">Graduated syllabuses</p>
+          </div>
         </Card>
 
-        <Card className="p-4 border-border bg-card">
-          <CardContent className="p-2 flex items-center justify-between">
-            <div className="space-y-0.5">
-              <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
-                Average Progress
-              </p>
-              <p className="text-2xl sm:text-3xl font-extrabold text-foreground font-mono">
+        <Card className="p-5 rounded-2xl border border-border/70 bg-card shadow-xs hover:border-amber-500/40 transition-colors">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Average Progress</span>
+            <div className="h-9 w-9 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center">
+              <Trophy size={18} weight="bold" />
+            </div>
+          </div>
+          <div className="mt-3">
+            {loading ? (
+              <Skeleton className="h-8 w-16 my-0.5 rounded-lg" />
+            ) : (
+              <span className="text-2xl sm:text-3xl font-extrabold text-foreground font-mono">
                 {avgProgress}%
-              </p>
-            </div>
-            <div className="h-11 w-11 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center">
-              <Trophy size={24} weight="bold" />
-            </div>
-          </CardContent>
+              </span>
+            )}
+            <p className="text-xs text-muted-foreground font-medium mt-1">Across all cohorts</p>
+          </div>
         </Card>
       </div>
 
       {/* Filter and Search Action Toolbar */}
-      <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-card p-3 rounded-2xl border border-border">
+      <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-card p-3 rounded-2xl border border-border/80 shadow-2xs">
         {/* Search Input */}
-        <div className="relative flex-1 min-w-[240px]">
+        <div className="relative flex-1 min-w-0 sm:min-w-[200px]">
           <MagnifyingGlass
-            size={18}
+            size={16}
             className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
           />
           <Input
             placeholder="Search by student name, email, course, or cohort..."
-            className="pl-10 h-10 text-xs rounded-xl bg-background"
+            className="pl-9 h-9 text-xs rounded-xl bg-background border-border/80"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
 
-        {/* Filters */}
+        {/* Filters and Controls */}
         <div className="flex items-center gap-2 flex-wrap">
           {/* Course filter */}
           <select
             value={selectedCourseFilter}
             onChange={(e) => setSelectedCourseFilter(e.target.value)}
-            className="h-10 px-3 text-xs rounded-xl border border-input bg-background font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+            className="h-9 px-3 text-xs rounded-xl border border-border/80 bg-background font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 cursor-pointer"
           >
             <option value="ALL">All Courses ({courses.length})</option>
             {courses.map((c) => (
@@ -410,7 +605,7 @@ export default function StudentsPage() {
           </select>
 
           {/* Status Segmented Pills */}
-          <div className="flex items-center bg-muted/50 p-1 rounded-xl border border-border">
+          <div className="flex items-center overflow-x-auto max-w-full bg-muted/50 p-0.5 rounded-xl border border-border/80">
             {[
               { key: "ALL", label: "All" },
               { key: "ACTIVE", label: "Active" },
@@ -420,9 +615,9 @@ export default function StudentsPage() {
               <button
                 key={tab.key}
                 onClick={() => setStatusFilter(tab.key)}
-                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${
+                className={`px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
                   statusFilter === tab.key
-                    ? "bg-card text-foreground shadow-xs border border-border/80"
+                    ? "bg-card text-foreground shadow-2xs border border-border/80"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
@@ -430,16 +625,83 @@ export default function StudentsPage() {
               </button>
             ))}
           </div>
+
+          {/* Expand / Collapse All (if multi-course students exist) */}
+          {allExpandableKeys.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={toggleExpandAll}
+              className="h-9 px-3 text-xs font-semibold gap-1.5 rounded-xl border-border/80 cursor-pointer"
+            >
+              {isAllExpanded ? <CaretUp size={14} weight="bold" /> : <CaretDown size={14} weight="bold" />}
+              <span>{isAllExpanded ? "Collapse All" : "Expand All"}</span>
+            </Button>
+          )}
         </div>
       </div>
 
       {/* Roster Table */}
       {loading ? (
-        <Card className="p-16 text-center border-border bg-card rounded-2xl flex flex-col items-center justify-center gap-3">
-          <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-          <p className="text-xs text-muted-foreground font-semibold">Loading student roster from Neon DB...</p>
+        <Card className="overflow-hidden border border-border/80 bg-card p-0 rounded-2xl shadow-xs w-full">
+          <div className="w-full overflow-x-auto">
+            <table className="w-full min-w-[520px] sm:min-w-full text-left text-xs font-medium">
+              <thead className="bg-muted/40 border-b border-border uppercase font-bold text-muted-foreground text-[11px] tracking-wider">
+                <tr>
+                  <th className="py-3 px-3 sm:px-4 sm:pl-6">Student</th>
+                  <th className="py-3 px-3 sm:px-4 hidden sm:table-cell">Course & Cohort</th>
+                  <th className="py-3 px-3 sm:px-4 hidden md:table-cell">Curriculum Progress</th>
+                  <th className="py-3 px-3 sm:px-4">Status</th>
+                  <th className="py-3 px-3 sm:px-4 hidden xl:table-cell">Enrolled Date</th>
+                  <th className="py-3 px-3 sm:px-4 text-right pr-3 sm:pr-6">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {[1, 2, 3, 4, 5, 6].map((i) => (
+                  <tr key={i} className="hover:bg-muted/20">
+                    <td className="py-3.5 px-3 sm:px-4 sm:pl-6">
+                      <div className="flex items-center gap-3">
+                        <Skeleton className="h-8 w-8 rounded-full shrink-0" />
+                        <div className="space-y-1.5">
+                          <Skeleton className="h-3.5 w-28 rounded" />
+                          <Skeleton className="h-2.5 w-36 rounded" />
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-3 sm:px-4 hidden sm:table-cell">
+                      <div className="space-y-1.5">
+                        <Skeleton className="h-4 w-32 rounded" />
+                        <Skeleton className="h-2.5 w-20 rounded" />
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-3 sm:px-4 hidden md:table-cell">
+                      <div className="w-36 space-y-1.5">
+                        <div className="flex justify-between">
+                          <Skeleton className="h-2.5 w-10 rounded" />
+                          <Skeleton className="h-2.5 w-8 rounded" />
+                        </div>
+                        <Skeleton className="h-1.5 w-full rounded-full" />
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-3 sm:px-4">
+                      <Skeleton className="h-5 w-16 rounded-full" />
+                    </td>
+                    <td className="py-3.5 px-3 sm:px-4 hidden xl:table-cell">
+                      <Skeleton className="h-3 w-20 rounded" />
+                    </td>
+                    <td className="py-3.5 px-3 sm:px-4 text-right pr-3 sm:pr-6">
+                      <div className="inline-flex items-center gap-1.5 justify-end">
+                        <Skeleton className="h-7 w-20 rounded-lg" />
+                        <Skeleton className="h-7 w-7 rounded-lg" />
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </Card>
-      ) : filteredEnrollments.length === 0 ? (
+      ) : groupedStudents.length === 0 ? (
         <Card className="p-16 text-center flex flex-col items-center justify-center space-y-4 border-dashed border-2 border-border/80 rounded-2xl bg-card">
           <div className="h-16 w-16 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
             <Users size={32} weight="bold" />
@@ -456,7 +718,13 @@ export default function StudentsPage() {
           </div>
           {enrollments.length === 0 && (
             <Button
-              onClick={() => setIsEnrollModalOpen(true)}
+              onClick={() => {
+                setStudentName("");
+                setStudentEmail("");
+                setEnrollError("");
+                setEnrollSuccessResult(null);
+                setIsEnrollModalOpen(true);
+              }}
               size="sm"
               className="gap-2 font-bold mt-2"
             >
@@ -465,133 +733,455 @@ export default function StudentsPage() {
           )}
         </Card>
       ) : (
-        <Card className="overflow-hidden border-border bg-card p-0 rounded-2xl shadow-xs">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs font-medium">
+        <Card className="overflow-hidden border border-border/80 bg-card p-0 rounded-2xl shadow-xs w-full">
+          <div className="w-full overflow-x-auto">
+            <table className="w-full min-w-[520px] sm:min-w-full text-left text-xs font-medium">
               <thead className="bg-muted/40 border-b border-border uppercase font-bold text-muted-foreground text-[11px] tracking-wider">
                 <tr>
-                  <th className="p-4 pl-6">Student</th>
-                  <th className="p-4">Enrolled Course</th>
-                  <th className="p-4">Cohort / Batch</th>
-                  <th className="p-4">Curriculum Progress</th>
-                  <th className="p-4">Status</th>
-                  <th className="p-4">Enrolled Date</th>
-                  <th className="p-4 text-right pr-6">Manage</th>
+                  <th className="py-3 px-3 sm:px-4 sm:pl-6">Student</th>
+                  <th className="py-3 px-3 sm:px-4 hidden sm:table-cell">Course & Cohort</th>
+                  <th className="py-3 px-3 sm:px-4 hidden md:table-cell">Curriculum Progress</th>
+                  <th className="py-3 px-3 sm:px-4">Status</th>
+                  <th className="py-3 px-3 sm:px-4 hidden xl:table-cell">Enrolled Date</th>
+                  <th className="py-3 px-3 sm:px-4 text-right pr-3 sm:pr-6">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
-                {filteredEnrollments.map((e) => {
-                  const initial = (e.studentName || "S").charAt(0).toUpperCase();
-                  const pct = e.progressPercentage || 0;
+                {groupedStudents.map((student) => {
+                  const initial = (student.studentName || "S").charAt(0).toUpperCase();
+                  const hasMultiple = student.enrollments.length > 1;
+                  const isExpanded = expandedStudentKeys.has(student.key);
+                  const single = !hasMultiple ? student.enrollments[0] : null;
+                  const pct = !hasMultiple ? (single?.progressPercentage || 0) : student.avgProgress;
 
                   return (
-                    <tr key={e.id} className="hover:bg-muted/20 transition-colors">
-                      {/* Student Info */}
-                      <td className="p-4 pl-6">
-                        <div className="flex items-center gap-3">
-                          <div className="h-9 w-9 rounded-xl bg-primary/10 border border-primary/20 text-primary flex items-center justify-center font-bold text-xs shrink-0">
-                            {initial}
-                          </div>
-                          <div className="space-y-0.5 min-w-0">
-                            <p className="font-bold text-foreground truncate">{e.studentName}</p>
-                            <p className="text-[11px] text-muted-foreground font-mono truncate">
-                              {e.studentEmail}
-                            </p>
-                          </div>
-                        </div>
-                      </td>
+                    <React.Fragment key={student.key}>
+                      <tr
+                        className={`transition-colors ${
+                          hasMultiple ? "cursor-pointer hover:bg-muted/30" : "hover:bg-muted/20"
+                        } ${isExpanded ? "bg-muted/20" : ""}`}
+                        onClick={(e) => {
+                          if (e.target.closest("select, button, a, input")) return;
+                          if (hasMultiple) toggleStudentExpand(student.key);
+                        }}
+                      >
+                        {/* Student Info */}
+                        <td className="py-3 px-3 sm:px-4 sm:pl-6">
+                          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                            {hasMultiple ? (
+                              <button
+                                type="button"
+                                onClick={(evt) => {
+                                  evt.stopPropagation();
+                                  toggleStudentExpand(student.key);
+                                }}
+                                className="p-1 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors shrink-0"
+                                title={isExpanded ? "Collapse course details" : "Expand course details"}
+                              >
+                                {isExpanded ? (
+                                  <CaretDown size={15} weight="bold" className="text-primary" />
+                                ) : (
+                                  <CaretRight size={15} weight="bold" />
+                                )}
+                              </button>
+                            ) : (
+                              <div className="w-5 shrink-0" />
+                            )}
+                            <div className="h-8 w-8 sm:h-9 sm:w-9 rounded-xl bg-primary/10 border border-primary/20 text-primary flex items-center justify-center font-bold text-xs shrink-0">
+                              {initial}
+                            </div>
+                            <div className="space-y-0.5 min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <p className="font-bold text-foreground truncate max-w-[150px] sm:max-w-none text-xs">
+                                  {student.studentName}
+                                </p>
+                                {hasMultiple && (
+                                  <span className="inline-flex items-center px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-primary/10 text-primary border border-primary/20 shrink-0">
+                                    {student.enrollments.length} courses
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-muted-foreground font-mono truncate max-w-[160px] sm:max-w-none">
+                                {student.studentEmail}
+                              </p>
 
-                      {/* Course */}
-                      <td className="p-4">
-                        <div className="space-y-0.5">
-                          <p className="font-bold text-foreground line-clamp-1">{e.courseTitle}</p>
-                          {e.courseCode && (
-                            <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-muted text-muted-foreground font-bold">
-                              {e.courseCode}
-                            </span>
+                              {/* Mobile Only: Inline Course & Progress summary (< sm screens) */}
+                              <div className="sm:hidden pt-1 space-y-1">
+                                <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
+                                  <span className="font-semibold text-foreground truncate max-w-[130px]">
+                                    {!hasMultiple ? single?.courseTitle : `${student.enrollments.length} Enrolled Courses`}
+                                  </span>
+                                  <span className="px-1.5 py-0.2 rounded bg-secondary text-secondary-foreground font-mono text-[9px] font-bold">
+                                    {!hasMultiple ? (single?.batchName || "General Cohort") : `${pct}% avg`}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <div className="flex-1 h-1.5 rounded-full bg-secondary overflow-hidden max-w-[100px]">
+                                    <div
+                                      className={`h-full rounded-full ${
+                                        pct === 100 ? "bg-emerald-500" : pct > 50 ? "bg-primary" : "bg-primary/80"
+                                      }`}
+                                      style={{ width: `${pct}%` }}
+                                    />
+                                  </div>
+                                  <span className="text-[10px] font-mono font-bold text-muted-foreground">{pct}%</span>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* Course & Cohort (Desktop & Tablet) */}
+                        <td className="py-3 px-3 sm:px-4 hidden sm:table-cell">
+                          {!hasMultiple ? (
+                            <div className="space-y-1 max-w-[200px] lg:max-w-[260px]">
+                              <p className="font-bold text-foreground line-clamp-1" title={single?.courseTitle}>
+                                {single?.courseTitle}
+                              </p>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {single?.courseCode && (
+                                  <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-muted text-muted-foreground font-bold">
+                                    {single.courseCode}
+                                  </span>
+                                )}
+                                <select
+                                  value={single?.batchId || ""}
+                                  onChange={(e) => handleBatchChange(single.id, single.courseId, e.target.value)}
+                                  aria-label="Assign cohort batch"
+                                  className="px-2 py-0.5 rounded-md bg-secondary text-secondary-foreground font-mono text-[10px] font-bold border border-border/60 cursor-pointer"
+                                >
+                                  <option value="">General Cohort</option>
+                                  {(batchesByCourse[single?.courseId] || []).map((b) => (
+                                    <option key={b.id} value={b.id}>
+                                      {b.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="space-y-1 max-w-[220px] lg:max-w-[280px]">
+                              <div className="flex flex-wrap items-center gap-1">
+                                {student.enrollments.slice(0, 2).map((en) => (
+                                  <span
+                                    key={en.id}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-secondary text-secondary-foreground text-[10px] font-semibold truncate max-w-[130px]"
+                                    title={`${en.courseTitle} • ${en.batchName || "General Cohort"}`}
+                                  >
+                                    {en.courseCode ? `[${en.courseCode}] ` : ""}{en.courseTitle}
+                                  </span>
+                                ))}
+                                {student.enrollments.length > 2 && (
+                                  <span className="text-[10px] font-bold text-muted-foreground px-1.5 py-0.5 rounded bg-muted">
+                                    +{student.enrollments.length - 2}
+                                  </span>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={(evt) => {
+                                  evt.stopPropagation();
+                                  toggleStudentExpand(student.key);
+                                }}
+                                className="inline-flex items-center gap-1 text-[10px] font-mono text-primary hover:underline font-bold"
+                              >
+                                <span>{student.enrollments.length} Cohorts</span>
+                                <CaretDown size={10} weight="bold" className={`transition-transform duration-200 ${isExpanded ? "rotate-180" : ""}`} />
+                              </button>
+                            </div>
                           )}
-                        </div>
-                      </td>
+                        </td>
 
-                      {/* Cohort / Batch */}
-                      <td className="p-4">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-secondary text-secondary-foreground font-mono text-[11px] font-bold">
-                          <span>{e.batchName || "General Cohort"}</span>
-                        </span>
-                      </td>
-
-                      {/* Progress Bar */}
-                      <td className="p-4">
-                        <div className="flex items-center gap-3 min-w-[140px] max-w-[200px]">
-                          <div className="flex-1 h-2 rounded-full bg-secondary overflow-hidden">
-                            <div
-                              className={`h-full rounded-full transition-all duration-300 ${
-                                pct === 100
-                                  ? "bg-emerald-500"
-                                  : pct > 50
-                                  ? "bg-primary"
-                                  : "bg-primary/80"
-                              }`}
-                              style={{ width: `${pct}%` }}
-                            />
+                        {/* Curriculum Progress (Desktop & Tablet) */}
+                        <td className="py-3 px-3 sm:px-4 hidden md:table-cell">
+                          <div className="flex items-center gap-2 max-w-[140px]">
+                            <div className="flex-1 h-2 rounded-full bg-secondary overflow-hidden">
+                              <div
+                                className={`h-full rounded-full transition-all duration-300 ${
+                                  pct === 100
+                                    ? "bg-emerald-500"
+                                    : pct > 50
+                                    ? "bg-primary"
+                                    : "bg-primary/80"
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <span className="text-[11px] font-mono font-bold text-foreground shrink-0">
+                              {pct}% {hasMultiple && <span className="text-[9px] text-muted-foreground font-normal">(avg)</span>}
+                            </span>
                           </div>
-                          <span className="text-[11px] font-mono font-bold text-foreground shrink-0">
-                            {pct}%
-                          </span>
-                        </div>
-                      </td>
+                        </td>
 
-                      {/* Status */}
-                      <td className="p-4">
-                        <select
-                          value={e.status}
-                          onChange={(evt) => handleStatusChange(e.id, evt.target.value)}
-                          className={`text-[11px] font-bold font-mono px-2 py-1 rounded-lg border focus:outline-none cursor-pointer transition-colors ${
-                            e.status === "COMPLETED"
-                              ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/30"
-                              : e.status === "ACTIVE"
-                              ? "bg-primary/10 text-primary border-primary/30"
-                              : "bg-muted text-muted-foreground border-border"
-                          }`}
-                        >
-                          <option value="ACTIVE">ACTIVE</option>
-                          <option value="COMPLETED">COMPLETED</option>
-                          <option value="DROPPED">DROPPED</option>
-                        </select>
-                      </td>
+                        {/* Status */}
+                        <td className="py-3 px-3 sm:px-4">
+                          {!hasMultiple ? (
+                            <select
+                              value={single?.status || "ACTIVE"}
+                              onChange={(evt) => handleStatusChange(single.id, evt.target.value)}
+                              className={`text-[10px] sm:text-[11px] font-bold font-mono px-1.5 sm:px-2 py-1 rounded-lg border focus:outline-none cursor-pointer transition-colors max-w-[95px] sm:max-w-[110px] ${
+                                single?.status === "COMPLETED"
+                                  ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/30"
+                                  : single?.status === "ACTIVE"
+                                  ? "bg-primary/10 text-primary border-primary/30"
+                                  : "bg-muted text-muted-foreground border-border"
+                              }`}
+                            >
+                              <option value="ACTIVE">ACTIVE</option>
+                              <option value="COMPLETED">COMPLETED</option>
+                              <option value="DROPPED">DROPPED</option>
+                            </select>
+                          ) : (
+                            <div className="flex items-center gap-1">
+                              {student.allCompleted ? (
+                                <span className="px-1.5 sm:px-2 py-0.5 rounded-lg text-[9px] sm:text-[10px] font-mono font-bold bg-emerald-500/10 text-emerald-500 border border-emerald-500/30">
+                                  COMPLETED
+                                </span>
+                              ) : student.hasActive ? (
+                                <span className="px-1.5 sm:px-2 py-0.5 rounded-lg text-[9px] sm:text-[10px] font-mono font-bold bg-primary/10 text-primary border border-primary/30">
+                                  ACTIVE ({student.enrollments.filter((e) => e.status === "ACTIVE").length})
+                                </span>
+                              ) : (
+                                <span className="px-1.5 sm:px-2 py-0.5 rounded-lg text-[9px] sm:text-[10px] font-mono font-bold bg-muted text-muted-foreground border border-border">
+                                  MIXED
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </td>
 
-                      {/* Enrolled Date */}
-                      <td className="p-4 font-mono text-[11px] text-muted-foreground">
-                        {e.enrolledAt
-                          ? new Date(e.enrolledAt).toLocaleDateString(undefined, {
-                              year: "numeric",
-                              month: "short",
-                              day: "numeric"
-                            })
-                          : "—"}
-                      </td>
+                        {/* Enrolled Date (Large Screens only) */}
+                        <td className="py-3 px-3 sm:px-4 font-mono text-[11px] text-muted-foreground hidden xl:table-cell">
+                          {(!hasMultiple ? single?.enrolledAt : student.earliestEnrollment)
+                            ? new Date(!hasMultiple ? single?.enrolledAt : student.earliestEnrollment).toLocaleDateString(undefined, {
+                                year: "numeric",
+                                month: "short",
+                                day: "numeric"
+                              })
+                            : "—"}
+                        </td>
 
-                      {/* Actions */}
-                      <td className="p-4 text-right pr-6">
-                        <div className="flex items-center justify-end gap-2">
-                          <a
-                            href={`/dashboard/courses/${e.courseId}`}
-                            className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline px-2 py-1 rounded hover:bg-primary/5 transition-colors"
-                          >
-                            <span>Course</span>
-                            <ArrowSquareOut size={13} weight="bold" />
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteEnrollment(e.id, e.studentName)}
-                            title="Remove student from cohort"
-                            className="p-1.5 rounded text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                          >
-                            <Trash size={14} weight="bold" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
+                        {/* Actions */}
+                        <td className="py-3 px-3 sm:px-4 text-right pr-3 sm:pr-6">
+                          <div className="flex items-center justify-end gap-1">
+                            {!hasMultiple ? (
+                              <>
+                                <a
+                                  href={`/dashboard/courses/${single?.courseId}`}
+                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline p-1.5 rounded-lg hover:bg-primary/5 transition-colors"
+                                  title="View Course"
+                                >
+                                  <ArrowSquareOut size={14} weight="bold" />
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={(evt) => {
+                                    evt.stopPropagation();
+                                    handleEnrollExistingStudent(student.studentName, student.studentEmail);
+                                  }}
+                                  title="Enroll student in another course"
+                                  className="p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors cursor-pointer"
+                                >
+                                  <Plus size={14} weight="bold" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(evt) => {
+                                    evt.stopPropagation();
+                                    handleDeleteEnrollment(single?.id, student.studentName, single?.courseTitle);
+                                  }}
+                                  title="Remove student from cohort"
+                                  className="p-1.5 rounded-lg text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                                >
+                                  <Trash size={14} weight="bold" />
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={(evt) => {
+                                    evt.stopPropagation();
+                                    toggleStudentExpand(student.key);
+                                  }}
+                                  className="h-7 px-2 text-[11px] font-bold gap-1 text-primary hover:bg-primary/10 rounded-lg"
+                                >
+                                  <span className="hidden sm:inline">{isExpanded ? "Hide" : "Courses"}</span>
+                                  {isExpanded ? (
+                                    <CaretUp size={12} weight="bold" />
+                                  ) : (
+                                    <CaretDown size={12} weight="bold" />
+                                  )}
+                                </Button>
+                                <button
+                                  type="button"
+                                  onClick={(evt) => {
+                                    evt.stopPropagation();
+                                    handleEnrollExistingStudent(student.studentName, student.studentEmail);
+                                  }}
+                                  title="Enroll student in another course"
+                                  className="p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors cursor-pointer"
+                                >
+                                  <Plus size={14} weight="bold" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(evt) => {
+                                    evt.stopPropagation();
+                                    handleDeleteAllStudentEnrollments(student);
+                                  }}
+                                  title={`Remove student from all ${student.enrollments.length} courses`}
+                                  className="p-1.5 rounded-lg text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                                >
+                                  <Trash size={14} weight="bold" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+
+                      {/* Expanded Course Breakdown Sub-Panel (100% Fluid, Zero Horizontal Scroll) */}
+                      {hasMultiple && isExpanded && (
+                        <tr className="bg-muted/15 border-b border-border/80">
+                          <td colSpan={6} className="p-0">
+                            <div className="p-3 sm:p-4 sm:pl-10 pr-3 sm:pr-6 space-y-3 bg-muted/20 border-y border-border/60">
+                              <div className="flex items-center justify-between flex-wrap gap-2">
+                                <div className="flex items-center gap-2">
+                                  <BookOpen size={16} className="text-primary shrink-0" weight="bold" />
+                                  <h4 className="text-xs font-bold text-foreground uppercase tracking-wider">
+                                    {student.studentName}&apos;s Enrolled Courses & Cohorts ({student.enrollments.length})
+                                  </h4>
+                                </div>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => handleEnrollExistingStudent(student.studentName, student.studentEmail)}
+                                  className="h-7 text-[11px] font-bold gap-1 rounded-lg"
+                                >
+                                  <Plus size={12} weight="bold" />
+                                  <span>Enroll in Another Course</span>
+                                </Button>
+                              </div>
+
+                              <div className="space-y-2">
+                                {student.enrollments.map((en) => {
+                                  const enPct = en.progressPercentage || 0;
+                                  return (
+                                    <div
+                                      key={en.id}
+                                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl border border-border/80 bg-card shadow-2xs hover:border-border transition-colors"
+                                    >
+                                      {/* Course & Cohort Details */}
+                                      <div className="space-y-1 min-w-0 flex-1">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                          <p className="font-bold text-foreground text-xs">{en.courseTitle}</p>
+                                          {en.courseCode && (
+                                            <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-muted text-muted-foreground font-bold">
+                                              {en.courseCode}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="flex items-center gap-2 text-[10px] text-muted-foreground font-mono flex-wrap">
+                                          <select
+                                            value={en.batchId || ""}
+                                            onChange={(e) => handleBatchChange(en.id, en.courseId, e.target.value)}
+                                            aria-label="Assign cohort batch"
+                                            className="px-2 py-0.5 rounded bg-secondary text-secondary-foreground font-bold border border-border/60 cursor-pointer"
+                                          >
+                                            <option value="">General Cohort</option>
+                                            {(batchesByCourse[en.courseId] || []).map((b) => (
+                                              <option key={b.id} value={b.id}>
+                                                {b.name}
+                                              </option>
+                                            ))}
+                                          </select>
+                                          {en.enrolledAt && (
+                                            <span>
+                                              Enrolled {new Date(en.enrolledAt).toLocaleDateString(undefined, {
+                                                month: "short",
+                                                day: "numeric",
+                                                year: "numeric"
+                                              })}
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+
+                                      {/* Progress Bar */}
+                                      <div className="flex items-center gap-2 min-w-[120px] max-w-[160px]">
+                                        <div className="flex-1 h-1.5 rounded-full bg-secondary overflow-hidden">
+                                          <div
+                                            className={`h-full rounded-full transition-all duration-300 ${
+                                              enPct === 100
+                                                ? "bg-emerald-500"
+                                                : enPct > 50
+                                                ? "bg-primary"
+                                                : "bg-primary/80"
+                                            }`}
+                                            style={{ width: `${enPct}%` }}
+                                          />
+                                        </div>
+                                        <span className="text-[11px] font-mono font-bold text-foreground shrink-0">
+                                          {enPct}%
+                                        </span>
+                                      </div>
+
+                                      {/* Status & Actions */}
+                                      <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+                                        <select
+                                          value={en.status}
+                                          onChange={(evt) => handleStatusChange(en.id, evt.target.value)}
+                                          className={`text-[10px] sm:text-[11px] font-bold font-mono px-2 py-1 rounded-lg border focus:outline-none cursor-pointer transition-colors max-w-[100px] ${
+                                            en.status === "COMPLETED"
+                                              ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/30"
+                                              : en.status === "ACTIVE"
+                                              ? "bg-primary/10 text-primary border-primary/30"
+                                              : "bg-muted text-muted-foreground border-border"
+                                          }`}
+                                        >
+                                          <option value="ACTIVE">ACTIVE</option>
+                                          <option value="COMPLETED">COMPLETED</option>
+                                          <option value="DROPPED">DROPPED</option>
+                                        </select>
+
+                                        <div className="flex items-center gap-1">
+                                          <a
+                                            href={`/dashboard/courses/${en.courseId}`}
+                                            className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline p-1.5 rounded-lg hover:bg-primary/5 transition-colors"
+                                            title="View Course"
+                                          >
+                                            <ArrowSquareOut size={13} weight="bold" />
+                                          </a>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleEnrollExistingStudent(student.studentName, student.studentEmail)}
+                                            title="Enroll student in another course"
+                                            className="p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors cursor-pointer"
+                                          >
+                                            <Plus size={13} weight="bold" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleDeleteEnrollment(en.id, student.studentName, en.courseTitle)}
+                                            title={`Remove student from ${en.courseTitle || "cohort"}`}
+                                            className="p-1.5 rounded-lg text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                                          >
+                                            <Trash size={13} weight="bold" />
+                                          </button>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
                   );
                 })}
               </tbody>
@@ -642,80 +1232,11 @@ export default function StudentsPage() {
                   </div>
                 </div>
 
-                {/* OPTION 1: ACTIVATION LINK */}
-                {enrollSuccessResult.activationUrl && (
-                  <div className="p-4 rounded-xl border border-primary/20 bg-primary/5 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-primary">
-                        <LinkSimple size={16} weight="bold" />
-                        <span>Option 1: Student Activation Link (Recommended)</span>
-                      </div>
-                      <Badge variant="outline" className="text-[10px] bg-primary/10 border-primary/20 text-primary font-semibold">
-                        Self-Service
-                      </Badge>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      Student opens this link to set their own permanent password and jump straight into their courses:
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <input
-                        readOnly
-                        value={enrollSuccessResult.activationUrl}
-                        className="flex-1 h-9 px-3 text-[11px] font-mono rounded-lg border border-border bg-background text-foreground select-all focus:outline-none"
-                      />
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => {
-                          navigator.clipboard.writeText(enrollSuccessResult.activationUrl);
-                          setCopiedLink(true);
-                          setTimeout(() => setCopiedLink(false), 2000);
-                        }}
-                        className="h-9 font-semibold text-xs gap-1.5 shrink-0"
-                      >
-                        {copiedLink ? <Check size={14} weight="bold" className="text-emerald-400" /> : <Copy size={14} />}
-                        {copiedLink ? "Copied!" : "Copy Link"}
-                      </Button>
-                    </div>
-                  </div>
-                )}
-
-                {/* OPTION 2: TEMPORARY PASSWORD */}
-                {enrollSuccessResult.temporaryPassword && (
-                  <div className="p-4 rounded-xl border border-border bg-muted/30 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-foreground">
-                        <Key size={16} weight="duotone" className="text-amber-500" />
-                        <span>Option 2: Direct Login with Temporary Password</span>
-                      </div>
-                      <Badge variant="secondary" className="text-[10px] font-semibold">
-                        Instant Access
-                      </Badge>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      Student can log in at <span className="font-semibold text-foreground">/login</span> using their email and this temporary password:
-                    </p>
-                    <div className="flex items-center justify-between p-2.5 rounded-lg border border-border bg-background">
-                      <span className="font-mono text-xs font-bold text-foreground tracking-wider px-2">
-                        {enrollSuccessResult.temporaryPassword}
-                      </span>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          navigator.clipboard.writeText(enrollSuccessResult.temporaryPassword);
-                          setCopiedPassword(true);
-                          setTimeout(() => setCopiedPassword(false), 2000);
-                        }}
-                        className="h-8 text-xs gap-1.5"
-                      >
-                        {copiedPassword ? <Check size={13} weight="bold" className="text-emerald-500" /> : <Copy size={13} />}
-                        {copiedPassword ? "Copied!" : "Copy Password"}
-                      </Button>
-                    </div>
-                  </div>
-                )}
+                <p className="text-xs text-muted-foreground">
+                  {enrollSuccessResult.invitationQueued
+                    ? "An enrollment email is queued for delivery."
+                    : "The enrollment was saved. No invitation email was queued."}
+                </p>
 
                 <div className="flex justify-end pt-2">
                   <Button

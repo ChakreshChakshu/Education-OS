@@ -30,10 +30,13 @@ try {
     text: (name) => chainable(),
     timestamp: (name) => chainable(),
     integer: (name) => chainable(),
+    bigint: (name) => chainable(),
     jsonb: (name) => chainable(),
     boolean: (name) => chainable(),
+    numeric: (name) => chainable(),
     real: (name) => chainable(),
     doublePrecision: (name) => chainable(),
+    pgEnum: (name, values) => (colName) => chainable(),
     uniqueIndex: (name) => ({
       on: (...cols) => ({ name, type: 'unique', cols })
     }),
@@ -48,6 +51,7 @@ try {
 } catch (e) {
   drizzleOrm = {
     eq: (col, val) => ({ type: 'eq', col, val }),
+    gt: (col, val) => ({ type: 'gt', col, val }),
     and: (...conditions) => ({ type: 'and', conditions }),
     isNull: (col) => ({ type: 'isNull', col })
   };

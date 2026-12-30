@@ -50,26 +50,24 @@ const {
   DrizzleEnrollmentRepository,
   DrizzleMediaAssetRepository,
   DrizzleUserSessionRepository,
+  DrizzlePasswordResetTokenRepository,
   DrizzleRoleAssignmentRepository,
   DrizzleOutboxRepository,
+  DrizzleGradeItemRepository,
+  DrizzleScoreResultRepository,
   DatabaseClient,
-  seedRbacDefaults
+  seedRbacDefaults,
+  refreshEnrollmentProgress
 } = infraDatabase;
 
 const { LocalStorageProvider, R2StorageProvider } = infraStorage;
 
-if (!process.env.JWT_SECRET && process.env.NODE_ENV === 'production') {
-  throw new Error('JWT_SECRET environment variable is required in production.');
-}
-if (!process.env.JWT_SECRET) {
-  console.warn(
-    '[services] WARNING: JWT_SECRET is not set. Falling back to an insecure development default. ' +
-      'Set JWT_SECRET in your .env file before deploying.'
-  );
-}
-const JWT_SECRET = process.env.JWT_SECRET || 'eos-secret-key-development-2026';
+function registerServices(container, { databaseClient, signingSecret } = {}) {
+  const jwtSecret = signingSecret || process.env.JWT_SECRET || (process.env.NODE_ENV === 'test'
+    ? require('node:crypto').randomBytes(32).toString('hex')
+    : null);
+  if (!jwtSecret) throw new Error('JWT_SECRET environment variable is required.');
 
-function registerServices(container) {
   // Health Service
   container.register('HealthService', () => ({
     getHealth: () => ({ status: 'ok', timestamp: new Date() })
@@ -79,18 +77,17 @@ function registerServices(container) {
   const passwordHasher = {
     hash: async (password) => bcrypt.hash(password, 10),
     compare: async (password, hash) => {
-      if (hash && hash.startsWith('hashed_')) {
-        return hash === `hashed_${password}`;
-      }
+      if (typeof hash !== 'string' || !/^\$2[aby]\$/.test(hash)) return false;
       return bcrypt.compare(password, hash);
     }
   };
 
   const tokenService = {
-    generateToken: (payload, options = {}) => jwt.sign(payload, JWT_SECRET, { expiresIn: options.expiresIn || '15m' }),
+    generateToken: (payload, options = {}) =>
+      jwt.sign(payload, jwtSecret, { algorithm: 'HS256', expiresIn: options.expiresIn || '15m' }),
     verifyToken: (token) => {
       try {
-        return jwt.verify(token, JWT_SECRET);
+        return jwt.verify(token, jwtSecret, { algorithms: ['HS256'] });
       } catch (err) {
         return null;
       }
@@ -101,30 +98,51 @@ function registerServices(container) {
   container.register('TokenService', () => tokenService);
 
   // Database Client Instance
-  const dbClient = new DatabaseClient({
+  const dbClient = databaseClient || new DatabaseClient({
     connectionString: process.env.DATABASE_URL
   });
   container.register('DatabaseClient', () => dbClient);
 
   // Best-effort RBAC bootstrap: seeds default roles/permissions if the tables are reachable
   // and empty. Non-fatal — the app must still boot when DATABASE_URL isn't configured (local dev).
-  seedRbacDefaults(dbClient).catch((err) => {
+  if (!databaseClient) seedRbacDefaults(dbClient).catch((err) => {
     console.warn('[RBAC Seed] Skipped — could not seed default roles/permissions:', err.message);
   });
 
-  // Storage Provider: Auto-switch between Cloudflare R2 & Local Disk
-  container.register('StorageProvider', () => {
-    if (process.env.R2_BUCKET_NAME || process.env.R2_ACCOUNT_ID) {
-      return new R2StorageProvider({
-        accountId: process.env.R2_ACCOUNT_ID,
-        accessKeyId: process.env.R2_ACCESS_KEY_ID,
-        secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
-        bucketName: process.env.R2_BUCKET_NAME,
-        publicDomain: process.env.R2_PUBLIC_DOMAIN
-      });
-    }
-    return new LocalStorageProvider({ uploadDir: './uploads' });
-  });
+  // Register fallback storage only when registerProviders() was not called (e.g. test fixtures)
+  if (!container.has?.('StorageProvider')) {
+    container.register('StorageProvider', () => {
+      if (process.env.R2_BUCKET_NAME || process.env.R2_ACCOUNT_ID) {
+        return new R2StorageProvider({
+          accountId: process.env.R2_ACCOUNT_ID,
+          accessKeyId: process.env.R2_ACCESS_KEY_ID,
+          secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
+          bucketName: process.env.R2_BUCKET_NAME,
+          publicDomain: process.env.R2_PUBLIC_DOMAIN
+        });
+      }
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error('[StorageProvider FATAL] Cloudflare R2 credentials are required in production.');
+      }
+      return new LocalStorageProvider({ uploadDir: './uploads' });
+    });
+  }
+
+  if (!container.has?.('PrivateStorageProvider')) {
+    container.register('PrivateStorageProvider', () => {
+      if (!process.env.R2_BUCKET_NAME && !process.env.R2_ACCOUNT_ID && !process.env.R2_PRIVATE_BUCKET_NAME) {
+        if (process.env.NODE_ENV === 'production') {
+          throw new Error('[PrivateStorageProvider FATAL] Cloudflare R2 credentials are required in production.');
+        }
+        return new LocalStorageProvider({ uploadDir: './uploads' });
+      }
+      const bucketName = process.env.R2_PRIVATE_BUCKET_NAME;
+      if (!bucketName || (bucketName === process.env.R2_BUCKET_NAME && (process.env.R2_PUBLIC_DOMAIN || process.env.MEDIA_CDN_URL))) {
+        throw new Error('Configure R2_PRIVATE_BUCKET_NAME for private uploads.');
+      }
+      return new R2StorageProvider({ bucketName, privateUrls: true });
+    });
+  }
 
   // Mail Provider: Resend Email Provider
   container.register('MailProvider', () => {
@@ -140,6 +158,7 @@ function registerServices(container) {
   container.register('TenantRepository', () => new DrizzleTenantRepository(dbClient));
   container.register('OrganizationRepository', () => new DrizzleOrganizationRepository(dbClient));
   container.register('UserSessionRepository', () => new DrizzleUserSessionRepository(dbClient));
+  container.register('PasswordResetTokenRepository', () => new DrizzlePasswordResetTokenRepository(dbClient));
   container.register('RoleAssignmentRepository', () => new DrizzleRoleAssignmentRepository(dbClient));
 
   // Academics Repositories
@@ -153,6 +172,8 @@ function registerServices(container) {
   container.register('LessonNoteRepository', () => new DrizzleLessonNoteRepository(dbClient));
   container.register('LessonBookmarkRepository', () => new DrizzleLessonBookmarkRepository(dbClient));
   container.register('EnrollmentRepository', () => new DrizzleEnrollmentRepository(dbClient));
+  container.register('GradeItemRepository', () => new DrizzleGradeItemRepository(dbClient));
+  container.register('ScoreResultRepository', () => new DrizzleScoreResultRepository(dbClient));
 
   // Media Repositories
   container.register('MediaAssetRepository', () => new DrizzleMediaAssetRepository(dbClient));
@@ -207,7 +228,8 @@ function registerServices(container) {
         tenantRepository: c.resolve('TenantRepository'),
         userRepository: c.resolve('UserRepository'),
         organizationRepository: c.resolve('OrganizationRepository'),
-        roleAssignmentRepository: c.resolve('RoleAssignmentRepository')
+        roleAssignmentRepository: c.resolve('RoleAssignmentRepository'),
+        transaction: (work) => dbClient.transaction(work)
       })
   );
 
@@ -224,7 +246,9 @@ function registerServices(container) {
     (c) =>
       new ChangePasswordUseCase({
         userRepository: c.resolve('UserRepository'),
-        passwordHasher: c.resolve('PasswordHasher')
+        passwordHasher: c.resolve('PasswordHasher'),
+        userSessionRepository: c.resolve('UserSessionRepository'),
+        transaction: (work) => dbClient.transaction(work)
       })
   );
 
@@ -260,7 +284,12 @@ function registerServices(container) {
     (c) =>
       new MarkLessonCompleteUseCase({
         studentProgressRepository: c.resolve('StudentProgressRepository'),
-        lessonModuleRepository: c.resolve('LessonModuleRepository')
+        lessonModuleRepository: c.resolve('LessonModuleRepository'),
+        onCompletion: (studentId, lessonId) => refreshEnrollmentProgress(dbClient, studentId, lessonId),
+        withCompletionLock: (studentUserId, lessonModuleId, save) => dbClient.transaction(async (client) => {
+          await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [studentUserId, lessonModuleId]);
+          return save();
+        })
       })
   );
 
@@ -321,7 +350,6 @@ function registerServices(container) {
         enrollmentRepository: c.resolve('EnrollmentRepository'),
         userRepository: c.resolve('UserRepository'),
         roleAssignmentRepository: c.resolve('RoleAssignmentRepository'),
-        passwordHasher: c.resolve('PasswordHasher'),
         tokenService: c.resolve('TokenService')
       })
   );
@@ -348,7 +376,7 @@ function registerServices(container) {
     (c) =>
       new CreatePresignedUploadUrlUseCase({
         mediaAssetRepository: c.resolve('MediaAssetRepository'),
-        storageProvider: c.resolve('StorageProvider')
+        storageProvider: c.resolve('PrivateStorageProvider')
       })
   );
 
@@ -356,7 +384,8 @@ function registerServices(container) {
     'ConfirmMediaUploadUseCase',
     (c) =>
       new ConfirmMediaUploadUseCase({
-        mediaAssetRepository: c.resolve('MediaAssetRepository')
+        mediaAssetRepository: c.resolve('MediaAssetRepository'),
+        storageProvider: c.resolve('PrivateStorageProvider')
       })
   );
 }

@@ -76,9 +76,10 @@ async function usersRoutes(fastify, options) {
         body: {
           type: 'object',
           required: ['currentPassword', 'newPassword'],
+          additionalProperties: false,
           properties: {
-            currentPassword: { type: 'string', minLength: 1 },
-            newPassword: { type: 'string', minLength: 8 }
+            currentPassword: { type: 'string', minLength: 1, maxLength: 128 },
+            newPassword: { type: 'string', minLength: 8, maxLength: 128 }
           }
         }
       }

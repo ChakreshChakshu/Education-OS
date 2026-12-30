@@ -111,6 +111,13 @@ class InMemoryUserSessionRepository {
     }
     return null;
   }
+  async rotate(id, replacement) {
+    const session = this.sessions.get(id);
+    if (!session || session.revokedAt || session.expiresAt <= new Date()) return false;
+    session.revokedAt = new Date();
+    await this.create(replacement);
+    return true;
+  }
   async revoke(id) {
     const s = this.sessions.get(id);
     if (s) s.revokedAt = new Date();
@@ -343,8 +350,12 @@ test('RefreshTokenUseCase rotates the refresh token and rejects reuse of the old
     tokenService: fakeTokenService
   });
 
-  const refreshResult = await refreshUseCase.execute({ refreshToken: loginData.refreshToken });
-  assert.equal(refreshResult.isSuccess, true);
+  const concurrent = await Promise.all([
+    refreshUseCase.execute({ refreshToken: loginData.refreshToken }),
+    refreshUseCase.execute({ refreshToken: loginData.refreshToken })
+  ]);
+  assert.equal(concurrent.filter((result) => result.isSuccess).length, 1);
+  const refreshResult = concurrent.find((result) => result.isSuccess);
   const newTokens = refreshResult.getValue();
   assert.notEqual(newTokens.refreshToken, loginData.refreshToken);
 

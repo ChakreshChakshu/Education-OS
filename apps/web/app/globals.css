@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 :root {
   /* ==========================================================================
      USER DEFINED BRAND PALETTE
@@ -235,51 +244,55 @@
   --radius-xl: var(--radius);
 }
 
-html {
-  font-size: 16px;
-  -webkit-text-size-adjust: 100%;
-}
+@layer base {
+  html {
+    font-size: 16px;
+    -webkit-text-size-adjust: 100%;
+    overflow-x: clip;
+  }
 
-html, body {
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
-  background-color: hsl(var(--background));
-  color: hsl(var(--foreground));
-  font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
-  font-size: 16px;
-  line-height: 1.6;
-}
+  html, body {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    background-color: hsl(var(--background));
+    color: hsl(var(--foreground));
+    font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+    font-size: 16px;
+    line-height: 1.6;
+    overflow-x: clip;
+  }
 
-h1, h2, h3, h4, h5, h6 {
-  font-family: var(--font-heading), var(--font-inter), system-ui, sans-serif;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-}
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-heading), var(--font-inter), system-ui, sans-serif;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
 
-h1 {
-  font-size: 2.25rem;
-  line-height: 1.25;
-}
+  h1 {
+    font-size: clamp(1.5rem, 1.2rem + 1.5vw, 2.25rem);
+    line-height: 1.2;
+  }
 
-h2 {
-  font-size: 1.75rem;
-  line-height: 1.3;
-}
+  h2 {
+    font-size: clamp(1.25rem, 1.1rem + 0.9vw, 1.75rem);
+    line-height: 1.3;
+  }
 
-h3 {
-  font-size: 1.45rem;
-  line-height: 1.35;
-}
+  h3 {
+    font-size: clamp(1.125rem, 1.05rem + 0.5vw, 1.45rem);
+    line-height: 1.35;
+  }
 
-h4 {
-  font-size: 1.2rem;
-  line-height: 1.4;
+  h4 {
+    font-size: clamp(1rem, 0.95rem + 0.35vw, 1.2rem);
+    line-height: 1.4;
+  }
 }
 
 /* ==========================================================================
    GLOBAL TYPOGRAPHY READABILITY ENFORCEMENT
-   Prevents unreadable sub-12px micro-text and scales base sizing site-wide
+   Prevents unreadable sub-12px micro-text site-wide without beating utilities
    ========================================================================== */
 [class*="text-[10px]"], .text-\[10px\] {
   font-size: 0.75rem !important; /* 12px instead of 10px */
@@ -289,21 +302,6 @@ h4 {
 [class*="text-[11px]"], .text-\[11px\] {
   font-size: 0.8125rem !important; /* 13px instead of 11px */
   line-height: 1.25rem !important;
-}
-
-.text-xs {
-  font-size: 0.8125rem; /* 13px */
-  line-height: 1.25rem;
-}
-
-.text-sm {
-  font-size: 0.9375rem; /* 15px */
-  line-height: 1.45rem;
-}
-
-.text-base {
-  font-size: 1.0625rem; /* 17px */
-  line-height: 1.65rem;
 }
 
 .bg-grid-pattern {

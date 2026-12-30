@@ -8,6 +8,10 @@ class Container {
     this.services.set(name, { definition, singleton });
   }
 
+  has(name) {
+    return this.services.has(name);
+  }
+
   resolve(name) {
     const service = this.services.get(name);
     if (!service) {

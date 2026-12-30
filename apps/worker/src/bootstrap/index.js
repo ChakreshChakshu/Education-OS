@@ -1,28 +1,17 @@
 const path = require('path');
 const dotenv = require('dotenv');
+const { DatabaseClient, DrizzleOutboxRepository } = require('@eos/infra-database');
+const { PostgresQueueProvider } = require('@eos/infra-queue');
+const { createLogger } = require('@eos/infra-logger');
 
-let DatabaseClient, DrizzleOutboxRepository, PostgresQueueProvider;
+async function bootstrapWorker(options = {}) {
+  const logger = options.logger || createLogger({ service: 'eos-worker', component: 'bootstrap' });
 
-try {
-  DatabaseClient = require('@eos/infra-database').DatabaseClient;
-  DrizzleOutboxRepository = require('@eos/infra-database').DrizzleOutboxRepository;
-} catch (e) {
-  DatabaseClient = require('../../../../packages/infrastructure/database/src').DatabaseClient;
-  DrizzleOutboxRepository = require('../../../../packages/infrastructure/database/src').DrizzleOutboxRepository;
-}
-
-try {
-  PostgresQueueProvider = require('@eos/infra-queue').PostgresQueueProvider;
-} catch (e) {
-  PostgresQueueProvider = require('../../../../packages/infrastructure/queue/src').PostgresQueueProvider;
-}
-
-async function bootstrapWorker() {
   dotenv.config();
   dotenv.config({ path: path.resolve(__dirname, '../../../../apps/api/.env') });
   dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
 
-  console.log('[Worker Bootstrap] Background worker environment initialized');
+  logger.info('Background worker environment initialized');
 
   const dbClient = new DatabaseClient();
   await dbClient.connect();
@@ -33,7 +22,8 @@ async function bootstrapWorker() {
   return {
     dbClient,
     outboxRepo,
-    queueProvider
+    queueProvider,
+    logger
   };
 }
 

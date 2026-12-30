@@ -36,33 +36,34 @@ const ROLES = {
  */
 async function seedRbacDefaults(dbClient) {
   const db = await dbClient.connect();
-  if (typeof db.query !== 'function') {
-    // Drizzle query-builder path — no seed support needed while the raw pg
-    // driver remains the only path actually exercised in this codebase.
-    return;
+  const executor = typeof db?.query === 'function'
+    ? db
+    : (typeof dbClient?.query === 'function' ? dbClient : null);
+  if (!executor) {
+    throw new Error('[seedRbacDefaults FATAL] A PostgreSQL query executor is required to seed RBAC defaults.');
   }
 
   for (const key of PERMISSIONS) {
-    await db.query(
+    await executor.query(
       `INSERT INTO permissions (id, key) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING`,
       [randomUUID(), key]
     );
   }
 
   for (const roleName of Object.keys(ROLES)) {
-    await db.query(
+    await executor.query(
       `INSERT INTO roles (id, name) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING`,
       [randomUUID(), roleName]
     );
 
-    const roleRow = await db.query('SELECT id FROM roles WHERE name = $1', [roleName]);
+    const roleRow = await executor.query('SELECT id FROM roles WHERE name = $1', [roleName]);
     const roleId = roleRow.rows[0].id;
 
     for (const permissionKey of ROLES[roleName]) {
-      const permRow = await db.query('SELECT id FROM permissions WHERE key = $1', [permissionKey]);
+      const permRow = await executor.query('SELECT id FROM permissions WHERE key = $1', [permissionKey]);
       const permissionId = permRow.rows[0].id;
 
-      await db.query(
+      await executor.query(
         `INSERT INTO role_permissions (id, role_id, permission_id)
          VALUES ($1, $2, $3) ON CONFLICT (role_id, permission_id) DO NOTHING`,
         [randomUUID(), roleId, permissionId]

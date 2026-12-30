@@ -9,11 +9,14 @@ const { DrizzleStudentProgressRepository } = require('./DrizzleStudentProgressRe
 const { DrizzleQuizSubmissionRepository } = require('./DrizzleQuizSubmissionRepository');
 const { DrizzleMediaAssetRepository } = require('./DrizzleMediaAssetRepository');
 const { DrizzleUserSessionRepository } = require('./DrizzleUserSessionRepository');
+const { DrizzlePasswordResetTokenRepository } = require('./DrizzlePasswordResetTokenRepository');
 const { DrizzleRoleAssignmentRepository } = require('./DrizzleRoleAssignmentRepository');
 const { DrizzleOutboxRepository } = require('./DrizzleOutboxRepository');
 const { DrizzleLessonNoteRepository } = require('./DrizzleLessonNoteRepository');
 const { DrizzleLessonBookmarkRepository } = require('./DrizzleLessonBookmarkRepository');
 const { DrizzleEnrollmentRepository } = require('./DrizzleEnrollmentRepository');
+const { DrizzleGradeItemRepository } = require('./DrizzleGradeItemRepository');
+const { DrizzleScoreResultRepository } = require('./DrizzleScoreResultRepository');
 
 module.exports = {
   BaseRepository,
@@ -27,10 +30,13 @@ module.exports = {
   DrizzleQuizSubmissionRepository,
   DrizzleMediaAssetRepository,
   DrizzleUserSessionRepository,
+  DrizzlePasswordResetTokenRepository,
   DrizzleRoleAssignmentRepository,
   DrizzleOutboxRepository,
   DrizzleLessonNoteRepository,
   DrizzleLessonBookmarkRepository,
-  DrizzleEnrollmentRepository
+  DrizzleEnrollmentRepository,
+  DrizzleGradeItemRepository,
+  DrizzleScoreResultRepository
 };
 

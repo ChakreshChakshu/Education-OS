@@ -18,6 +18,7 @@ class Course extends AggregateRoot {
       level: props.level || 'ALL_LEVELS',
       language: props.language || 'en',
       visibility: props.visibility || 'PUBLIC',
+      priceCents: props.priceCents ?? 4900,
       credits: props.credits || 3,
       status: props.status || 'DRAFT',
       createdAt: props.createdAt || new Date(),
@@ -73,6 +74,10 @@ class Course extends AggregateRoot {
     return this.props.visibility;
   }
 
+  get priceCents() {
+    return this.props.priceCents;
+  }
+
   get credits() {
     return this.props.credits;
   }
@@ -95,8 +100,23 @@ class Course extends AggregateRoot {
       .toString()
       .toLowerCase()
       .trim()
-      .replace(/[\s\W-]+/g, '-')
-      .replace(/^-+|-+$/g, '');
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 255)
+      .replace(/-$/, '');
+  }
+
+  updateSettings({ title = this.title, description = this.description, visibility = this.visibility, priceCents = this.priceCents }) {
+    if (typeof title !== 'string' || !title.trim()) return Result.fail('Course title is required.');
+    if (!Number.isSafeInteger(priceCents) || priceCents < 0 || priceCents > 2147483647) {
+      return Result.fail('Course price must be a non-negative amount in cents.');
+    }
+    this.props.title = title.trim();
+    this.props.description = description;
+    this.props.visibility = visibility;
+    this.props.priceCents = priceCents;
+    this.props.updatedAt = new Date();
+    return Result.ok();
   }
 
   publish() {
@@ -139,6 +159,11 @@ class Course extends AggregateRoot {
       ? props.visibility.toUpperCase()
       : 'PUBLIC';
 
+    const priceCents = props.priceCents ?? 4900;
+    if (!Number.isSafeInteger(priceCents) || priceCents < 0 || priceCents > 2147483647) {
+      return Result.fail('Course price must be a non-negative amount in cents.');
+    }
+
     const course = new Course(
       {
         tenantId: props.tenantId,
@@ -153,6 +178,7 @@ class Course extends AggregateRoot {
         level,
         language: props.language || 'en',
         visibility,
+        priceCents,
         credits: props.credits || 3,
         status: props.status || 'DRAFT',
         createdAt: props.createdAt || new Date(),

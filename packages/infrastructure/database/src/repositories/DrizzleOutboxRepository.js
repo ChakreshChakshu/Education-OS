@@ -63,15 +63,21 @@ class DrizzleOutboxRepository extends BaseRepository {
     throw new Error('Database connection unavailable for OutboxRepository.create');
   }
 
+  static getBackoffDelaySeconds(attempts) {
+    const delays = [30, 120, 600, 1800, 3600];
+    const idx = Math.min(Math.max(0, attempts - 1), delays.length - 1);
+    return delays[idx];
+  }
+
   async fetchPending(limit = 10, client = null) {
     const db = this._resolveDb(client);
     if (db && typeof db.query === 'function') {
-      // Use FOR UPDATE SKIP LOCKED for high-concurrency worker safety
       const sql = `
-        SELECT id, event_name, aggregate_type, aggregate_id, payload, status, attempts, created_at
+        SELECT id, event_name, aggregate_type, aggregate_id, payload, status, attempts, available_at, created_at
         FROM outbox_events
         WHERE status = 'PENDING'
-        ORDER BY created_at ASC
+          AND available_at <= NOW()
+        ORDER BY available_at ASC, created_at ASC
         LIMIT $1
         FOR UPDATE SKIP LOCKED
       `;
@@ -84,11 +90,27 @@ class DrizzleOutboxRepository extends BaseRepository {
         payload: typeof r.payload === 'string' ? JSON.parse(r.payload) : r.payload,
         status: r.status,
         attempts: r.attempts,
+        availableAt: r.available_at,
         createdAt: r.created_at
       }));
     }
 
     return [];
+  }
+
+  async dispatchIfPending(id, enqueue) {
+    return this.db.transaction(async (client) => {
+      const { rows } = await client.query(
+        `SELECT id FROM outbox_events
+         WHERE id = $1 AND status = 'PENDING' AND available_at <= NOW()
+         FOR UPDATE SKIP LOCKED`,
+        [id]
+      );
+      if (!rows.length) return false;
+      await enqueue(client);
+      await this.markDispatched(id, client);
+      return true;
+    });
   }
 
   async markDispatched(id, client = null) {
@@ -98,11 +120,44 @@ class DrizzleOutboxRepository extends BaseRepository {
       const sql = `
         UPDATE outbox_events
         SET status = 'DISPATCHED', processed_at = $1
-        WHERE id = $2
+        WHERE id = $2 AND status = 'PENDING'
         RETURNING id
       `;
       const res = await db.query(sql, [now, id]);
       return res.rows[0];
+    }
+
+    return null;
+  }
+
+  async markRetryOrFailed(id, error, { maxAttempts = 5, client = null } = {}) {
+    const db = this._resolveDb(client);
+    if (db && typeof db.query === 'function') {
+      const { rows } = await db.query(
+        `SELECT attempts FROM outbox_events WHERE id = $1 AND status = 'PENDING' LIMIT 1`,
+        [id]
+      );
+      if (!rows.length) return null;
+      const nextAttempts = (rows[0].attempts || 0) + 1;
+      const exhausted = nextAttempts >= maxAttempts;
+      const delaySeconds = DrizzleOutboxRepository.getBackoffDelaySeconds(nextAttempts);
+      const sql = `
+        UPDATE outbox_events
+        SET status = $1::varchar,
+            attempts = $2,
+            last_error = $3,
+            available_at = CASE WHEN $1::varchar = 'PENDING' THEN NOW() + ($4 * INTERVAL '1 second') ELSE available_at END
+        WHERE id = $5 AND status = 'PENDING'
+        RETURNING id, status, attempts, available_at
+      `;
+      const res = await db.query(sql, [
+        exhausted ? 'FAILED' : 'PENDING',
+        nextAttempts,
+        String(error),
+        delaySeconds,
+        id
+      ]);
+      return res.rows[0] || null;
     }
 
     return null;
@@ -114,7 +169,7 @@ class DrizzleOutboxRepository extends BaseRepository {
       const sql = `
         UPDATE outbox_events
         SET status = 'FAILED', attempts = attempts + 1, last_error = $1
-        WHERE id = $2
+        WHERE id = $2 AND status = 'PENDING'
         RETURNING id
       `;
       const res = await db.query(sql, [String(error), id]);

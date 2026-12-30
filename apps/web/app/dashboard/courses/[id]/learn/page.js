@@ -1,5 +1,7 @@
 "use client";
 
+import { safeAssetUrl } from "@/lib/safe-asset-url";
+
 import React, { useState, useEffect, use } from "react";
 import Link from "next/link";
 import { useAuth } from "@/providers/auth-context";
@@ -8,6 +10,9 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import HlsVideoPlayer from "@/components/media/HlsVideoPlayer";
+import { McqQuizPlayer } from "@/components/assessments/mcq-quiz-player";
+import { AssignmentSubmissionPlayer } from "@/components/assessments/assignment-submission-player";
+import { LiveClasses } from "@/components/dashboard/live-classes";
 import { 
   ArrowLeft, 
   Video, 
@@ -15,141 +20,95 @@ import {
   CheckSquare, 
   CheckCircle, 
   PlayCircle, 
-  BookBookmark,
+  BookBookmark, 
   Hourglass,
   Trophy,
-  GraduationCap
+  GraduationCap,
+  FilePdf
 } from "@phosphor-icons/react";
 
 export default function StudentLMSPlayerPage({ params: paramsPromise }) {
   const params = use(paramsPromise);
   const courseId = params.id;
   const { activeTenant, user } = useAuth();
+  const studentId = user?.id || user?.userId;
+  const tenantId = activeTenant?.id;
 
   const [course, setCourse] = useState(null);
   const [modules, setModules] = useState([]);
   const [activeModuleIndex, setActiveModuleIndex] = useState(0);
   const [completedModuleIds, setCompletedModuleIds] = useState(new Set());
+  const [courseScores, setCourseScores] = useState({ items: [], summary: null });
   const [loading, setLoading] = useState(true);
 
-  // Quiz state
-  const [selectedQuizOption, setSelectedQuizOption] = useState(null);
-  const [quizSubmitted, setQuizSubmitted] = useState(false);
-  const [quizScore, setQuizScore] = useState(null);
+  const [loadError, setLoadError] = useState("");
+  const [completionError, setCompletionError] = useState("");
+
+  const refreshScoresAndProgress = async () => {
+    try {
+      const [progRes, scoresRes] = await Promise.all([
+        ApiClient.getCourseProgress(courseId, user?.id || user?.userId),
+        ApiClient.getCourseMyScores(courseId)
+      ]);
+      if (progRes?.success && progRes?.data?.completedLessonIds) {
+        setCompletedModuleIds(new Set(progRes.data.completedLessonIds));
+      }
+      if (scoresRes?.success && scoresRes?.data) {
+        setCourseScores(scoresRes.data);
+      }
+    } catch (e) {}
+  };
 
   useEffect(() => {
-    async function loadData() {
-      setLoading(true);
-      const courseRes = await ApiClient.getCourseById(courseId);
-      if (courseRes.success && courseRes.data) {
+    let current = true;
+    setLoading(true);
+    setLoadError("");
+    setModules([]);
+    setCompletedModuleIds(new Set());
+    setActiveModuleIndex(0);
+    if (!studentId || !tenantId) return;
+    Promise.all([
+      ApiClient.getCourseById(courseId),
+      ApiClient.getCourseModules(courseId, { tenantId }),
+      ApiClient.getCourseProgress(courseId, studentId, { tenantId })
+    ]).then(async ([courseRes, modulesRes, progressRes]) => {
+      if (!current) return;
+      if (!courseRes.success || !modulesRes.success) {
+        setLoadError(modulesRes.error || courseRes.error || "Could not load this course.");
+      } else {
         setCourse(courseRes.data);
-      } else {
-        setCourse({
-          id: courseId,
-          code: "CS-101",
-          title: "Enterprise Educational Architecture",
-          description: "Learn domain aggregates, clean architecture, and scalable system design.",
-          duration: "4 Weeks"
-        });
-      }
-
-      const modulesRes = await ApiClient.getCourseModules(courseId);
-      if (modulesRes.success && Array.isArray(modulesRes.data) && modulesRes.data.length > 0) {
         setModules(modulesRes.data);
-      } else {
-        // Sample demonstration modules if clean course has no modules yet
-        setModules([
-          {
-            id: "mod_demo_1",
-            title: "Lecture 1: Introduction to Clean Domain Aggregates",
-            contentType: "VIDEO",
-            contentUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
-            order: 1
-          },
-          {
-            id: "mod_demo_2",
-            title: "Reading: Domain-Driven Design Reference Guide (PDF)",
-            contentType: "DOCUMENT",
-            contentUrl: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-            order: 2
-          },
-          {
-            id: "mod_demo_3",
-            title: "Knowledge Check: Architecture Assessment Quiz",
-            contentType: "QUIZ",
-            quiz: {
-              question: "What is the primary boundary for consistency in Domain-Driven Design?",
-              options: [
-                { key: "A", text: "Domain Aggregate Root" },
-                { key: "B", text: "Database ORM Model" },
-                { key: "C", text: "REST API Endpoint Route" },
-                { key: "D", text: "Microservice Container" }
-              ],
-              correct: "A"
-            },
-            order: 3
-          }
-        ]);
+        setCompletedModuleIds(new Set(progressRes.data?.completedLessonIds || []));
       }
+      await refreshScoresAndProgress();
       setLoading(false);
-    }
-
-    loadData();
-  }, [courseId]);
+    });
+    return () => { current = false; };
+  }, [courseId, tenantId, studentId]);
 
   const activeModule = modules[activeModuleIndex] || null;
+  const documentUrl = safeAssetUrl(activeModule?.contentUrl);
 
-  const toggleComplete = async (modId) => {
-    const next = new Set(completedModuleIds);
-    const isNowDone = !next.has(modId);
-    if (isNowDone) {
-      next.add(modId);
-    } else {
-      next.delete(modId);
-    }
-    setCompletedModuleIds(next);
-
-    if (isNowDone && user?.id) {
-      await ApiClient.completeLesson({
-        studentUserId: user.id,
-        lessonModuleId: modId,
-        batchId: course?.batchId
-      });
-    }
+  const isAssessment = ["QUIZ", "ASSIGNMENT"].includes(activeModule?.contentType);
+  const markComplete = async (moduleId) => {
+    if (completedModuleIds.has(moduleId) || isAssessment) return;
+    setCompletionError("");
+    const result = await ApiClient.completeLesson({ lessonModuleId: moduleId });
+    if (result.success) setCompletedModuleIds((previous) => new Set([...previous, moduleId]));
+    else setCompletionError(result.error || "Could not save lesson progress.");
   };
 
-  const handleQuizSubmit = async (e) => {
-    e.preventDefault();
-    if (!selectedQuizOption || !activeModule?.quiz) return;
-
-    const isCorrect = selectedQuizOption === activeModule.quiz.correct;
-    const score = isCorrect ? 100 : 0;
-    setQuizSubmitted(true);
-    setQuizScore(score);
-
-    if (isCorrect) {
-      setCompletedModuleIds(new Set([...completedModuleIds, activeModule.id]));
-    }
-
-    if (user?.id) {
-      await ApiClient.submitQuiz({
-        studentUserId: user.id,
-        lessonModuleId: activeModule.id,
-        score,
-        passingScore: 70
-      });
-    }
+  const handleQuizCompleted = ({ lessonModuleId }) => {
+    setCompletedModuleIds((previous) => new Set([...previous, lessonModuleId]));
   };
 
-  const resetQuiz = () => {
-    setSelectedQuizOption(null);
-    setQuizSubmitted(false);
-    setQuizScore(null);
-  };
+
 
   if (loading) {
     return <div className="p-8 text-center text-muted-foreground font-medium">Loading Student Classroom...</div>;
   }
+
+  if (loadError) return <p role="alert" className="p-6">{loadError}</p>;
 
   const progressPercent = modules.length > 0 
     ? Math.round((completedModuleIds.size / modules.length) * 100) 
@@ -157,6 +116,7 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
 
   return (
     <div className="space-y-6">
+      {completionError && <p role="alert" className="text-sm text-destructive">{completionError}</p>}
       {/* Top Header Navigation */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-6 rounded-2xl border border-border">
         <div className="space-y-1">
@@ -164,13 +124,23 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
             <ArrowLeft size={16} weight="bold" /> Back to Course Builder
           </Link>
           <div className="flex items-center gap-3">
-            <Badge variant="outline" className="font-mono text-xs font-bold px-2.5 py-0.5">{course?.code || "CS-101"}</Badge>
+            <Badge variant="outline" className="font-mono text-xs font-bold px-2.5 py-0.5">{course?.code}</Badge>
             <h1 className="text-2xl font-extrabold tracking-tight text-foreground">{course?.title}</h1>
           </div>
         </div>
 
-        {/* Progress Badge */}
+        {/* Progress & Score Badges (kept separate) */}
         <div className="flex items-center gap-4 shrink-0">
+          {courseScores?.summary && courseScores.summary.totalItems > 0 && (
+            <div className="text-right pr-3 border-r border-border">
+              <p className="text-xs font-bold text-muted-foreground uppercase">Assessment Score</p>
+              <p className="text-lg font-extrabold text-emerald-500 font-mono">
+                {courseScores.summary.averagePercentage !== null
+                  ? `${courseScores.summary.averagePercentage}% (${courseScores.summary.gradedCount}/${courseScores.summary.totalItems})`
+                  : `0/${courseScores.summary.totalItems} Graded`}
+              </p>
+            </div>
+          )}
           <div className="text-right">
             <p className="text-xs font-bold text-muted-foreground uppercase">Course Completion</p>
             <p className="text-lg font-extrabold text-primary">{progressPercent}% ({completedModuleIds.size}/{modules.length})</p>
@@ -186,13 +156,19 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
         {/* LEFT COLUMN: ACTIVE CONTENT PLAYER */}
         <div className="lg:col-span-2 space-y-4">
           <Card className="overflow-hidden border-border bg-card p-0 rounded-2xl">
-            <CardHeader className="border-b border-border p-5 bg-card flex flex-row items-center justify-between">
+            <CardHeader className="border-b border-border p-4 sm:p-5 bg-card flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <Badge variant="secondary" className="text-xs font-mono font-bold uppercase gap-1">
+                  <Badge
+                    variant={activeModule?.contentType === "ASSIGNMENT" ? "outline" : "secondary"}
+                    className={`text-xs font-mono font-bold uppercase gap-1 ${
+                      activeModule?.contentType === "ASSIGNMENT" ? "border-indigo-400/40 text-indigo-400 bg-indigo-500/10" : ""
+                    }`}
+                  >
                     {activeModule?.contentType === "VIDEO" && <Video size={14} />}
                     {activeModule?.contentType === "DOCUMENT" && <FileText size={14} />}
                     {activeModule?.contentType === "QUIZ" && <CheckSquare size={14} />}
+                    {activeModule?.contentType === "ASSIGNMENT" && <FilePdf size={14} />}
                     {activeModule?.contentType}
                   </Badge>
                   <span className="text-xs text-muted-foreground font-mono font-semibold">Lesson #{activeModuleIndex + 1}</span>
@@ -202,13 +178,14 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
 
               {activeModule && (
                 <Button
-                  onClick={() => toggleComplete(activeModule.id)}
+                  disabled={isAssessment || completedModuleIds.has(activeModule.id)}
+                  onClick={() => markComplete(activeModule.id)}
                   variant={completedModuleIds.has(activeModule.id) ? "success" : "outline"}
                   size="sm"
-                  className="gap-2 font-bold shrink-0"
+                  className="gap-2 font-bold shrink-0 cursor-pointer"
                 >
                   <CheckCircle size={18} weight="bold" />
-                  {completedModuleIds.has(activeModule.id) ? "Completed" : "Mark Complete"}
+                  {completedModuleIds.has(activeModule.id) ? "Completed" : isAssessment ? "Pass to complete" : "Mark Complete"}
                 </Button>
               )}
             </CardHeader>
@@ -218,14 +195,14 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
               {activeModule?.contentType === "VIDEO" && (
                 <div className="space-y-4">
                   <HlsVideoPlayer
-                    src={activeModule.hlsUrl || activeModule.contentUrl || "http://localhost:3001/uploads/hls/3300f639-98b8-491d-bac2-769503c599ea/master.m3u8"}
+                    src={safeAssetUrl(activeModule.hlsUrl || activeModule.contentUrl)}
                     title={activeModule.title}
                     chapters={[
                       { time: 0, title: "Introduction" },
                       { time: 60, title: "Architecture Core" },
                       { time: 180, title: "Implementation Summary" }
                     ]}
-                    onEnded={() => toggleComplete(activeModule.id)}
+                    onEnded={() => markComplete(activeModule.id)}
                   />
 
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 rounded-xl border border-border bg-card">
@@ -234,7 +211,7 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
                       <p className="text-xs text-muted-foreground">Open in full minimalist classroom view with interactive chapter checkpoints and autosaved notes.</p>
                     </div>
                     <Link href={`/dashboard/courses/${courseId}/lesson/${activeModule.id}`}>
-                      <Button size="sm" className="font-bold gap-2 shrink-0">
+                      <Button size="sm" className="font-bold gap-2 shrink-0 cursor-pointer">
                         <span>Open Classroom View</span>
                       </Button>
                     </Link>
@@ -253,80 +230,39 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
                       <h3 className="text-xl font-bold">{activeModule.title}</h3>
                       <p className="text-xs font-mono text-muted-foreground">{activeModule.contentUrl}</p>
                     </div>
-                    <a href={activeModule.contentUrl} target="_blank" rel="noreferrer">
-                      <Button size="lg" className="gap-2 font-bold">
+                    {documentUrl && <a href={documentUrl} target="_blank" rel="noopener noreferrer">
+                      <Button size="lg" className="gap-2 font-bold cursor-pointer">
                         Download / Read PDF Document
                       </Button>
-                    </a>
+                    </a>}
                   </div>
                 </div>
               )}
 
-              {/* QUIZ ASSESSMENT PLAYER */}
-              {activeModule?.contentType === "QUIZ" && activeModule?.quiz && (
-                <div className="space-y-6 max-w-xl mx-auto py-2">
-                  <div className="p-5 rounded-xl border border-border bg-background space-y-3">
-                    <span className="text-xs uppercase font-bold text-primary tracking-wider">Knowledge Assessment</span>
-                    <h3 className="text-lg font-bold leading-snug">{activeModule.quiz.question}</h3>
-                  </div>
+              {/* TYPE A: MCQ-STYLE QUIZ PLAYER */}
+              {activeModule?.contentType === "QUIZ" && (
+                <McqQuizPlayer
+                  key={activeModule.id}
+                  quizConfig={activeModule.quiz}
+                  moduleId={activeModule.id}
+                  onCompleted={handleQuizCompleted}
+                />
+              )}
 
-                  {!quizSubmitted ? (
-                    <form onSubmit={handleQuizSubmit} className="space-y-4">
-                      <div className="space-y-2.5">
-                        {activeModule.quiz.options.map((opt) => (
-                          <button
-                            key={opt.key}
-                            type="button"
-                            onClick={() => setSelectedQuizOption(opt.key)}
-                            className={`w-full text-left p-4 rounded-xl border transition-all cursor-pointer flex items-center gap-3 ${
-                              selectedQuizOption === opt.key
-                                ? "border-primary bg-primary/10 text-foreground font-bold"
-                                : "border-border bg-background hover:border-foreground/30 text-foreground font-medium"
-                            }`}
-                          >
-                            <span className="h-8 w-8 rounded-lg bg-card border border-border flex items-center justify-center font-bold text-sm shrink-0">
-                              {opt.key}
-                            </span>
-                            <span className="text-sm">{opt.text}</span>
-                          </button>
-                        ))}
-                      </div>
-
-                      <Button 
-                        type="submit" 
-                        size="lg" 
-                        className="w-full font-bold h-12 text-base mt-2" 
-                        disabled={!selectedQuizOption}
-                      >
-                        Submit Answer Key
-                      </Button>
-                    </form>
-                  ) : (
-                    <div className="space-y-4 text-center p-6 rounded-xl border border-border bg-background">
-                      <div className={`h-16 w-16 rounded-full flex items-center justify-center mx-auto ${
-                        quizScore === 100 ? "bg-success/10 text-success" : "bg-destructive/10 text-destructive"
-                      }`}>
-                        <Trophy size={36} weight="bold" />
-                      </div>
-                      <div className="space-y-1">
-                        <h4 className="text-2xl font-extrabold">
-                          {quizScore === 100 ? "Assessment Passed! 100%" : "Incorrect Answer (0%)"}
-                        </h4>
-                        <p className="text-xs text-muted-foreground font-medium">
-                          {quizScore === 100 
-                            ? "Great job! Lesson marked as completed in your roster." 
-                            : `Correct answer was Option ${activeModule.quiz.correct}. Try again!`}
-                        </p>
-                      </div>
-                      <Button onClick={resetQuiz} variant="outline" size="sm" className="font-bold">
-                        Retake Assessment
-                      </Button>
-                    </div>
-                  )}
-                </div>
+              {/* TYPE B: PDF SUBMISSION-STYLE ASSESSMENT PLAYER */}
+              {activeModule?.contentType === "ASSIGNMENT" && (
+                <AssignmentSubmissionPlayer
+                  assignmentConfig={activeModule.quiz || activeModule}
+                  key={activeModule.id}
+                  moduleId={activeModule.id}
+                  studentUser={user}
+                  onCompleted={handleQuizCompleted}
+                />
               )}
             </CardContent>
           </Card>
+
+          <LiveClasses key={`${tenantId}/${courseId}`} courseId={courseId} tenantId={tenantId} />
         </div>
 
         {/* RIGHT COLUMN: MODULE NAVIGATION SIDEBAR */}
@@ -334,7 +270,7 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
           <Card className="border-border bg-card p-0 rounded-2xl">
             <CardHeader className="border-b border-border p-5">
               <CardTitle className="text-lg font-bold">Curriculum Syllabus</CardTitle>
-              <CardDescription className="text-xs font-medium">Click any lesson to open classroom player</CardDescription>
+              <CardDescription className="text-xs font-medium">Click any lesson or assessment to open</CardDescription>
             </CardHeader>
 
             <CardContent className="p-3 space-y-2">
@@ -344,7 +280,7 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
                 return (
                   <button
                     key={mod.id}
-                    onClick={() => { setActiveModuleIndex(idx); resetQuiz(); }}
+                    onClick={() => setActiveModuleIndex(idx)}
                     className={`w-full text-left p-3.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
                       isActive
                         ? "border-primary bg-primary/10 text-foreground font-bold"
@@ -358,15 +294,27 @@ export default function StudentLMSPlayerPage({ params: paramsPromise }) {
                         {isDone ? <CheckCircle size={18} weight="bold" /> : `#${idx + 1}`}
                       </div>
                       <div className="truncate">
-                        <p className="text-sm font-bold truncate leading-snug">{mod.title}</p>
-                        <span className="text-[11px] font-mono text-muted-foreground uppercase">{mod.contentType}</span>
+                        <p className="text-sm truncate">{mod.title}</p>
+                        <span className="text-[10px] font-mono text-muted-foreground uppercase">
+                          {mod.contentType}
+                        </span>
                       </div>
+                    </div>
+
+                    <div className="shrink-0">
+                      {isDone ? (
+                        <span className="text-xs text-success font-bold">Done</span>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">Start</span>
+                      )}
                     </div>
                   </button>
                 );
               })}
             </CardContent>
           </Card>
+
+          <LiveClasses key={`${tenantId}/${courseId}`} courseId={courseId} tenantId={tenantId} />
         </div>
       </div>
     </div>

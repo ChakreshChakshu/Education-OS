@@ -1,5 +1,8 @@
-const { Logger } = require('./Logger');
+const { Logger, createLogger, sanitize, LEVELS } = require('./Logger');
 
 module.exports = {
-  Logger
+  Logger,
+  createLogger,
+  sanitize,
+  LEVELS
 };

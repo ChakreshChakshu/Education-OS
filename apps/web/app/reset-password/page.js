@@ -24,7 +24,8 @@ import {
 function ResetPasswordContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const token = searchParams.get("token");
+  const legacyToken = searchParams.get("token");
+  const [token, setToken] = useState(null);
 
   const [verifying, setVerifying] = useState(true);
   const [tokenData, setTokenData] = useState(null);
@@ -38,31 +39,42 @@ function ResetPasswordContent() {
   const [resetSuccess, setResetSuccess] = useState(false);
 
   useEffect(() => {
+    const readToken = () => {
+      const fragmentToken = new URLSearchParams(window.location.hash.slice(1)).get("token");
+      setToken(fragmentToken || legacyToken || "");
+    };
+    readToken();
+    window.addEventListener("hashchange", readToken);
+    return () => window.removeEventListener("hashchange", readToken);
+  }, [legacyToken]);
+
+  useEffect(() => {
+    if (token === null) return;
+    setTokenData(null);
+    setTokenError("");
+    setVerifying(true);
+
     if (!token) {
       setTokenError("Missing password reset token in URL. Please check your reset email or request a new link.");
       setVerifying(false);
       return;
     }
 
-    ApiClient.verifyResetToken(token)
-      .then((res) => {
-        if (res.success) {
-          setTokenData(res);
-        } else {
-          setTokenError(res.error || "Password reset link is invalid or has expired.");
-        }
-      })
-      .catch((err) => {
-        setTokenError(err.message || "Failed to verify reset link.");
-      })
-      .finally(() => {
-        setVerifying(false);
-      });
+    let current = true;
+    ApiClient.verifyResetToken(token).then((res) => {
+      if (!current) return;
+      if (res.success) {
+        setTokenData(res);
+      } else {
+        setTokenError(res.error || "Password reset link is invalid or has expired.");
+      }
+    }).finally(() => {
+      if (current) setVerifying(false);
+    });
+    return () => { current = false; };
   }, [token]);
 
   const hasMinLength = password.length >= 8;
-  const hasLetter = /[a-zA-Z]/.test(password);
-  const hasNumber = /[0-9]/.test(password);
   const passwordsMatch = password && confirmPassword && password === confirmPassword;
 
   const handleResetSubmit = async (e) => {
@@ -99,7 +111,7 @@ function ResetPasswordContent() {
   };
 
   return (
-    <div className="min-h-screen bg-background flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
+    <div className="min-h-[100dvh] bg-background flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
       {/* Background ambient glow */}
       <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[550px] h-[350px] bg-primary/10 rounded-full blur-[120px] pointer-events-none -z-10" />
 
@@ -111,7 +123,7 @@ function ResetPasswordContent() {
               <GraduationCap size={24} weight="fill" className="text-primary-foreground" />
             </div>
             <div className="flex flex-col">
-              <span className="font-black text-xl tracking-tight bg-gradient-to-r from-foreground to-foreground/80 bg-clip-text text-transparent">
+              <span className="font-black text-xl tracking-tight text-foreground">
                 EducationOS
               </span>
               <span className="text-[10px] uppercase font-bold tracking-widest text-primary">
@@ -205,16 +217,16 @@ function ResetPasswordContent() {
               )}
 
               {/* User Account Info Pill */}
-              <div className="p-3.5 rounded-xl bg-muted/40 border border-border/60 flex items-center justify-between">
-                <div>
+              <div className="p-3.5 rounded-xl bg-muted/40 border border-border/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="min-w-0">
                   <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">
                     Account
                   </span>
-                  <span className="text-xs font-semibold text-foreground">
+                  <span className="text-xs font-semibold text-foreground break-words">
                     {tokenData?.name || "EducationOS User"}
                   </span>
                 </div>
-                <Badge variant="secondary" className="text-[11px] font-mono">
+                <Badge variant="secondary" className="text-[11px] font-mono min-w-0 max-w-full truncate">
                   {tokenData?.email}
                 </Badge>
               </div>
@@ -268,10 +280,6 @@ function ResetPasswordContent() {
                     <Check size={13} weight="bold" className={hasMinLength ? "text-emerald-600" : "text-muted-foreground/50"} />
                     <span>At least 8 characters</span>
                   </div>
-                  <div className={`flex items-center gap-1.5 ${hasLetter && hasNumber ? "text-emerald-600 font-semibold" : ""}`}>
-                    <Check size={13} weight="bold" className={hasLetter && hasNumber ? "text-emerald-600" : "text-muted-foreground/50"} />
-                    <span>Contains letters and numbers</span>
-                  </div>
                   {confirmPassword && (
                     <div className={`flex items-center gap-1.5 ${passwordsMatch ? "text-emerald-600 font-semibold" : "text-destructive font-semibold"}`}>
                       <Check size={13} weight="bold" className={passwordsMatch ? "text-emerald-600" : "text-muted-foreground/50"} />
@@ -321,7 +329,7 @@ export default function ResetPasswordPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-background flex items-center justify-center">
+        <div className="min-h-[100dvh] bg-background flex items-center justify-center">
           <div className="w-8 h-8 border-3 border-primary/30 border-t-primary rounded-full animate-spin" />
         </div>
       }

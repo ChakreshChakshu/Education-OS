@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { useAuth } from "@/providers/auth-context";
 import { ApiClient } from "@/lib/api";
 import {
   GraduationCap,
@@ -24,6 +25,7 @@ import {
 function ActivateContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
+  const { addTenant } = useAuth();
   const token = searchParams.get("token");
 
   const [verifying, setVerifying] = useState(true);
@@ -64,8 +66,8 @@ function ActivateContent() {
     e.preventDefault();
     setSubmitError("");
 
-    if (password.length < 6) {
-      setSubmitError("Password must be at least 6 characters long.");
+    if (password.length < 8) {
+      setSubmitError("Password must be at least 8 characters long.");
       return;
     }
 
@@ -79,16 +81,8 @@ function ActivateContent() {
       const res = await ApiClient.activateAccount({ token, password });
       if (res.success) {
         setActivatedSuccess(true);
-        if (res.tenantId) {
-          localStorage.setItem("eos_tenant_id", res.tenantId);
-          if (res.tenants && res.tenants.length > 0) {
-            const current = res.tenants.find((t) => t.tenantId === res.tenantId || t.id === res.tenantId) || res.tenants[0];
-            localStorage.setItem("eos_tenant", JSON.stringify(current));
-          }
-        }
-        setTimeout(() => {
-          router.push("/dashboard/courses");
-        }, 1200);
+        const ready = res.tenantId && await addTenant(res.tenantId);
+        router.replace(ready ? "/dashboard/courses" : "/login");
       } else {
         setSubmitError(res.error || "Activation failed. Please try again.");
       }
@@ -100,7 +94,7 @@ function ActivateContent() {
   };
 
   return (
-    <div className="min-h-screen bg-background flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
+    <div className="min-h-[100dvh] bg-background flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
       {/* Background ambient glow */}
       <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[550px] h-[350px] bg-primary/10 rounded-full blur-[120px] pointer-events-none -z-10" />
 
@@ -111,7 +105,7 @@ function ActivateContent() {
               <GraduationCap size={24} weight="fill" className="text-primary-foreground" />
             </div>
             <div className="flex flex-col">
-              <span className="font-black text-xl tracking-tight bg-gradient-to-r from-foreground to-foreground/80 bg-clip-text text-transparent">
+              <span className="font-black text-xl tracking-tight text-foreground">
                 EducationOS
               </span>
               <span className="text-[10px] uppercase font-bold tracking-widest text-primary">
@@ -178,7 +172,7 @@ function ActivateContent() {
                 Set Your Password
               </h2>
               <p className="text-xs text-muted-foreground">
-                You've been invited to join <span className="font-semibold text-foreground">{tokenData?.tenantName}</span>. Choose a secure password to access your student dashboard.
+                You&apos;ve been invited to join <span className="font-semibold text-foreground">{tokenData?.tenantName}</span>. Choose a secure password to access your student dashboard.
               </p>
             </div>
 
@@ -191,16 +185,16 @@ function ActivateContent() {
               )}
 
               {/* Student identity read-only summary */}
-              <div className="p-3.5 rounded-xl bg-muted/40 border border-border/60 flex items-center justify-between">
-                <div>
+              <div className="p-3.5 rounded-xl bg-muted/40 border border-border/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="min-w-0">
                   <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">
                     Student Account
                   </span>
-                  <span className="text-xs font-semibold text-foreground">
+                  <span className="text-xs font-semibold text-foreground break-words">
                     {tokenData?.name || "Student"}
                   </span>
                 </div>
-                <Badge variant="secondary" className="text-[11px] font-mono">
+                <Badge variant="secondary" className="text-[11px] font-mono min-w-0 max-w-full truncate">
                   {tokenData?.email}
                 </Badge>
               </div>
@@ -288,7 +282,7 @@ export default function StudentActivationPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-background flex items-center justify-center">
+        <div className="min-h-[100dvh] bg-background flex items-center justify-center">
           <div className="w-8 h-8 border-3 border-primary/30 border-t-primary rounded-full animate-spin" />
         </div>
       }

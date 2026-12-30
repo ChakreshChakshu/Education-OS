@@ -6,6 +6,6 @@
   "scripts": {
     "build": "echo \"infra-cache build: no-op\"",
     "lint": "eslint src/**/*.js",
-    "test": "echo \"infra-cache test: no-op\""
+    "test": "node --test test/*.test.js"
   }
 }

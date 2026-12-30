@@ -1,3 +1,5 @@
+const crypto = require('node:crypto');
+
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 // Double-submit cookie CSRF protection (docs/auth_and_authorization.md's
@@ -14,7 +16,7 @@ async function verifyCsrf(request, reply) {
   }
 
   const pathname = (request.url || '').split('?')[0];
-  if (pathname.endsWith('/auth/login') || pathname.endsWith('/auth/register')) {
+  if (pathname.endsWith('/auth/login') || pathname.endsWith('/auth/register') || pathname.endsWith('/admin/login')) {
     return;
   }
 
@@ -24,10 +26,16 @@ async function verifyCsrf(request, reply) {
     return;
   }
 
-  const cookieToken = cookies.csrf_token;
-  const headerToken = request.headers['x-csrf-token'];
+  const cookieToken = typeof cookies.csrf_token === 'string' ? cookies.csrf_token : '';
+  const headerToken = typeof request.headers['x-csrf-token'] === 'string' ? request.headers['x-csrf-token'] : '';
+  const cookieBuf = Buffer.from(cookieToken, 'utf8');
+  const headerBuf = Buffer.from(headerToken, 'utf8');
 
-  if (!cookieToken || !headerToken || cookieToken !== headerToken) {
+  if (
+    cookieBuf.length === 0 ||
+    cookieBuf.length !== headerBuf.length ||
+    !crypto.timingSafeEqual(cookieBuf, headerBuf)
+  ) {
     return reply.status(403).send({
       success: false,
       error: 'Forbidden: missing or invalid CSRF token'

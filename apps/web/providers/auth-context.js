@@ -2,12 +2,17 @@
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { ApiClient } from '@/lib/api';
+import { getDashboardAccess } from '@/lib/dashboard-access';
+import { selectTenantForHost } from '@/lib/tenant-hostname';
 
 const AuthContext = createContext({
   user: null,
   activeTenant: null,
   tenants: [],
   loading: true,
+  notEnrolledInSubdomain: null,
+  dashboardAccess: getDashboardAccess(null),
+  setPortalMode: () => {},
   login: async () => {},
   register: async () => {},
   switchTenant: () => {},
@@ -63,15 +68,19 @@ function toUiTenant(apiTenant) {
   const settings = apiTenant.settings || apiTenant.settingsJson || apiTenant.settings_json || {};
   const branding = settings.branding || {};
   const campus = settings.campus || {};
-  const primaryColor = branding.primaryColor || settings.primaryColor || '#5b12ed';
+  const primaryColor = branding.primaryColor || settings.primaryColor || apiTenant.primaryColor || '#5b12ed';
   const branchName = campus.branchName || settings.branch || apiTenant.branch || 'Main Campus';
+  const logoUrl = branding.logoUrl || settings.logoUrl || apiTenant.logoUrl || '';
 
   return {
     id: apiTenant.tenantId || apiTenant.id,
+    organizationId: apiTenant.organizationId,
     name: apiTenant.name,
     slug: apiTenant.slug,
     role: apiTenant.role,
     branch: branchName,
+    logoUrl,
+    primaryColor,
     settings: {
       ...settings,
       primaryColor,
@@ -81,7 +90,7 @@ function toUiTenant(apiTenant) {
         secondaryColor: branding.secondaryColor || '#efe7fd',
         tagline: branding.tagline || settings.tagline || 'Empowering institutional academic excellence',
         supportEmail: branding.supportEmail || settings.supportEmail || 'support@institution.edu',
-        logoUrl: branding.logoUrl || settings.logoUrl || ''
+        logoUrl
       },
       campus: {
         branchName,
@@ -98,6 +107,15 @@ export function AuthProvider({ children }) {
   const [activeTenant, setActiveTenant] = useState(null);
   const [tenants, setTenants] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [notEnrolledInSubdomain, setNotEnrolledInSubdomain] = useState(null);
+  const [preferredPortalMode, setPreferredPortalMode] = useState('ADMIN');
+  const dashboardAccess = getDashboardAccess(activeTenant, preferredPortalMode);
+
+  const setPortalMode = (mode) => {
+    if (!dashboardAccess.canManageCourses || !['ADMIN', 'STUDENT'].includes(mode)) return;
+    setPreferredPortalMode(mode);
+    localStorage.setItem('eos_portal_mode', mode);
+  };
 
   const applyTenants = (realTenants, preferredId) => {
     // Deduplicate tenants by id so UI never receives multiple items with identical keys
@@ -109,8 +127,11 @@ export function AuthProvider({ children }) {
     });
 
     setTenants(uniqueTenants);
-    const preferred = preferredId && uniqueTenants.find((t) => t.id === preferredId);
-    const next = preferred || uniqueTenants[0] || null;
+
+    const host = typeof window === 'undefined' ? null : window.location.hostname;
+    const { tenant: next, missingTenantSlug } = selectTenantForHost(host, uniqueTenants, preferredId);
+    setNotEnrolledInSubdomain(missingTenantSlug);
+
     setActiveTenant(next);
     if (next) {
       localStorage.setItem('eos_tenant', JSON.stringify(next));
@@ -128,42 +149,55 @@ export function AuthProvider({ children }) {
     let savedTenantId = null;
     try {
       savedTenantId = JSON.parse(localStorage.getItem('eos_tenant') || 'null')?.id || null;
+      if (localStorage.getItem('eos_portal_mode') === 'STUDENT') setPreferredPortalMode('STUDENT');
     } catch (e) {
       savedTenantId = null;
     }
 
     ApiClient.getMe()
       .then((res) => {
-        if (res.success) {
+        if (res.success && res.user) {
           setUser(res.user);
+          try { localStorage.setItem('eos_user', JSON.stringify(res.user)); } catch (e) {}
           const realTenants = Array.isArray(res.tenants) ? res.tenants.map(toUiTenant) : [];
           applyTenants(realTenants, savedTenantId);
         } else {
           setUser(null);
           applyTenants([], null);
+          try {
+            localStorage.removeItem('eos_user');
+            localStorage.removeItem('eos_tenant');
+            localStorage.removeItem('eos_tenant_id');
+          } catch (e) {}
         }
+      })
+      .catch(() => {
+        setUser(null);
+        applyTenants([], null);
+        try {
+          localStorage.removeItem('eos_user');
+          localStorage.removeItem('eos_tenant');
+          localStorage.removeItem('eos_tenant_id');
+        } catch (e) {}
       })
       .finally(() => setLoading(false));
   }, []);
 
-  const login = async (email, password) => {
-    const res = await ApiClient.loginUser({ email, password });
-    if (res.success === false) {
-      return { success: false, error: res.error || 'Login failed' };
+  const login = async (email, password, { preferredTenantId = null } = {}) => {
+    try {
+      const res = await ApiClient.loginUser({ email, password });
+      if (res && res.success !== false && (res.user || res.data)) {
+        const loggedUser = res.user || res.data;
+        setUser(loggedUser);
+        try { localStorage.setItem('eos_user', JSON.stringify(loggedUser)); } catch (e) {}
+        const realTenants = Array.isArray(res.tenants) ? res.tenants.map(toUiTenant) : [];
+        applyTenants(realTenants, preferredTenantId);
+        return { success: true, user: loggedUser };
+      }
+      return { success: false, error: res?.error || 'Invalid email or password' };
+    } catch (err) {
+      return { success: false, error: err.message || 'Login failed' };
     }
-
-    setUser(res.user || res.data || { email, name: email.split('@')[0] });
-
-    // Use the tenants the backend actually returns for this user — never a
-    // placeholder ID, since that silently scopes their data to the wrong tenant.
-    const realTenants = Array.isArray(res.tenants) ? res.tenants.map(toUiTenant) : [];
-    applyTenants(realTenants, null);
-
-    // Clear any stale portal view mode left over from a previous session
-    localStorage.removeItem('eos_portal_mode');
-    window.dispatchEvent(new CustomEvent('eos_portal_mode_change', { detail: '' }));
-
-    return { success: true };
   };
 
   const register = async (nameOrPayload, email, password, institutionName, options = {}) => {
@@ -174,19 +208,16 @@ export function AuthProvider({ children }) {
       payload = { name: nameOrPayload, email, password, institutionName, ...options };
     }
 
-    const res = await ApiClient.registerUser(payload);
-
-    if (res.success === false) {
-      return { success: false, error: res.error || 'Registration failed' };
+    try {
+      const res = await ApiClient.registerUser(payload);
+      if (res && res.success !== false) {
+        const loginRes = await login(payload.email, payload.password);
+        return loginRes;
+      }
+      return { success: false, error: res?.error || 'Registration failed' };
+    } catch (err) {
+      return { success: false, error: err.message || 'Registration failed' };
     }
-
-    // Auto login after registration — picks up the real tenant the backend provisioned
-    const loginRes = await login(payload.email, payload.password);
-    if (!loginRes.success) {
-      return { success: false, error: loginRes.error || 'Auto-login after registration failed' };
-    }
-
-    return { success: true, data: res.data || { name: payload.name, email: payload.email }, tenant: res.tenant };
   };
 
   // Automatically inject tenant brand theme into DOM whenever active tenant changes
@@ -202,31 +233,35 @@ export function AuthProvider({ children }) {
     setUser((prev) => (prev ? { ...prev, ...partialUser } : partialUser));
   };
 
-  const updateActiveTenant = (updatedTenant) => {
+  const updateActiveTenant = ({ id, name, branch, settings }) => {
+    const changes = { name, branch, settings };
     setActiveTenant((prev) => {
-      const next = prev ? { ...prev, ...updatedTenant } : updatedTenant;
-      if (next) {
-        localStorage.setItem('eos_tenant', JSON.stringify(next));
-        const color = next?.settings?.branding?.primaryColor || next?.settings?.primaryColor;
-        applyTenantTheme(color);
-      }
+      if (prev?.id !== id) return prev;
+      const next = { ...prev, ...changes };
+      localStorage.setItem('eos_tenant', JSON.stringify(next));
+      applyTenantTheme(settings?.branding?.primaryColor || settings?.primaryColor);
       return next;
     });
-    setTenants((prevTenants) =>
-      prevTenants.map((t) => (t.id === updatedTenant.id ? { ...t, ...updatedTenant } : t))
-    );
+    setTenants((prev) => prev.map((tenant) => tenant.id === id ? { ...tenant, ...changes } : tenant));
   };
 
   const switchTenant = (tenant) => {
-    setActiveTenant(tenant);
-    localStorage.setItem('eos_tenant', JSON.stringify(tenant));
-    localStorage.setItem('eos_tenant_id', tenant.id);
-    const color = tenant?.settings?.branding?.primaryColor || tenant?.settings?.primaryColor;
-    applyTenantTheme(color);
+    const selected = tenants.find((entry) => entry.id === tenant.id);
+    if (!selected) return;
+    setActiveTenant(selected);
+    localStorage.setItem('eos_tenant', JSON.stringify(selected));
+    localStorage.setItem('eos_tenant_id', selected.id);
+    applyTenantTheme(selected.settings?.branding?.primaryColor || selected.settings?.primaryColor);
   };
 
-  const addTenant = (newTenant) => {
-    applyTenants([...tenants, newTenant], newTenant.id);
+  const addTenant = async (tenantId) => {
+    const result = await ApiClient.getMe();
+    const refreshed = Array.isArray(result.tenants) ? result.tenants.map(toUiTenant) : [];
+    if (!result.success || !result.user || !refreshed.some((tenant) => tenant.id === tenantId)) return false;
+    setUser(result.user);
+    localStorage.setItem('eos_user', JSON.stringify(result.user));
+    applyTenants(refreshed, tenantId);
+    return true;
   };
 
   const logout = () => {
@@ -234,8 +269,14 @@ export function AuthProvider({ children }) {
     setUser(null);
     setActiveTenant(null);
     setTenants([]);
-    localStorage.removeItem('eos_tenant');
-    localStorage.removeItem('eos_tenant_id');
+    setPreferredPortalMode('ADMIN');
+    try {
+      localStorage.removeItem('eos_user');
+      localStorage.removeItem('eos_tenant');
+      localStorage.removeItem('eos_tenant_id');
+      localStorage.removeItem('eos_portal_mode');
+      localStorage.removeItem('eos_enrolled_courses');
+    } catch (e) {}
     localStorage.removeItem('eos_portal_mode');
     window.dispatchEvent(new CustomEvent('eos_portal_mode_change', { detail: '' }));
   };
@@ -247,6 +288,9 @@ export function AuthProvider({ children }) {
         activeTenant,
         tenants,
         loading,
+        notEnrolledInSubdomain,
+        dashboardAccess,
+        setPortalMode,
         login,
         register,
         switchTenant,

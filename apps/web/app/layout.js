@@ -1,6 +1,7 @@
 import { Inter, Outfit, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "@/providers/auth-context";
+import { ThemeRouteSync } from "@/components/theme-route-sync";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -11,7 +12,6 @@ const inter = Inter({
 const outfit = Outfit({
   variable: "--font-heading",
   subsets: ["latin"],
-  weight: ["500", "600", "700", "800"],
   display: "swap"
 });
 
@@ -26,10 +26,20 @@ export const metadata = {
   description: "Enterprise multi-tenant educational architecture platform",
 };
 
+export const viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
+
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" className={`${inter.variable} ${outfit.variable} ${jetbrainsMono.variable} h-full antialiased dark`}>
-      <body className="min-h-full flex flex-col bg-background text-foreground selection:bg-primary selection:text-primary-foreground font-sans text-base">
+    <html lang="en" className={`${inter.variable} ${outfit.variable} ${jetbrainsMono.variable} scroll-smooth antialiased`}>
+      <body
+        suppressHydrationWarning
+        className="min-h-[100dvh] flex flex-col bg-background text-foreground selection:bg-primary selection:text-primary-foreground font-sans text-base"
+      >
+        <ThemeRouteSync />
         <AuthProvider>
           {children}
         </AuthProvider>

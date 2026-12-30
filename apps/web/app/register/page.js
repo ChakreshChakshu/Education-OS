@@ -1,11 +1,14 @@
 "use client";
 
+import { safeAssetUrl } from "@/lib/safe-asset-url";
+
 import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/providers/auth-context";
 import { ApiClient } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import SpecularButton from "@/components/ui/specular-button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
@@ -55,6 +58,7 @@ export default function RegisterOnboardingPage() {
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [provisionedTenant, setProvisionedTenant] = useState(null);
 
   // Step 1: Admin & Institution
   const [adminName, setAdminName] = useState("");
@@ -65,12 +69,15 @@ export default function RegisterOnboardingPage() {
   const [slug, setSlug] = useState("");
   const [slugStatus, setSlugStatus] = useState("idle"); // 'idle' | 'checking' | 'available' | 'taken'
   const slugDebounceRef = useRef(null);
+  const slugCheckRef = useRef(0);
+  useEffect(() => () => clearTimeout(slugDebounceRef.current), []);
 
   // Step 2: Campus & Branding
   const [branchName, setBranchName] = useState("Main Campus");
   const [academicTerm, setAcademicTerm] = useState("Spring 2026");
   const [primaryColor, setPrimaryColor] = useState(BRAND_PALETTES[0].hex);
   const [logoUrl, setLogoUrl] = useState("");
+  const logoPreview = safeAssetUrl(logoUrl);
 
   // Auto-generate slug from institution name
   const handleInstitutionNameChange = (val) => {
@@ -83,23 +90,17 @@ export default function RegisterOnboardingPage() {
   };
 
   const triggerSlugCheck = (slugVal) => {
-    if (slugDebounceRef.current) clearTimeout(slugDebounceRef.current);
+    const check = ++slugCheckRef.current;
+    clearTimeout(slugDebounceRef.current);
     if (!slugVal || slugVal.length < 3) {
       setSlugStatus("idle");
       return;
     }
     setSlugStatus("checking");
     slugDebounceRef.current = setTimeout(async () => {
-      try {
-        const res = await ApiClient.checkSlug(slugVal);
-        if (res.success && res.available) {
-          setSlugStatus("available");
-        } else {
-          setSlugStatus("taken");
-        }
-      } catch (err) {
-        setSlugStatus("available"); // Graceful fallback
-      }
+      const res = await ApiClient.checkSlug(slugVal);
+      if (check !== slugCheckRef.current) return;
+      setSlugStatus(!res.success ? "error" : res.available ? "available" : "taken");
     }, 350);
   };
 
@@ -135,6 +136,10 @@ export default function RegisterOnboardingPage() {
       }
       if (slugStatus === "taken") {
         setError("This subdomain is already registered. Please choose another.");
+        return;
+      }
+      if (slugStatus !== "available") {
+        setError(slugStatus === "checking" ? "Wait for the subdomain availability check." : "Could not verify the subdomain. Edit it to retry.");
         return;
       }
       setStep(2);
@@ -175,7 +180,7 @@ export default function RegisterOnboardingPage() {
         settingsJson: {
           branding: {
             primaryColor,
-            logoUrl: logoUrl.trim() || "",
+            logoUrl: logoPreview || "",
             tagline: `${institutionName} Academic Operations`,
             supportEmail: adminEmail
           },
@@ -188,22 +193,26 @@ export default function RegisterOnboardingPage() {
 
       const res = await register(payload);
 
-      if (res.success) {
-        setTimeout(() => {
-          router.push("/dashboard");
-        }, 1800);
-      } else {
-        setError(res.error || "Registration failed. Please check your credentials.");
-        setLoading(false);
+      if (!res.success) {
+        setError(res.error || "Could not create the workspace. Please try again.");
+        return;
       }
+
+      setProvisionedTenant({
+        slug,
+        name: institutionName,
+        branch: branchName || "Main Campus",
+        primaryColor
+      });
     } catch (err) {
-      setError(err.message || "An unexpected error occurred during workspace launch.");
+      setError(err.message || "Could not create the workspace. Please try again.");
+    } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col justify-between selection:bg-primary/20">
+    <div className="min-h-[100dvh] bg-background text-foreground flex flex-col justify-between selection:bg-primary/20">
       {/* Multi-Step Provisioning Loader */}
       <AuthMultiStepLoader loading={loading} mode="register" />
 
@@ -234,9 +243,80 @@ export default function RegisterOnboardingPage() {
       </header>
 
       {/* Main Container */}
-      <main className="flex-1 max-w-4xl mx-auto px-6 py-10 w-full">
-        {/* Step Progress Stepper */}
-        <div className="mb-8">
+      <main className="flex-1 max-w-4xl mx-auto px-6 py-10 w-full flex flex-col justify-center">
+        {provisionedTenant ? (
+          <Card className="border-border shadow-xl rounded-2xl bg-card overflow-hidden animate-in fade-in p-6 sm:p-10 space-y-6 text-center max-w-2xl mx-auto w-full">
+            <div
+              className="h-16 w-16 mx-auto rounded-2xl flex items-center justify-center text-white font-black text-2xl shadow-lg"
+              style={{ backgroundColor: provisionedTenant.primaryColor }}
+            >
+              <RocketLaunch size={32} weight="bold" />
+            </div>
+
+            <div className="space-y-2">
+              <Badge variant="outline" className="text-xs font-bold text-emerald-500 border-emerald-500/30">
+                Workspace Provisioned & Active
+              </Badge>
+              <h2 className="text-2xl sm:text-3xl font-black text-foreground tracking-tight">
+                {provisionedTenant.name} is Live!
+              </h2>
+              <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto leading-relaxed">
+                Your dedicated public course marketplace website and master administrator LMS portal have been successfully initialized.
+              </p>
+            </div>
+
+            {/* Public Website URL Card */}
+            <div className="p-4 rounded-2xl bg-secondary/60 border border-border space-y-1.5 text-left">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground font-bold block">
+                Public Course Website URL (Share with Students)
+              </span>
+              <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-background border border-border">
+                <span className="font-mono text-xs sm:text-sm font-bold text-primary truncate">
+                  /t/{provisionedTenant.slug}/courses
+                </span>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-muted text-muted-foreground uppercase shrink-0">
+                  Public
+                </span>
+              </div>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+              <Link href={`/t/${provisionedTenant.slug}/courses`} className="w-full sm:w-auto">
+                <SpecularButton
+                  size="md"
+                  radius={12}
+                  tint={provisionedTenant.primaryColor || "#5b12ed"}
+                  tintOpacity={0.92}
+                  textColor="#ffffff"
+                  lineColor="#ffffff"
+                  baseColor="#370b8e"
+                  intensity={1.2}
+                  idleIntensity={0.4}
+                  className="w-full sm:w-auto font-bold text-xs sm:text-sm gap-2 h-12 px-6 cursor-pointer shadow-md"
+                >
+                  <Globe size={18} weight="bold" />
+                  <span>Launch Public Course Website</span>
+                  <ArrowRight size={16} weight="bold" />
+                </SpecularButton>
+              </Link>
+
+              <Link href="/dashboard" className="w-full sm:w-auto">
+                <Button
+                  variant="outline"
+                  size="lg"
+                  className="w-full sm:w-auto font-bold text-xs sm:text-sm gap-2 h-12 px-6 rounded-xl cursor-pointer"
+                >
+                  <Buildings size={18} weight="bold" />
+                  <span>Enter LMS Admin Dashboard</span>
+                </Button>
+              </Link>
+            </div>
+          </Card>
+        ) : (
+          <>
+            {/* Step Progress Stepper */}
+            <div className="mb-8">
           <div className="flex items-center justify-between max-w-xl mx-auto relative">
             <div className="absolute top-1/2 left-0 right-0 h-0.5 bg-border -translate-y-1/2 z-0" />
             <div 
@@ -400,27 +480,37 @@ export default function RegisterOnboardingPage() {
                       <span className="text-[11px] font-mono font-bold text-destructive">Unavailable</span>
                     )}
                   </div>
-                  <div className="flex items-center h-10 rounded-xl border border-input bg-card px-3 shadow-2xs focus-within:ring-2 focus-within:ring-primary">
-                    <span className="text-xs font-mono text-muted-foreground">https://</span>
+                  <div className="flex items-center h-10 overflow-hidden rounded-xl border border-input bg-card px-2.5 sm:px-3 shadow-2xs focus-within:ring-2 focus-within:ring-primary">
+                    <span className="hidden sm:inline text-xs font-mono text-muted-foreground shrink-0">https://</span>
                     <input
                       type="text"
                       required
                       placeholder="apex"
                       value={slug}
                       onChange={(e) => handleSlugChange(e.target.value)}
-                      className="flex-1 bg-transparent px-1 font-mono text-xs sm:text-sm font-bold text-foreground outline-none"
+                      className="flex-1 min-w-0 bg-transparent px-1 font-mono text-base md:text-sm font-bold text-foreground outline-none"
                     />
-                    <span className="text-xs font-mono text-muted-foreground">.education-os.edu</span>
+                    <span className="text-xs font-mono text-muted-foreground shrink-0">.education-os.edu</span>
                   </div>
                 </div>
               </div>
             </CardContent>
 
             <CardFooter className="flex justify-end border-t border-border pt-4">
-              <Button onClick={handleNext} className="gap-2 font-bold text-xs sm:text-sm h-10 px-6 cursor-pointer shadow-xs">
+              <SpecularButton
+                size="sm"
+                radius={10}
+                tint="#5b12ed"
+                tintOpacity={0.9}
+                textColor="#ffffff"
+                lineColor="#ffffff"
+                baseColor="#370b8e"
+                onClick={handleNext}
+                className="gap-2 font-bold text-xs sm:text-sm h-10 px-6 cursor-pointer shadow-xs"
+              >
                 <span>Continue: Campus & Branding</span>
                 <ArrowRight size={16} weight="bold" />
-              </Button>
+              </SpecularButton>
             </CardFooter>
           </Card>
         )}
@@ -541,8 +631,8 @@ export default function RegisterOnboardingPage() {
                     className="h-10 w-10 rounded-xl text-white flex items-center justify-center font-extrabold text-sm shrink-0 overflow-hidden shadow-xs"
                     style={{ backgroundColor: primaryColor }}
                   >
-                    {logoUrl ? (
-                      <img src={logoUrl} alt="Logo" className="w-full h-full object-cover" />
+                    {logoPreview ? (
+                      <img src={logoPreview} alt="Logo" className="w-full h-full object-cover" />
                     ) : (
                       <span>{institutionName ? institutionName.charAt(0).toUpperCase() : "E"}</span>
                     )}
@@ -563,10 +653,20 @@ export default function RegisterOnboardingPage() {
                 <ArrowLeft size={16} weight="bold" />
                 <span>Back</span>
               </Button>
-              <Button onClick={handleNext} className="gap-2 font-bold text-xs sm:text-sm h-10 px-6 cursor-pointer shadow-xs">
+              <SpecularButton
+                size="sm"
+                radius={10}
+                tint={primaryColor || "#5b12ed"}
+                tintOpacity={0.9}
+                textColor="#ffffff"
+                lineColor="#ffffff"
+                baseColor="#370b8e"
+                onClick={handleNext}
+                className="gap-2 font-bold text-xs sm:text-sm h-10 px-6 cursor-pointer shadow-xs"
+              >
                 <span>Continue: Review & Launch</span>
                 <ArrowRight size={16} weight="bold" />
-              </Button>
+              </SpecularButton>
             </CardFooter>
           </Card>
         )}
@@ -595,8 +695,8 @@ export default function RegisterOnboardingPage() {
                     className="h-12 w-12 rounded-xl text-white flex items-center justify-center font-extrabold text-lg shrink-0 shadow-xs overflow-hidden"
                     style={{ backgroundColor: primaryColor }}
                   >
-                    {logoUrl ? (
-                      <img src={logoUrl} alt="Logo" className="w-full h-full object-cover" />
+                    {logoPreview ? (
+                      <img src={logoPreview} alt="Logo" className="w-full h-full object-cover" />
                     ) : (
                       <span>{institutionName.charAt(0).toUpperCase() || "E"}</span>
                     )}
@@ -646,17 +746,30 @@ export default function RegisterOnboardingPage() {
                 <ArrowLeft size={16} weight="bold" />
                 <span>Back</span>
               </Button>
-              <Button 
+              <SpecularButton 
                 onClick={handleLaunch} 
                 disabled={loading}
-                className="gap-2 font-bold text-xs sm:text-sm h-10 px-8 cursor-pointer shadow-xs"
+                size="md"
+                radius={12}
+                tint={primaryColor || "#5b12ed"}
+                tintOpacity={0.92}
+                textColor="#ffffff"
+                lineColor="#ffffff"
+                baseColor="#370b8e"
+                intensity={1.2}
+                idleIntensity={0.4}
+                thickness={1.5}
+                glow={1.2}
+                className="gap-2 font-bold text-xs sm:text-sm h-10 px-8 cursor-pointer shadow-md"
               >
                 <RocketLaunch size={18} weight="bold" />
                 <span>{loading ? "Provisioning in Neon Cloud..." : "Launch Workspace"}</span>
-              </Button>
+              </SpecularButton>
             </CardFooter>
           </Card>
         )}
+        </>
+      )}
       </main>
 
       {/* Footer */}

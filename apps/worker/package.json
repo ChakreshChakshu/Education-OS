@@ -8,11 +8,16 @@
     "build": "echo \"worker build: no-op\"",
     "start": "node src/index.js",
     "lint": "eslint src/**/*.js",
-    "test": "node --test test/transcoder.test.js",
+    "test": "node --test test/*.test.js",
     "clean": "rimraf dist"
   },
   "dependencies": {
+    "@eos/infra-database": "workspace:*",
+    "@eos/infra-logger": "workspace:*",
     "@eos/infra-mail": "workspace:*",
+    "@eos/infra-monitoring": "workspace:*",
+    "@eos/infra-queue": "workspace:*",
+    "@eos/infra-storage": "workspace:*",
     "dotenv": "^16.4.5"
   }
 }

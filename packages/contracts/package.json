@@ -6,6 +6,6 @@
   "scripts": {
     "build": "echo \"contracts build: no-op\"",
     "lint": "eslint src/**/*.js",
-    "test": "echo \"contracts test: no-op\""
+    "test": "node --test test/*.test.js"
   }
 }

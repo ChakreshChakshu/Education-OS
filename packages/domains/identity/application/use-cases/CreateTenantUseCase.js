@@ -6,11 +6,12 @@ const { OrganizationMembership } = require('../../domain/entities/OrganizationMe
 const { TenantSlug } = require('../../domain/value-objects/TenantSlug');
 
 class CreateTenantUseCase {
-  constructor({ tenantRepository, userRepository, organizationRepository, roleAssignmentRepository }) {
+  constructor({ tenantRepository, userRepository, organizationRepository, roleAssignmentRepository, transaction }) {
     this.tenantRepository = tenantRepository;
     this.userRepository = userRepository;
     this.organizationRepository = organizationRepository;
     this.roleAssignmentRepository = roleAssignmentRepository;
+    this.transaction = transaction;
   }
 
   async execute(dto) {
@@ -21,6 +22,8 @@ class CreateTenantUseCase {
       return Result.fail(slugVoResult.error);
     }
     const slugVo = slugVoResult.getValue();
+    if (slugVo.value.length > 63) return Result.fail('Workspace subdomain must be at most 63 characters.');
+
 
     const existingTenant = await this.tenantRepository.findBySlug(slugVo.value);
     if (existingTenant) {
@@ -28,7 +31,7 @@ class CreateTenantUseCase {
     }
 
     const ownerUser = await this.userRepository.findById(ownerUserId);
-    if (!ownerUser) {
+    if (ownerUser?.status !== 'ACTIVE') {
       return Result.fail('Owner user not found.');
     }
 
@@ -38,7 +41,6 @@ class CreateTenantUseCase {
       return Result.fail(tenantResult.error);
     }
     const tenant = tenantResult.getValue();
-    await this.tenantRepository.save(tenant);
 
     // 2. Create Default Branch Organization
     const orgResult = Organization.create({
@@ -50,7 +52,6 @@ class CreateTenantUseCase {
       return Result.fail(orgResult.error);
     }
     const organization = orgResult.getValue();
-    await this.organizationRepository.save(organization);
 
     // 3. Link User to Tenant Gateway
     const utmResult = UserTenantMembership.create({
@@ -62,7 +63,6 @@ class CreateTenantUseCase {
       return Result.fail(utmResult.error);
     }
     const userTenantMembership = utmResult.getValue();
-    await this.tenantRepository.saveUserMembership(userTenantMembership);
 
     // 4. Assign TENANT_OWNER role in default Organization
     const omResult = OrganizationMembership.create({
@@ -75,16 +75,29 @@ class CreateTenantUseCase {
       return Result.fail(omResult.error);
     }
     const organizationMembership = omResult.getValue();
-    await this.organizationRepository.saveMembership(organizationMembership);
 
-    // 5. Grant tenant-wide ADMIN via the scoped RBAC model (docs/auth_and_authorization.md).
-    if (this.roleAssignmentRepository) {
-      await this.roleAssignmentRepository.assignRole({
-        userId: ownerUser.id,
-        tenantId: tenant.id,
-        organizationId: null,
-        roleName: 'ADMIN'
-      });
+    const provision = async () => {
+      await this.tenantRepository.save(tenant);
+      await this.organizationRepository.save(organization);
+      await this.tenantRepository.saveUserMembership(userTenantMembership);
+      await this.organizationRepository.saveMembership(organizationMembership);
+      if (this.roleAssignmentRepository) {
+        await this.roleAssignmentRepository.assignRole({
+          userId: ownerUser.id,
+          tenantId: tenant.id,
+          organizationId: null,
+          roleName: 'ADMIN'
+        });
+      }
+    };
+    try {
+      if (this.transaction) await this.transaction(provision);
+      else await provision();
+    } catch (error) {
+      if (error.code === '23505' && error.constraint?.includes('slug')) {
+        return Result.fail('Tenant with this slug already exists.');
+      }
+      throw error;
     }
 
     return Result.ok({
