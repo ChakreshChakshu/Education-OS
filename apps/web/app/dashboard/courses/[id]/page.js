@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, use } from "react";
+import React, { useState, useEffect, use, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useAuth } from "@/providers/auth-context";
 import { ApiClient } from "@/lib/api";
@@ -17,6 +17,7 @@ import { AssignmentBuilderModal } from "@/components/assessments/assignment-buil
 import { InstructorGradingWorkbench } from "@/components/assessments/instructor-grading-workbench";
 import { McqQuizPlayer } from "@/components/assessments/mcq-quiz-player";
 import { AssignmentSubmissionPlayer } from "@/components/assessments/assignment-submission-player";
+import { AnnouncementsSection } from "@/components/announcements/announcements-section";
 import { 
   ArrowLeft, 
   Plus, 
@@ -39,7 +40,8 @@ import {
   FilePdf,
   SlidersHorizontal,
   CalendarCheck,
-  WarningCircle
+  WarningCircle,
+  Megaphone
 } from "@phosphor-icons/react";
 
 export default function CourseDetailPage({ params: paramsPromise }) {
@@ -53,7 +55,19 @@ export default function CourseDetailPage({ params: paramsPromise }) {
   const [settingsError, setSettingsError] = useState("");
   const [modules, setModules] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState("curriculum");
+  const urlTab = useSyncExternalStore(
+    () => () => {},
+    () => {
+      const t = new URLSearchParams(window.location.search).get("tab");
+      return ["curriculum", "grading", "live", "announcements", "details"].includes(t)
+        ? t
+        : "curriculum";
+    },
+    () => "curriculum"
+  );
+  const [selectedTab, setSelectedTab] = useState(null);
+  const activeTab = selectedTab || urlTab;
+  const setActiveTab = setSelectedTab;
   const [gradingWorkbenchModuleId, setGradingWorkbenchModuleId] = useState(null);
 
   // Video / Reading Standard Modal State
@@ -429,8 +443,19 @@ export default function CourseDetailPage({ params: paramsPromise }) {
           Live Classes
         </button>
         <button
+          onClick={() => setActiveTab("announcements")}
+          className={`pb-3 shrink-0 transition-colors cursor-pointer border-b-2 inline-flex items-center gap-2 ${
+            activeTab === "announcements"
+              ? "border-primary text-primary font-bold"
+              : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          <Megaphone size={17} weight="bold" />
+          Announcements
+        </button>
+        <button
           onClick={() => setActiveTab("details")}
-          className={`pb-3 transition-colors cursor-pointer border-b-2 ${
+          className={`pb-3 shrink-0 transition-colors cursor-pointer border-b-2 ${
             activeTab === "details"
               ? "border-primary text-primary font-bold"
               : "border-transparent text-muted-foreground hover:text-foreground"
@@ -439,6 +464,15 @@ export default function CourseDetailPage({ params: paramsPromise }) {
           Course Settings
         </button>
       </div>
+
+      {activeTab === "announcements" && (
+        <AnnouncementsSection
+          courseId={courseId}
+          courseTitle={course?.title}
+          courseCode={course?.code}
+          embedded
+        />
+      )}
 
       {activeTab === "live" && activeTenant?.id && (
         <LiveClasses key={`${activeTenant.id}/${courseId}`} courseId={courseId} tenantId={activeTenant.id} />

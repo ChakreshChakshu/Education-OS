@@ -14,6 +14,7 @@ import {
 
 const ROUTE_LABELS = {
   courses: "Courses",
+  announcements: "Announcements",
   tenants: "Institutions & Branches",
   students: "Students & Cohorts",
   settings: "Settings & Config",

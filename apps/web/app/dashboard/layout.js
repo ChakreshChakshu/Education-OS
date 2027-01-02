@@ -12,6 +12,7 @@ import { TenantLogo } from "@/components/ui/tenant-logo";
 import { DashboardBreadcrumb } from "@/components/dashboard-breadcrumb";
 import { MobileAppBanner } from "@/components/dashboard/mobile-app-banner";
 import { CommandPalette } from "@/components/dashboard/command-palette";
+import { NotificationBell } from "@/components/dashboard/notification-bell";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -28,7 +29,7 @@ import {
   Users,
   Buildings,
   SignOut,
-  Bell,
+  Megaphone,
   Sun,
   Moon,
   Sidebar as SidebarIcon,
@@ -169,12 +170,14 @@ export default function DashboardLayout({ children }) {
   const navItems = portalMode === "STUDENT" ? [
     { name: "My Learning", href: "/dashboard", icon: GraduationCap },
     { name: "Course Catalog", href: "/dashboard/courses", icon: BookOpen },
+    { name: "Announcements", href: "/dashboard/announcements", icon: Megaphone },
     { name: "Settings & Profile", href: "/dashboard/settings", icon: Gear },
     ...(user?.isPlatformAdmin ? [{ name: "Platform Admin", href: "/admin", icon: ShieldCheck }] : [])
   ] : [
     { name: "Overview", href: "/dashboard", icon: SquaresFour },
     ...(canManageTenant ? [{ name: "Analytics", href: "/dashboard/analytics", icon: ChartLineUp }] : []),
     { name: "Course Manager", href: "/dashboard/courses", icon: BookOpen },
+    { name: "Announcements", href: "/dashboard/announcements", icon: Megaphone },
     { name: "Live Schedule", href: "/dashboard/live", icon: VideoCamera },
     { name: "Media Library", href: "/dashboard/media", icon: FilmStrip },
     ...(canManageTenant ? [{ name: "Institutions & Branches", href: "/dashboard/tenants", icon: Buildings }] : []),
@@ -481,9 +484,7 @@ export default function DashboardLayout({ children }) {
               {isDark ? <Sun size={18} className="text-amber-400" /> : <Moon size={18} className="text-slate-700" />}
             </button>
 
-            <button className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 p-2 text-muted-foreground hover:text-foreground rounded-xl border border-border hover:bg-accent transition-colors cursor-pointer flex items-center justify-center bg-card shadow-2xs">
-              <Bell size={18} />
-            </button>
+            <NotificationBell />
           </div>
         </header>
 

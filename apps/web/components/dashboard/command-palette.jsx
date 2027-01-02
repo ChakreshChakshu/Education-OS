@@ -10,6 +10,7 @@ import {
   MagnifyingGlass,
   SquaresFour,
   BookOpen,
+  Megaphone,
   Buildings,
   Users,
   Gear,
@@ -98,6 +99,15 @@ export function CommandPalette({ open, onOpenChange }) {
       icon: BookOpen,
       shortcut: "G C",
       action: () => router.push("/dashboard/courses")
+    },
+    {
+      id: "nav-announcements",
+      category: "Navigation",
+      title: "Announcements",
+      subtitle: "Campus-wide, course & batch updates",
+      icon: Megaphone,
+      shortcut: "G A",
+      action: () => router.push("/dashboard/announcements")
     },
     {
       id: "nav-tenants",
