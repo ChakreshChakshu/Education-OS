@@ -4,6 +4,8 @@ const learningRoutes = require('./learning');
 const mediaRoutes = require('./media');
 const usersRoutes = require('./users');
 const teamRoutes = require('./team');
+const announcementsRoutes = require('./announcements');
+const notificationsRoutes = require('./notifications');
 const { authenticateJWT } = require('../../../middleware/auth');
 const { authorize } = require('../../../middleware/authorize');
 const {
@@ -29,6 +31,8 @@ async function internalRoutes(fastify, options) {
   await fastify.register(mediaRoutes, { prefix: '/media', container });
   await fastify.register(usersRoutes, { prefix: '/users', container });
   await fastify.register(teamRoutes, { prefix: '/team', container });
+  await fastify.register(announcementsRoutes, { prefix: '/announcements', container });
+  await fastify.register(notificationsRoutes, { prefix: '/notifications', container });
 
   fastify.get('/health', async (request, reply) => {
     const healthService = container.resolve('HealthService');

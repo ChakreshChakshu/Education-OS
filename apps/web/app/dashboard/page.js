@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { TenantLogo } from "@/components/ui/tenant-logo";
 import { StudentClassCard } from "@/components/dashboard/student-class-card";
 import { AnalyticsHub } from "@/components/dashboard/analytics-hub";
+import { LatestAnnouncementsWidget } from "@/components/announcements/latest-announcements-widget";
 import { resolveCourseThumbnail, handleCourseImageError } from "@/lib/course-media";
 import { 
   Users, 
@@ -405,6 +406,9 @@ function DashboardOverview() {
             </div>
           </div>
 
+          {/* Latest Announcements */}
+          <LatestAnnouncementsWidget />
+
           {/* My Classes Grid (Educame 2-Column style) */}
           <div className="space-y-4">
             <div className="flex items-center justify-between">
@@ -579,6 +583,9 @@ function DashboardOverview() {
           </Link>
         </div>
       </div>
+
+      {/* Latest Announcements */}
+      <LatestAnnouncementsWidget />
 
       {/* 4 Executive Bento KPI Stat Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
